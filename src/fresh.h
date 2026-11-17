@@ -7,6 +7,7 @@
  * One worker thread holds ReadDirectoryChangesW handles (overlapped, on one completion port) and settles bursts; with nothing
  * written it waits with no timeout (no timer). Nothing is kept on disk; records older than 24 hours leave. */
 void fresh_start(void *hwnd, void (*notify)(void));   /* the notify callback only posts a message; called at most about once a second */
+void fresh_set_open(bool open);                       /* the Just Made list is on screen: then every change wakes the window, else only a new badge number */
 unsigned fresh_version(void);                         /* changes whenever the groups may have changed */
 int fresh_group_total(void);                          /* groups now, for the sidebar badge (computed on the worker) */
 bool fresh_missed(void);                              /* a buffer overflowed: some changes were missed */

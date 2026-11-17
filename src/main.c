@@ -272,6 +272,7 @@ static void load_entry(const char *entry) {
     } else if (!by_date && A.sort_swapped) {
         A.sort_key = A.saved_key; A.sort_desc = A.saved_desc; A.sort_swapped = false;
     }
+    fresh_set_open(A.loc == LOC_FRESH);
     if (A.loc == LOC_RECENT) A.list = fs_list_start_virtual(FS_V_RECENT, A.sort_key, A.sort_desc);
     else if (A.loc == LOC_STARRED) A.list = fs_list_start_virtual(FS_V_STARRED, A.sort_key, A.sort_desc);
     else if (A.loc == LOC_TRASH) A.list = fs_list_start_virtual(FS_V_TRASH, A.sort_key, A.sort_desc);

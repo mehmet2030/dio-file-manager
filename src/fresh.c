@@ -12,7 +12,7 @@
 enum { RF_PENDING = 1, RF_DEAD = 2, RF_NEW = 4 };   /* RF_NEW: not stat'd yet, so not in a group; RF_PENDING: to be stat'd (again) */
 typedef struct rec { char *path; uint64_t size, t; uint32_t flen, hnext; uint8_t flags; } rec;   /* flen: bytes of the folder part; hnext: chain, index + 1 */
 
-enum { MAX_REC = 60000, HASH_N = 1 << 17, SETTLE_QUIET_MS = 300, SETTLE_MAX_MS = 2000, BURST_GAP_S = 600, MERGE_GAP_S = 30, MAX_GROUPS_MERGE = 4000 };
+enum { MAX_REC = 60000, HASH_N = 1 << 17, SETTLE_QUIET_MS = 300, SETTLE_MAX_MS = 2000, BURST_GAP_S = 600, MERGE_GAP_S = 30, MAX_GROUPS_MERGE = 4000, SETTLE_BATCH = 2048 };
 #define FT_SEC 10000000ULL
 #define KEEP_FT (24ULL * 3600 * FT_SEC)
 
@@ -88,8 +88,36 @@ static void compact(void) {
 
 static bool seg_is(const wchar_t *s, size_t n, const wchar_t *lit) { return wcslen(lit) == n && _wcsnicmp(s, lit, n) == 0; }
 
+static wchar_t g_temp[2][MAX_PATH];   /* the user's %TEMP% and %TMP% (long form): the system's own scratch space, not a project's tmp folder */
+static bool g_temp_ready;
+
+static void load_temp(void) {
+    static const wchar_t *const names[2] = { L"TEMP", L"TMP" };
+    for (int i = 0; i < 2; i++) {
+        wchar_t raw[MAX_PATH];
+        DWORD n = GetEnvironmentVariableW(names[i], raw, MAX_PATH);
+        g_temp[i][0] = 0;
+        if (!n || n >= MAX_PATH) continue;
+        DWORD m = GetLongPathNameW(raw, g_temp[i], MAX_PATH);
+        if (!m || m >= MAX_PATH) wcscpy_s(g_temp[i], MAX_PATH, raw);
+        size_t l = wcslen(g_temp[i]);
+        while (l > 3 && g_temp[i][l - 1] == L'\\') g_temp[i][--l] = 0;
+    }
+    g_temp_ready = true;
+}
+
+static bool under_temp(const wchar_t *p) {
+    if (!g_temp_ready) load_temp();
+    for (int i = 0; i < 2; i++) {
+        size_t l = wcslen(g_temp[i]);
+        if (l > 3 && !_wcsnicmp(p, g_temp[i], l) && (!p[l] || p[l] == L'\\')) return true;
+    }
+    return false;
+}
+
 bool fresh_path_excluded(const wchar_t *p) {
     if (!wcsncmp(p, L"\\\\?\\", 4)) p += 4;
+    if (under_temp(p)) return true;
     if (p[0] && p[1] == L':') p += 2;
     int depth = 0, users_at = -10;
     while (*p) {
@@ -103,7 +131,7 @@ bool fresh_path_excluded(const wchar_t *p) {
         if (depth == users_at + 2 && p[0] == L'.') return true;   /* Users, a profile, then a dot folder: the tools' own settings */
         if (depth == 1 && (seg_is(p, n, L"Windows") || seg_is(p, n, L"Program Files") || seg_is(p, n, L"Program Files (x86)") ||
                            seg_is(p, n, L"ProgramData") || seg_is(p, n, L"Recovery") || seg_is(p, n, L"$WinREAgent"))) return true;
-        if (seg_is(p, n, L"AppData") || seg_is(p, n, L"Temp") || seg_is(p, n, L"tmp") || seg_is(p, n, L".git") ||
+        if (seg_is(p, n, L"AppData") || seg_is(p, n, L".git") ||
             seg_is(p, n, L"$Recycle.Bin") || seg_is(p, n, L"System Volume Information")) return true;
         if (!*e && n > 17 && wcsstr(p, L".dfm-copy-")) return true;   /* this program's own copy temp file */
         p = e;
@@ -234,6 +262,20 @@ static grp *build_groups(int *out_n, bool mem, uint32_t **order_out) {
             i = j;
         }
         free(idx);
+        /* a group inside another group's folder, filled at the same time (an unzipped folder with a subfolder), joins that group; the nearest one wins */
+        for (int q = 0; q < gn; q++) {
+            grp *o = &g[q];
+            if (!o->count) continue;
+            grp *best = NULL;
+            for (int a = 0; a < gn; a++) {
+                grp *c = &g[a];
+                if (a == q || !c->count || c->flen >= o->flen || c->flen <= 2 || o->folder[c->flen] != '\\' || (best && c->flen <= best->flen)) continue;
+                if (o->start > c->end + (uint64_t)MERGE_GAP_S * FT_SEC || c->start > o->end + (uint64_t)MERGE_GAP_S * FT_SEC) continue;
+                if (ci_cmp(c->folder, c->flen, o->folder, c->flen) || is_profile(c->folder, c->flen)) continue;
+                best = c;
+            }
+            if (best) { gmerge(best, o, mem); o->count = 0; changed = true; }
+        }
         int w = 0;
         for (int i = 0; i < gn; i++) if (g[i].count) { if (w != i) g[w] = g[i]; w++; } else free(g[i].mem);
         gn = w;
@@ -289,7 +331,7 @@ static bool attach(const wchar_t *dir, bool recursive, bool top, bool dirs_only)
     w->h = h; w->recursive = recursive; w->top = top; w->dirs_only = dirs_only;
     w->size = recursive ? 262144 : 16384;
     w->buf = _aligned_malloc(w->size, 8);
-    wcsncpy(w->root, dir, 1039);
+    wcsncpy_s(w->root, 1040, dir, _TRUNCATE);
     size_t l = wcslen(w->root);
     while (l > 3 && w->root[l - 1] == L'\\') w->root[--l] = 0;
     if (!w->buf || !CreateIoCompletionPort(h, iocp, (ULONG_PTR)w, 0)) { CloseHandle(h); free(w); return false; }
@@ -371,6 +413,10 @@ static void scan_new(const wchar_t *dir, int *budget, uint64_t now) {
 }
 
 static bool g_changed, owed;
+static DWORD last_build;
+static volatile LONG g_open;   /* the Just Made list is on screen */
+static int last_badge = -1;
+static bool last_missed;
 
 static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, uint64_t now) {
     wchar_t full[1100];
@@ -413,14 +459,75 @@ static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
     LeaveCriticalSection(&lk);
 }
 
+/* Stat what is pending, in one call: a run of files from one folder is read with one directory listing (one open for the lot, not one per file),
+ * a short run or a file the listing did not show gets its own stat. st: 0 gone or not a file, 1 a file with its size. */
+typedef struct nm { const wchar_t *w; uint32_t j; } nm;
+static int cmp_nm(const void *a, const void *b) { return _wcsicmp(((const nm *)a)->w, ((const nm *)b)->w); }
+
+static void stat_one(const char *path, uint64_t *sz, uint8_t *st) {
+    wchar_t w[FS_WPATH_MAX];
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    *st = 0; *sz = 0;
+    if (fs_u8_to_w_long(path, w, FS_WPATH_MAX) && GetFileAttributesExW(w, GetFileExInfoStandard, &d) &&
+        !(d.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) { *st = 1; *sz = ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow; }
+}
+
+static size_t folder_len(const char *p) { const char *sl = strrchr(p, '\\'); return sl ? (size_t)(sl - p) : 0; }
+
+static void stat_paths(const char **paths, uint32_t k, uint64_t *sz, uint8_t *st) {
+    for (uint32_t j = 0; j < k;) {
+        size_t fl = folder_len(paths[j]);
+        uint32_t m = j + 1;
+        while (m < k && folder_len(paths[m]) == fl && !memcmp(paths[m], paths[j], fl)) m++;
+        uint32_t cnt = m - j;
+        bool listed = false;
+        if (cnt >= 16 && fl > 2 && fl < FS_PATH_MAX - 4) {
+            nm *set = malloc(cnt * sizeof *set);
+            wchar_t *wn = malloc((size_t)cnt * 260 * sizeof *wn);
+            uint8_t *seen = calloc(cnt, 1);
+            if (set && wn && seen) {
+                char fb[FS_PATH_MAX]; wchar_t wf[FS_WPATH_MAX], pat[FS_WPATH_MAX + 4];
+                memcpy(fb, paths[j], fl); fb[fl] = 0;
+                uint32_t ns = 0;
+                for (uint32_t q = 0; q < cnt; q++) {
+                    wchar_t *dst = wn + (size_t)q * 260;
+                    if (MultiByteToWideChar(CP_UTF8, 0, paths[j + q] + fl + 1, -1, dst, 260) > 0) { set[ns].w = dst; set[ns].j = j + q; ns++; }
+                    st[j + q] = 0; sz[j + q] = 0;
+                }
+                qsort(set, ns, sizeof *set, cmp_nm);
+                if (fs_u8_to_w_long(fb, wf, FS_WPATH_MAX) > 0) {
+                    swprintf(pat, FS_WPATH_MAX + 4, L"%ls\\*", wf);
+                    WIN32_FIND_DATAW f;
+                    HANDLE h = FindFirstFileExW(pat, FindExInfoBasic, &f, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+                    if (h != INVALID_HANDLE_VALUE) {
+                        listed = true;
+                        do {
+                            nm key = { f.cFileName, 0 };
+                            nm *hit = bsearch(&key, set, ns, sizeof *set, cmp_nm);
+                            if (!hit) continue;
+                            seen[hit->j - j] = 1;
+                            if (!(f.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) { st[hit->j] = 1; sz[hit->j] = ((uint64_t)f.nFileSizeHigh << 32) | f.nFileSizeLow; }
+                        } while (FindNextFileW(h, &f));
+                        FindClose(h);
+                    }
+                }
+                for (uint32_t q = 0; listed && q < cnt; q++) if (!seen[q]) stat_one(paths[j + q], &sz[j + q], &st[j + q]);   /* not in the listing: gone, or named by another case */
+            }
+            free(set); free(wn); free(seen);
+        }
+        if (!listed) for (uint32_t q = j; q < m; q++) stat_one(paths[q], &sz[q], &st[q]);
+        j = m;
+    }
+}
+
 /* Stat what is pending: a file that is gone or is a folder leaves; the rest gets its size. Up to a bounded number per call. */
-static bool settle(void) {
+static bool settle(bool recheck) {
     bool more = false;
     uint64_t now = now_ft();
     uint32_t done = 0;
     EnterCriticalSection(&lk);
-    /* the newest files may still be growing (no write events are watched): look at the last few hundred again, for five minutes */
-    for (uint32_t i = Rn, k = 0; i > 0 && k < 300; i--) {
+    /* the newest files may still be growing (no write events are watched): at each recheck wake, look at the last few hundred again, for five minutes */
+    for (uint32_t i = Rn, k = 0; recheck && i > 0 && k < 300; i--) {
         rec *r = &R[i - 1];
         if (r->flags & RF_DEAD) continue;
         k++;
@@ -429,27 +536,21 @@ static bool settle(void) {
     }
     LeaveCriticalSection(&lk);
     while (done < 20000) {
-        uint32_t take[256]; const char *paths[256]; uint32_t k = 0;
+        uint32_t take[SETTLE_BATCH]; const char *paths[SETTLE_BATCH]; uint32_t k = 0;
         EnterCriticalSection(&lk);
-        while (pend_n && k < 256) { uint32_t i = pend[--pend_n]; if (i < Rn && (R[i].flags & RF_PENDING) && !(R[i].flags & RF_DEAD)) { take[k] = i; paths[k] = R[i].path; k++; } }
+        while (pend_n && k < SETTLE_BATCH) { uint32_t i = pend[--pend_n]; if (i < Rn && (R[i].flags & RF_PENDING) && !(R[i].flags & RF_DEAD)) { take[k] = i; paths[k] = R[i].path; k++; } }
         LeaveCriticalSection(&lk);
         if (!k) break;
-        uint64_t sz[256]; uint8_t st[256];   /* 0 gone, 1 file */
-        for (uint32_t j = 0; j < k; j++) {
-            wchar_t w[FS_WPATH_MAX];
-            WIN32_FILE_ATTRIBUTE_DATA d;
-            st[j] = 0; sz[j] = 0;
-            if (fs_u8_to_w_long(paths[j], w, FS_WPATH_MAX) && GetFileAttributesExW(w, GetFileExInfoStandard, &d) &&
-                !(d.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) { st[j] = 1; sz[j] = ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow; }
-        }
+        uint64_t sz[SETTLE_BATCH]; uint8_t st[SETTLE_BATCH];   /* 0 gone, 1 file */
+        stat_paths(paths, k, sz, st);
         EnterCriticalSection(&lk);
         for (uint32_t j = 0; j < k; j++) {
             rec *r = &R[take[j]];
             if (r->flags & RF_DEAD) continue;
-            if (st[j]) { r->flags &= ~(RF_PENDING | RF_NEW); r->size = sz[j]; } else rec_kill((int)take[j]);
+            if (st[j]) { if ((r->flags & RF_NEW) || r->size != sz[j]) g_changed = true; r->flags &= ~(RF_PENDING | RF_NEW); r->size = sz[j]; }
+            else { rec_kill((int)take[j]); g_changed = true; }
         }
         LeaveCriticalSection(&lk);
-        g_changed = true;
         done += k;
     }
     EnterCriticalSection(&lk);
@@ -457,27 +558,36 @@ static bool settle(void) {
     /* a day old: gone */
     for (uint32_t i = 0; i < Rn; i++) if (!(R[i].flags & RF_DEAD) && R[i].t + KEEP_FT < now) { rec_kill((int)i); g_changed = true; }
     if (Rdead > 10000 && Rdead > Rlive) compact();
-    if (g_changed) {
+    DWORD tk = GetTickCount();
+    bool rebuilt = g_changed && tk - last_build >= 1000;   /* the group count for the badge: sorting every record, at most once a second */
+    if (rebuilt) {
         int gn = 0;
         grp *g = build_groups(&gn, false, NULL);
         free_groups(g, gn);
         InterlockedExchange(&g_total, gn);
         InterlockedIncrement(&g_version);
+        last_build = tk;
+        int badge = gn > 99 ? 99 : gn;   /* the window needs a wake-up only for what it shows: the open list, the badge, the missed note */
+        if (g_open || badge != last_badge || (g_missed != 0) != last_missed) owed = true;
+        last_badge = badge; last_missed = g_missed != 0;
     }
     LeaveCriticalSection(&lk);
-    if (g_changed) { g_changed = false; owed = true; }
+    if (rebuilt) g_changed = false;
     if (owed) {
         DWORD t = GetTickCount();
         if (t - last_notify >= 900) { last_notify = t; owed = false; if (notify_cb) notify_cb(); }
     }
-    return more || owed;
+    return more || owed || g_changed;
 }
 
 static unsigned __stdcall worker(void *unused) {
     (void)unused;
     wchar_t drives[256];
     DWORD dl = GetLogicalDriveStringsW(255, drives);
-    for (wchar_t *d = drives; dl && *d; d += wcslen(d) + 1) if (GetDriveTypeW(d) == DRIVE_FIXED) plan_drive(d);
+    wchar_t only[1040];   /* the checks watch one sandbox only, so other programs writing on the drives cannot join their groups */
+    DWORD on = GetEnvironmentVariableW(L"DFM_TEST_FRESH_ONLY", only, 1040);
+    if (on && on < 1040) attach(only, true, false, false);
+    else for (wchar_t *d = drives; dl && *d; d += wcslen(d) + 1) if (GetDriveTypeW(d) == DRIVE_FIXED) plan_drive(d);
     InterlockedExchange(&g_running, Wn > 0);
     DWORD first = 0, last = 0, recheck = 0;   /* recheck: the newest files may still be growing; look again after 1, 2, 4 ... 64 s */
     bool dirty = false;
@@ -494,7 +604,8 @@ static unsigned __stdcall worker(void *unused) {
         if (!ov) {   /* the wait ended with nothing: settle */
             if (key == 1) break;
             if (!ok && GetLastError() != WAIT_TIMEOUT) continue;
-            dirty = settle();
+            bool was_dirty = dirty;
+            dirty = settle(!was_dirty);
             if (!dirty && recheck) { recheck *= 2; if (recheck > 64000) recheck = 0; }
             first = last = GetTickCount();
             continue;
@@ -524,6 +635,7 @@ static unsigned __stdcall worker(void *unused) {
 void fresh_start(void *hwnd, void (*notify)(void)) {
     if (!lk_ready) { InitializeCriticalSection(&lk); lk_ready = true; }
     if (thread) return;
+    load_temp();
     g_hwnd = hwnd; notify_cb = notify;
     bucket = calloc(HASH_N, sizeof *bucket);
     DWORD n = GetEnvironmentVariableW(L"USERPROFILE", g_profile, 260);
@@ -536,6 +648,7 @@ void fresh_start(void *hwnd, void (*notify)(void)) {
     SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL);
 }
 
+void fresh_set_open(bool open) { InterlockedExchange(&g_open, open); }
 unsigned fresh_version(void) { return (unsigned)g_version; }
 int fresh_group_total(void) { return (int)g_total; }
 bool fresh_missed(void) { return g_missed != 0; }
