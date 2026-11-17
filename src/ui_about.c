@@ -109,8 +109,8 @@ void ui_about_start(void) {
     if (G.job || !folder_ready()) { G.whole = false; return; }
     if (!G.detected) { agent_detect(); G.detected = true; }
     if (!agent_choice(&a, &m) || !agent_found(a)) { agent_detect(); ui_ghost_pick(ui_about_start); return; }   /* the first use: the picker opens, the run starts after the choice */
-    bool any_sel = false;   /* a selection of folders only is still a selection: it never turns into the whole folder */
-    for (int i = 0; i < A.vis_n && !G.whole; i++) if (A.sel[i]) any_sel = true;
+    bool any_sel = false, sel_file = false;   /* a selection of folders only is still a selection: it never turns into the whole folder */
+    for (int i = 0; i < A.vis_n && !G.whole; i++) if (A.sel[i]) { any_sel = true; if (!(app_item(i)->flags & (FS_DIR | FS_INCOMING))) sel_file = true; }
     G.whole = false;
     G.total = 0;
     for (int i = 0; i < A.vis_n && G.total < AB_MAX; i++) {
@@ -120,7 +120,7 @@ void ui_about_start(void) {
         snprintf(G.name[G.total], sizeof G.name[0], "%s", app_item_name(i));
         G.size[G.total] = e->size; G.mtime[G.total] = e->mtime; G.total++;
     }
-    if (!G.total) { toast_info(any_sel ? "Select files to read" : "Every file here has its line", ""); return; }
+    if (!G.total) { toast_info(any_sel && !sel_file ? "Select files to read" : "Every file here has its line", ""); return; }
     ui_ghost_drop();   /* suggested names waiting for Accept would share the bar: the run needs it for its Cancel */
     G.offer = false; G.next = G.got = 0; G.result = NULL;
     snprintf(G.dir, sizeof G.dir, "%s", A.path);
