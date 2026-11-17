@@ -400,7 +400,7 @@ static void glide_plan(cui_ctx *ui, int cols) {
 }
 
 /* The grey suggestion under a name: the muted colour, one line, shortened in the middle; a click on it edits it. */
-static void ghost_line(cui_ctx *ui, const char *gh, float x, float y, float width, bool centred) {
+static void ghost_line(cui_ctx *ui, const char *gh, float x, float y, float width, bool centred, bool about) {
     char t[UI_NAME_BYTES];
     int len = (int)strlen(gh), n = fit_prefix(ui, gh, len, width);
     snprintf(t, sizeof t, "%s", gh);
@@ -415,9 +415,9 @@ static void ghost_line(cui_ctx *ui, const char *gh, float x, float y, float widt
     float w = text_w(ui, t, (int)strlen(t));
     cui_vec2 p = { centred ? x - w * 0.5f : x, y + 1 };
     char d[UI_NAME_BYTES + 4];   /* a left-to-right mark first: a Persian name keeps its extension on the right, as the real names do */
-    snprintf(d, sizeof d, "\xE2\x80\x8E%s", t);
-    cui_draw_text(ui, CUI_FONT_BODY, 12.0f, p, cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f), d, -1);
-    ui_ghost_hit(gh, (cui_rect){ p.x - 2, y, w + 4, LINE_H });
+    snprintf(d, sizeof d, about ? "%s" : "\xE2\x80\x8E%s", t);
+    cui_draw_text(ui, CUI_FONT_BODY, 12.0f, p, about ? cui_color_of(ui, CUI_COLOR_TEXT_MUTED) : cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f), d, -1);
+    if (!about) ui_ghost_hit(gh, (cui_rect){ p.x - 2, y, w + 4, LINE_H });
 }
 
 static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
@@ -445,8 +445,10 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     if (lfx) ui_push_alpha(1 - G.label_cut);
     ui_set_dim(e->flags & FS_INCOMING);
     const char *gh = ui_ghost_for(full);
+    bool about = false;
+    if (!gh) { gh = ui_about_for(full); about = gh != NULL; }
     cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ r.x + icon + 20, cy - (gh ? 15 : 7) }, ui_dimmed(ui, CUI_COLOR_FOREGROUND), name, -1);
-    if (gh) ghost_line(ui, gh, r.x + icon + 20, cy + 2, width, false);
+    if (gh) ghost_line(ui, gh, r.x + icon + 20, cy + 2, width, false, about);
     ui_set_dim(false);
     if (lfx) ui_pop_alpha();
 }
@@ -505,7 +507,9 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
             }
         }
         const char *gh = ui_ghost_for(name);
-        if (gh) ghost_line(ui, gh, cx, ty + nl.n * LINE_H, cw - 10, true);
+        bool about = false;
+        if (!gh) { gh = ui_about_for(name); about = gh != NULL; }
+        if (gh) ghost_line(ui, gh, cx, ty + nl.n * LINE_H, cw - 10, true, about);
         if (lfx) ui_pop_alpha();
     } while (0);
 }

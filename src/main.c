@@ -451,6 +451,7 @@ void app_open_vis(int i) {
     app_path_of(i, p, sizeof p);
     if (app_item(i)->flags & FS_DIR) { app_navigate(p); return; }
     HRESULT hr = shell_open((HWND)A.hwnd, p);
+    ui_about_opened();
     if (FAILED(hr)) {
         char d[DLG_TOAST_DESC_CAP];
         dlg_path_fit(p, d, sizeof d);
@@ -864,6 +865,7 @@ static void test_snapshot(const char *base) {
     json_text(f, A.drive_n ? A.drives[0].root : "");
     act_test_snapshot(f);
     ui_ghost_snapshot(f);
+    ui_about_snapshot(f);
     dnd_snapshot(f);
     act_jobs_snapshot(f);
     ui_sidebar_snapshot(f);

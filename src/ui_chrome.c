@@ -533,6 +533,8 @@ static void view_options_menu(cui_placement where) {
     cui_menu_separator(ui);
     if (ROW("Reversed Order", .checked = A.sort_desc)) { A.sort_desc = !A.sort_desc; app_resort(); }
     if (ROW("Show Hidden Files", .checked = A.show_hidden, .shortcut = "Ctrl H")) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
+    if (ROW("About Lines", .checked = !ui_about_off())) ui_about_toggle();
+    if (ui_about_have_here() && ROW("Clear About Lines of This Folder")) ui_about_clear();
     }
     cui_popover_end(ui);
 }

@@ -582,7 +582,8 @@ static size_t snippet(const char *dir, const char *name, char *out, size_t cap) 
 }
 
 size_t agent_build_prompt(const char *dir, const char *const *names, int n, char *out, size_t cap) {
-    size_t o = (size_t)snprintf(out, cap,
+    char head[1600];
+    snprintf(head, sizeof head,
         "Rename suggestions for files in this folder: %s\n"
         "You may only read: change, create and delete nothing. Open the files you need to see (pictures, PDFs, documents) to learn what each one is.\n"
         "Give each file a name of one to three words, four at most, that says what it is about, in the language of the file's own content "
@@ -590,6 +591,11 @@ size_t agent_build_prompt(const char *dir, const char *const *names, int n, char
         "Never use: \\ / : * ? \" < > |\n"
         "Reply with JSON only, no other text: {\"names\":[{\"old\":\"<the exact current name>\",\"new\":\"<the new name with its extension>\"}]}\n"
         "Files:\n", dir);
+    return agent_build_list(head, dir, names, n, out, cap);
+}
+
+size_t agent_build_list(const char *head, const char *dir, const char *const *names, int n, char *out, size_t cap) {
+    size_t o = (size_t)snprintf(out, cap, "%s", head);
     for (int i = 0; i < n && o + 2200 < cap; i++) {
         o += (size_t)snprintf(out + o, cap - o, "%d. %s\n", i + 1, names[i]);
         if (text_ext(names[i])) {

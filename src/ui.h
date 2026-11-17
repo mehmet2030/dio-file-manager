@@ -181,6 +181,23 @@ bool ui_ghost_f2_tab(void);                 /* the F2 box: a Tab took the sugges
 bool ui_ghost_grab_tab(void);               /* the window procedure asks on each Tab press: true = Ghost names takes it (CUI would turn it into a focus move) */
 void ui_ghost_snapshot(FILE *f);
 void ui_ghost_shutdown(void);
+void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a choice, after() starts (Suggest names when NULL) */
+/* ui_about.c: About lines (one grey line under each name, written by the agent, kept in the app's own file) */
+const char *ui_about_for(const char *name);   /* the line of this file in the folder on screen, or NULL */
+bool ui_about_active(void);                 /* lines are on screen: the grid cells are a line taller */
+void ui_about_start(void);                  /* the selected files, or every file of the folder, that have no line yet */
+void ui_about_poll(void);                   /* every frame: the run, the offer, the Undo of a clear */
+void ui_about_opened(void);                 /* a file was opened: the third in a folder offers the lines */
+void ui_about_dismiss(void);
+int ui_about_state(void);                   /* 0 nothing, 1 the offer, 2 a run: the bar of Ghost names shows it */
+void ui_about_status(char *out, size_t cap);
+void ui_about_buttons(void);
+bool ui_about_off(void);
+void ui_about_toggle(void);
+bool ui_about_have_here(void);
+void ui_about_clear(void);
+void ui_about_snapshot(FILE *f);
+void ui_about_shutdown(void);
 void act_rename(void);
 void act_new_folder(void);
 void act_open_terminal(void);               /* starts the terminal on a worker: the window never waits for a process start */

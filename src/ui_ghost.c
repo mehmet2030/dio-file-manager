@@ -24,6 +24,7 @@ typedef struct batch {
 
 static struct {
     bool detected, picking, want_pick, after_pick;
+    void (*after_fn)(void);          /* what the picker starts after a choice when it is not Suggest names */
     int pick_frames;
     agent_job *job, *f2job;
     int asked;                       /* files the running batch asked about */
@@ -54,7 +55,7 @@ static struct {
 static void toast_info(const char *title, const char *desc) { cui_toast(A.ui, title, .description = desc, .duration = 6); }
 static void toast_bad(const char *title, const char *desc) { cui_toast(A.ui, title, .description = desc, .tone = CUI_TONE_DANGER, .duration = 8); }
 
-bool ui_ghost_active(void) { return G.n > 0; }   /* grey names are on screen: the cells are a line taller */
+bool ui_ghost_active(void) { return G.n > 0 || ui_about_active(); }   /* grey names are on screen: the cells are a line taller */
 
 const char *ui_ghost_for(const char *name) {
     if (!G.n || strcmp(G.dir, A.path)) return NULL;
@@ -164,6 +165,8 @@ void ui_ghost_suggest(void) {
     snprintf(G.dir, sizeof G.dir, "%s", A.path);
     if (!start_run(A.path, names, n, false)) G.dir[0] = 0;
 }
+
+void ui_ghost_pick(void (*after)(void)) { agent_detect(); G.detected = true; G.picking = G.want_pick = G.after_pick = true; G.after_fn = after; cui_request_redraw(A.ui); }
 
 void ui_ghost_menu_label(char *out, size_t cap) {
     int a;
@@ -322,6 +325,7 @@ void ui_ghost_keys(void) {
     G.undo_taken = false;
     if (cui_shortcut(ui, CUI_MOD_CTRL | CUI_MOD_SHIFT, CUI_KEY_R) && !cui_wants_keyboard(ui)) ui_ghost_suggest();
     if (ui_popup_open_any(ui) || cui_wants_keyboard(ui)) return;
+    if (ui_about_state() == 1 && cui_key_pressed(ui, CUI_KEY_ESCAPE)) ui_about_dismiss();
     if ((G.n || G.job) && cui_key_pressed(ui, CUI_KEY_ESCAPE)) { stop_run(); clear_ghosts(); G.last_result = "dropped"; }
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_Z) && G.undo_toast) { cui_toast_dismiss(ui, G.undo_toast - 1); G.undo_toast = 0; G.undo_taken = true; start_undo(); }
 }
@@ -415,7 +419,7 @@ static void picker(void) {
                     if (hit) {
                         agent_choice_set(a, m);
                         cui_popover_close(ui, "agentpick");
-                        if (G.after_pick) { G.after_pick = false; G.picking = false; ui_ghost_suggest(); }
+                        if (G.after_pick) { void (*fn)(void) = G.after_fn; G.after_pick = false; G.picking = false; G.after_fn = NULL; if (fn) fn(); else ui_ghost_suggest(); }
                         else G.picking = false;
                     }
                 }
@@ -429,7 +433,7 @@ static void picker(void) {
         G.pick_frames++;
         cui_request_wakeup(ui, 0.0f);
     } else G.pop_open = 0;
-    if (!cui_popover_is_open(ui, "agentpick") && G.pick_frames > 1) { G.picking = false; G.after_pick = false; G.pick_frames = 0; }
+    if (!cui_popover_is_open(ui, "agentpick") && G.pick_frames > 1) { G.picking = false; G.after_pick = false; G.after_fn = NULL; G.pick_frames = 0; }
 }
 
 void ui_ghost_frame(void) {
@@ -438,6 +442,7 @@ void ui_ghost_frame(void) {
     if ((A.loc != LOC_FOLDER || A.searching) && (G.n || G.job)) { stop_run(); clear_ghosts(); }   /* search results come from many folders: names would be matched by name only */
     agent_set_notify(A.hwnd);
     poll_jobs();
+    ui_about_poll();
     worker_poll();
     G.tab_ok = G.n && !G.job && !ui_popup_open_any(ui) && !cui_wants_keyboard(ui);   /* what a Tab press may take (see ui_ghost_grab_tab) */
     if (G.tab_hit == 1 && G.tab_ok) { G.tab_hit = 0; accept_all(); }
@@ -453,12 +458,14 @@ void ui_ghost_frame(void) {
     memset(&G.r_bar, 0, sizeof G.r_bar); memset(&G.r_chip, 0, sizeof G.r_chip);
     memset(&G.r_accept, 0, sizeof G.r_accept); memset(&G.r_drop, 0, sizeof G.r_drop); memset(&G.r_cancel, 0, sizeof G.r_cancel);
     if (!G.picking) G.pop_open = 0;
-    bool running = G.job != NULL, show = G.picking || running || G.n > 0;
+    int ab = ui_about_state();
+    bool running = G.job != NULL, show = G.picking || running || G.n > 0 || ab;
     if (!show) return;
     char chip[96], status[96];
     agent_choice_text(chip, sizeof chip);
     if (!chip[0]) snprintf(chip, sizeof chip, "Choose an agent");
-    if (G.picking && !running && !G.n) snprintf(status, sizeof status, "Pick an agent");
+    if (ab && !running && !G.n) ui_about_status(status, sizeof status);
+    else if (G.picking && !running && !G.n) snprintf(status, sizeof status, "Pick an agent");
     else if (running) {   /* the text never changes width, so Cancel stays under the pointer */
         snprintf(status, sizeof status, "Reading %d file%s\xE2\x80\xA6", G.asked, G.asked == 1 ? "" : "s");
     } else snprintf(status, sizeof status, "%d name%s suggested", G.n, G.n == 1 ? "" : "s");
@@ -471,6 +478,7 @@ void ui_ghost_frame(void) {
             G.r_chip = cui_last_rect(ui);
             if (G.want_pick) { G.want_pick = false; G.pick_frames = 0; cui_popover_open(ui, "agentpick"); }
             if (G.picking) picker();
+            if (ab && !running && !G.n) ui_about_buttons();
             if (running) {
                 if (cui_button(ui, "Cancel", .size = CUI_SIZE_SM)) { agent_cancel(G.job); }
                 G.r_cancel = cui_last_rect(ui);
@@ -515,6 +523,7 @@ void ui_ghost_snapshot(FILE *f) {
 }
 
 void ui_ghost_shutdown(void) {
+    ui_about_shutdown();
     stop_run();
     drop_job(&G.f2job);
     if (G.worker) { WaitForSingleObject(G.worker, INFINITE); CloseHandle(G.worker); G.worker = NULL; }

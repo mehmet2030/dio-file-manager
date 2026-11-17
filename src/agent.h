@@ -44,6 +44,8 @@ bool agent_clean_name(const char *old_name, const char *suggested, char *out, si
 bool agent_looks_machine_made(const char *name);   /* IMG_1234.jpg, a8f3c2e1.pdf, Untitled, download (3) */
 /* Builds the prompt for files in one folder: names (and a text snippet when the file is plain text). */
 size_t agent_build_prompt(const char *dir, const char *const *names, int n, char *out, size_t cap);
+/* The same list with another first part (About lines): head, then "1. name" lines, with a text snippet for plain text files. */
+size_t agent_build_list(const char *head, const char *dir, const char *const *names, int n, char *out, size_t cap);
 
 /* Checks only (the window passes them from --test-state): DFM_TEST_AGENT is the command line of a stand-in agent,
    DFM_TEST_NO_AGENTS hides the real ones. */

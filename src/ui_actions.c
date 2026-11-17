@@ -541,6 +541,7 @@ static void menu_items(void) {
             char sl[96];
             ui_ghost_menu_label(sl, sizeof sl);
             if (cui_menu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) ui_ghost_suggest();
+            if (cui_menu_item(ui, "Add About Lines", .icon = CUI_ICON_SPARKLES)) ui_about_start();
         }
         if (A.loc != LOC_RECENT && cui_menu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) do_trash();
         if (A.loc == LOC_RECENT && cui_menu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) remove_recent();
