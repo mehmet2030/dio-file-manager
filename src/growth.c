@@ -66,9 +66,16 @@ static void thin(char letter) {   /* of a drive's three newest, the middle one g
     if (c >= 0 && G.s[b].time - G.s[c].time < 2 * GROWTH_DAY) drop_at(b);
 }
 
+static void drop_useless(char letter, int64_t now) {   /* a snapshot older than the week's start can never be the start again */
+    int64_t base = -1;
+    for (int i = 0; i < G.n; i++) if (G.s[i].letter == letter && now - G.s[i].time >= GROWTH_WEEK_MIN && G.s[i].time > base) base = G.s[i].time;
+    for (int i = 0; base >= 0 && i < G.n; ) { if (G.s[i].letter == letter && G.s[i].time < base) drop_at(i); else i++; }
+}
+
 static void add_snap(gsnap *s) {   /* takes the folders; f is sorted */
     if (G.n >= SNAP_TOTAL_MAX) drop_at(0);
     G.s[G.n++] = *s;
+    drop_useless(s->letter, growth_now());
     thin(s->letter);
     trim(growth_now());
     InterlockedIncrement(&G.version);
@@ -87,6 +94,13 @@ static const gfolder *find(const gsnap *s, const char *p) { gfolder k = { (char 
 typedef struct { const char *p; int64_t v, ex; } node;
 static int ncmp(const void *a, const void *b) { return strcmp(((const node *)a)->p, ((const node *)b)->p); }
 
+static uint64_t floor_of(const gsnap *s) {   /* a folder this snapshot does not list was no bigger than this: its smallest listed folder when the list is full, else the keep line */
+    if (s->n < GROWTH_FOLDERS_MAX) return GROWTH_KEEP_BYTES;
+    uint64_t m = ~0ull;
+    for (int i = 0; i < s->n; i++) if (s->f[i].path[0] && s->f[i].size < m) m = s->f[i].size;
+    return m == ~0ull ? GROWTH_KEEP_BYTES : m;
+}
+
 static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
     bool ok = false;
     memset(v, 0, sizeof *v);
@@ -100,15 +114,16 @@ static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
     }
     if (ok && rows) {
         int m = 0;
+        const uint64_t fb = B ? floor_of(B) : 0, fn = B ? floor_of(N) : 0;
         node *nd = malloc((size_t)(N->n + (B ? B->n : 0) + 1) * sizeof *nd);
         if (nd) {
             for (int i = 0; i < N->n; i++) {   /* every folder of the newest snapshot, then the ones that were only in the old */
                 const gfolder *b = B ? find(B, N->f[i].path) : NULL;
                 nd[m].p = N->f[i].path;
-                nd[m].v = B ? (int64_t)N->f[i].size - (int64_t)(b ? b->size : GROWTH_KEEP_BYTES) : (int64_t)N->f[i].fresh;   /* a folder the old snapshot did not keep was under 256 MB */
+                nd[m].v = B ? (b ? (int64_t)N->f[i].size - (int64_t)b->size : N->f[i].size > fb ? (int64_t)(N->f[i].size - fb) : 0) : (int64_t)N->f[i].fresh;   /* a folder the old snapshot did not list was at most its floor */
                 nd[m].ex = nd[m].v; m++;
             }
-            for (int i = 0; B && i < B->n; i++) if (!find(N, B->f[i].path)) { nd[m].p = B->f[i].path; nd[m].v = (int64_t)GROWTH_KEEP_BYTES - (int64_t)B->f[i].size; nd[m].ex = nd[m].v; m++; }
+            for (int i = 0; B && i < B->n; i++) if (!find(N, B->f[i].path)) { nd[m].p = B->f[i].path; nd[m].v = B->f[i].size > fn ? (int64_t)fn - (int64_t)B->f[i].size : 0; nd[m].ex = nd[m].v; m++; }
             qsort(nd, (size_t)m, sizeof *nd, ncmp);
             for (int i = 0; i < m; i++) {   /* a folder keeps its growth less its measured subfolders' */
                 if (!nd[i].p[0]) continue;

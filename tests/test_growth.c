@@ -66,7 +66,7 @@ int main(void) {
     /* The newest snapshot 6 days old or more is the start; five snapshots at most per drive. */
     growth_test_reset();
     for (int i = 0; i < 8; i++) add('C', now - (int64_t)(i * 3) * d - 60, (uint64_t)(100 - i) * GB, 6, p0, s1, f1);
-    CHECK(growth_test_count('C') == GROWTH_SNAPS_MAX, "at most 5 snapshots a drive (%d)", growth_test_count('C'));
+    CHECK(growth_test_count('C') <= GROWTH_SNAPS_MAX, "at most 5 snapshots a drive, none older than the start (%d)", growth_test_count('C'));
     CHECK(growth_total('C', now, &v) && v.net && v.base == now - 6 * d - 60, "start is the newest snapshot 6+ days old (age %lld days)", (long long)((now - v.base) / d));
 
     /* A folder the old snapshot did not keep (it was under 256 MB) counts as 256 MB, never as empty: no false growth, no false shrink above it. */
@@ -87,6 +87,28 @@ int main(void) {
     growth_test_reset();
     for (int i = 6; i >= 0; i--) add('C', now - (int64_t)i * d - 60, (uint64_t)(100 + 10 - i) * GB, 6, p0, s1, f1);
     CHECK(growth_total('C', now, &v) && v.net && now - v.base >= 6 * d && now - v.base < 7 * d, "after 7 daily walks the start is the first one (age %lld days)", (long long)((now - v.base) / d));
+
+    /* A full list (400 folders): a folder it does not list was at most its smallest listed folder, so an unchanged 900 MB folder is no growth. */
+    growth_test_reset();
+    static char nm_old[400][16], nm_new[400][16]; static const char *po[400], *pnew[400]; static uint64_t so[400], sn[400];
+    for (int i = 0; i < 400; i++) {
+        snprintf(nm_old[i], sizeof nm_old[i], i ? "f%03d" : "", i); snprintf(nm_new[i], sizeof nm_new[i], i ? "f%03d" : "", i);
+        po[i] = nm_old[i]; pnew[i] = nm_new[i]; so[i] = sn[i] = i ? 1000 * MB : 10 * GB;
+    }
+    snprintf(nm_new[1], sizeof nm_new[1], "x"); sn[1] = 900 * MB;   /* a week ago f001 (1000 MB) was listed and x (900 MB) was not; now f001 shrank and fell off */
+    add('C', now - 7 * d, 10 * GB, 400, po, so, NULL); add('C', now - 60, 10 * GB, 400, pnew, sn, NULL);
+    growth_view *vv = malloc(sizeof *vv);
+    CHECK(vv != NULL, "memory");
+    growth_rows('C', now, vv);
+    int hasx = 0; for (int i = 0; i < vv->n; i++) if (!strcmp(vv->rows[i].path, "x")) hasx = 1;
+    CHECK(!hasx, "an unchanged folder that only entered the full list is not a growth row");
+    CHECK(!vv->has_shrunk || vv->shrunk.bytes > -(int64_t)(300 * MB), "and nothing shrinks by more than the floor allows (%lld MB)", (long long)(vv->shrunk.bytes / (int64_t)MB));
+    free(vv);
+
+    /* After a gap: snapshots 8 days and 7 days old, then now: the start is the one 7 days old. */
+    growth_test_reset();
+    add('C', now - 8 * d, 100 * GB, 6, p0, s0, NULL); add('C', now - 7 * d, 200 * GB, 6, p0, s0, NULL); add('C', now - 60, 220 * GB, 6, p0, s1, f1);
+    CHECK(growth_total('C', now, &v) && v.net && v.bytes == (int64_t)(20 * GB) && v.base == now - 7 * d, "a gap keeps the newest start: +20 GB against 7 days ago (%lld GB)", (long long)(v.bytes / (int64_t)GB));
 
     /* The file: round trip, a name with a space and Persian, bounds. */
     growth_test_reset();
