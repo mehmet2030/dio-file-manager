@@ -9,13 +9,13 @@
 
 /* ---- records: one per new file, in a hash table by path ---- */
 
-enum { RF_PENDING = 1, RF_DEAD = 2, RF_NEW = 4, RF_MOVED = 8 };   /* RF_NEW: not stat'd yet, so not in a group; RF_PENDING: to be stat'd (again); RF_MOVED: arrived by a rename or a move in, so it counts only if the file itself was created recently */
+enum { RF_PENDING = 1, RF_DEAD = 2, RF_NEW = 4 };   /* RF_NEW: not stat'd yet, so not in a group; RF_PENDING: to be stat'd (again) */
 typedef struct rec { char *path; uint64_t size, t, id; uint32_t flen, hnext; uint8_t flags; } rec;   /* flen: bytes of the folder part; hnext: chain, index + 1; id: the file's creation and write times at the last stat, to know it is still the file that was tracked */
 
 enum { MAX_REC = 60000, HASH_N = 1 << 17, SETTLE_QUIET_MS = 300, SETTLE_MAX_MS = 2000, BURST_GAP_S = 600, MERGE_GAP_S = 30, MAX_GROUPS_MERGE = 4000, SETTLE_BATCH = 2048 };
 #define FT_SEC 10000000ULL
 #define KEEP_FT (24ULL * 3600 * FT_SEC)
-#define YOUNG_FT ((uint64_t)BURST_GAP_S * FT_SEC)   /* a renamed or moved-in file counts as new only when it was created within this long */
+#define YOUNG_FT ((uint64_t)BURST_GAP_S * FT_SEC)   /* an arriving file counts as new only when it was created within this long */
 
 static CRITICAL_SECTION lk;
 static bool lk_ready;
@@ -41,13 +41,12 @@ static void push_pend(uint32_t i) {
 }
 
 /* lock held. A file arrived (or came back): a new record, pending until its stat. */
-static void rec_add(const char *path, uint64_t t, uint64_t size, bool pending, bool moved) {
+static void rec_add(const char *path, uint64_t t, uint64_t size, bool pending) {
     int f = find_rec(path);
     if (f >= 0) {
         rec *r = &R[f];
         if (r->flags & RF_DEAD) { r->flags = pending ? RF_NEW : 0; Rdead--; Rlive++; }
         r->t = t; r->size = size;
-        if (pending && moved) r->flags |= RF_MOVED;
         if (pending && !(r->flags & RF_PENDING)) { r->flags |= RF_PENDING; push_pend((uint32_t)f); }
         return;
     }
@@ -56,7 +55,7 @@ static void rec_add(const char *path, uint64_t t, uint64_t size, bool pending, b
     char *p = _strdup(path);
     if (!p) return;
     rec *r = &R[Rn];
-    r->path = p; r->size = size; r->t = t; r->id = 0; r->flags = pending ? (RF_PENDING | RF_NEW | (moved ? RF_MOVED : 0)) : 0;
+    r->path = p; r->size = size; r->t = t; r->id = 0; r->flags = pending ? (RF_PENDING | RF_NEW) : 0;
     const char *sl = strrchr(p, '\\');
     r->flen = sl ? (uint32_t)(sl - p) : 0;
     uint32_t h = hash_of(p);
@@ -412,7 +411,7 @@ static void scan_new(const wchar_t *dir, int *budget, uint64_t now) {
         --*budget;
         if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) scan_new(c, budget, now); continue; }
         char u8[FS_PATH_MAX];
-        if (fs_w_to_u8(c, u8, sizeof u8) > 0) rec_add(u8, now, 0, true, true);
+        if (fs_w_to_u8(c, u8, sizeof u8) > 0) rec_add(u8, now, 0, true);
     } while (FindNextFileW(h, &f));
     FindClose(h);
 }
@@ -460,7 +459,7 @@ static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
     }
     if (fs_w_to_u8(full, u8, sizeof u8) <= 0) return;
     EnterCriticalSection(&lk);
-    rec_add(u8, now, 0, true, action == FILE_ACTION_RENAMED_NEW_NAME);
+    rec_add(u8, now, 0, true);
     LeaveCriticalSection(&lk);
 }
 
@@ -472,19 +471,23 @@ static int cmp_nm(const void *a, const void *b) { return _wcsicmp(((const nm *)a
 
 typedef struct finfo { uint64_t size, ct, id; uint8_t ok; } finfo;
 static uint64_t ft64(FILETIME f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; }
-static void finfo_set(finfo *o, DWORD attr, DWORD hi, DWORD lo, FILETIME created, FILETIME written) {
+static void finfo_set(finfo *o, DWORD attr, DWORD hi, DWORD lo, FILETIME created, FILETIME written, uint64_t fid) {
     o->ok = 0; o->size = 0; o->ct = 0; o->id = 0;
     if (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return;
     o->ok = 1; o->size = ((uint64_t)hi << 32) | lo; o->ct = ft64(created);
-    o->id = (o->ct ^ (ft64(written) * 0x9E3779B97F4A7C15ULL)) | 1;
+    o->id = (o->ct ^ (ft64(written) * 0x9E3779B97F4A7C15ULL) ^ (fid * 0xC2B2AE3D27D4EB4FULL)) | 1;   /* the file id tells a replacement from the file even when its times and size were copied */
 }
 
 static void stat_one(const char *path, finfo *o) {
     wchar_t w[FS_WPATH_MAX];
-    WIN32_FILE_ATTRIBUTE_DATA d;
+    BY_HANDLE_FILE_INFORMATION d;
     memset(o, 0, sizeof *o);
-    if (fs_u8_to_w_long(path, w, FS_WPATH_MAX) && GetFileAttributesExW(w, GetFileExInfoStandard, &d))
-        finfo_set(o, d.dwFileAttributes, d.nFileSizeHigh, d.nFileSizeLow, d.ftCreationTime, d.ftLastWriteTime);
+    if (!fs_u8_to_w_long(path, w, FS_WPATH_MAX)) return;
+    HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    if (GetFileInformationByHandle(h, &d))
+        finfo_set(o, d.dwFileAttributes, d.nFileSizeHigh, d.nFileSizeLow, d.ftCreationTime, d.ftLastWriteTime, ((uint64_t)d.nFileIndexHigh << 32) | d.nFileIndexLow);
+    CloseHandle(h);
 }
 
 static size_t folder_len(const char *p) { const char *sl = strrchr(p, '\\'); return sl ? (size_t)(sl - p) : 0; }
@@ -511,20 +514,36 @@ static void stat_paths(const char **paths, uint32_t k, finfo *fi) {
                 }
                 qsort(set, ns, sizeof *set, cmp_nm);
                 if (fs_u8_to_w_long(fb, wf, FS_WPATH_MAX) > 0) {
-                    swprintf(pat, FS_WPATH_MAX + 4, L"%ls\\*", wf);
-                    WIN32_FIND_DATAW f;
-                    HANDLE h = FindFirstFileExW(pat, FindExInfoBasic, &f, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
-                    if (h != INVALID_HANDLE_VALUE) {
+                    (void)pat;
+                    /* one handle on the folder and its listing with the file ids (FILE_ID_BOTH_DIR_INFO), in big reads */
+                    HANDLE h = CreateFileW(wf, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+                    BYTE *lb = h != INVALID_HANDLE_VALUE ? malloc(65536) : NULL;
+                    if (lb) {
                         listed = true;
-                        do {
-                            nm key = { f.cFileName, 0 };
-                            nm *hit = bsearch(&key, set, ns, sizeof *set, cmp_nm);
-                            if (!hit) continue;
-                            seen[hit->j - j] = 1;
-                            finfo_set(&fi[hit->j], f.dwFileAttributes, f.nFileSizeHigh, f.nFileSizeLow, f.ftCreationTime, f.ftLastWriteTime);
-                        } while (FindNextFileW(h, &f));
-                        FindClose(h);
+                        FILE_INFO_BY_HANDLE_CLASS cls = FileIdBothDirectoryRestartInfo;
+                        while (GetFileInformationByHandleEx(h, cls, lb, 65536)) {
+                            cls = FileIdBothDirectoryInfo;
+                            for (FILE_ID_BOTH_DIR_INFO *e = (FILE_ID_BOTH_DIR_INFO *)lb;;) {
+                                wchar_t nb[260];
+                                size_t nl = e->FileNameLength / sizeof(wchar_t);
+                                if (nl < 260) {
+                                    memcpy(nb, e->FileName, nl * sizeof(wchar_t)); nb[nl] = 0;
+                                    nm key = { nb, 0 };
+                                    nm *hit = bsearch(&key, set, ns, sizeof *set, cmp_nm);
+                                    if (hit) {
+                                        seen[hit->j - j] = 1;
+                                        FILETIME c = { (DWORD)e->CreationTime.QuadPart, (DWORD)((uint64_t)e->CreationTime.QuadPart >> 32) };
+                                        FILETIME wt = { (DWORD)e->LastWriteTime.QuadPart, (DWORD)((uint64_t)e->LastWriteTime.QuadPart >> 32) };
+                                        finfo_set(&fi[hit->j], e->FileAttributes, (DWORD)((uint64_t)e->EndOfFile.QuadPart >> 32), (DWORD)e->EndOfFile.QuadPart, c, wt, (uint64_t)e->FileId.QuadPart);
+                                    }
+                                }
+                                if (!e->NextEntryOffset) break;
+                                e = (FILE_ID_BOTH_DIR_INFO *)((BYTE *)e + e->NextEntryOffset);
+                            }
+                        }
                     }
+                    free(lb);
+                    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
                 }
                 for (uint32_t q = 0; listed && q < cnt; q++) if (!seen[q]) stat_one(paths[j + q], &fi[j + q]);   /* not in the listing: gone, or named by another case */
             }
@@ -580,8 +599,8 @@ static bool settle(bool recheck) {
         for (uint32_t j = 0; j < k; j++) {
             rec *r = &R[take[j]];
             if (r->flags & RF_DEAD) continue;
-            if (fi[j].ok && (r->flags & RF_MOVED) && fi[j].ct + YOUNG_FT < now) { rec_kill((int)take[j]); g_changed = true; }   /* an old file renamed or moved in is not a new file */
-            else if (fi[j].ok) { if ((r->flags & RF_NEW) || r->size != fi[j].size) g_changed = true; r->flags &= ~(RF_PENDING | RF_NEW | RF_MOVED); r->size = fi[j].size; r->id = fi[j].id; }
+            if (fi[j].ok && (r->flags & RF_NEW) && fi[j].ct + YOUNG_FT < now) { rec_kill((int)take[j]); g_changed = true; }   /* an old file that was moved in (it arrives as a rename or as an add) is not a new file */
+            else if (fi[j].ok) { if ((r->flags & RF_NEW) || r->size != fi[j].size) g_changed = true; r->flags &= ~(RF_PENDING | RF_NEW); r->size = fi[j].size; r->id = fi[j].id; }
             else { rec_kill((int)take[j]); g_changed = true; }
         }
         LeaveCriticalSection(&lk);
@@ -795,6 +814,6 @@ void fresh_test_feed(const char *path, uint64_t t, uint64_t size) {
     if (!lk_ready) { InitializeCriticalSection(&lk); lk_ready = true; }
     if (!bucket) bucket = calloc(HASH_N, sizeof *bucket);
     EnterCriticalSection(&lk);
-    rec_add(path, t, size, false, false);
+    rec_add(path, t, size, false);
     LeaveCriticalSection(&lk);
 }

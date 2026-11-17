@@ -103,6 +103,14 @@ bool app_animations(void) {
     return on != FALSE;
 }
 
+/* Just Made shows its columns (the folder, where it is, how many files) whatever the saved zoom is; the saved zoom (A.zv) is not touched and comes
+ * back on leaving. Applied after every change of A.zoom: a zoom key, the glide's steps and the menu all end in set_value or the tick. */
+static bool fresh_forced;
+static void force_fresh(void) {
+    if (A.loc == LOC_FRESH) { A.zoom = Z_DETAILS; A.view = VIEW_LIST; fresh_forced = true; }
+    else if (fresh_forced) { fresh_forced = false; A.zoom = stop_of(A.zv); A.view = A.zoom == Z_DETAILS ? VIEW_LIST : VIEW_GRID; }
+}
+
 static void set_value(float v) {
     if (v < 0) v = 0;
     if (v > Z_COUNT - 1) v = Z_COUNT - 1;
@@ -126,6 +134,7 @@ static void set_value(float v) {
             if (app_animations()) A.fade_t = A.size_t;
         }
     }
+    force_fresh();
     queue_view();
 }
 
@@ -165,17 +174,18 @@ void app_set_zoomv(float v, bool animate) {
     set_value(v);
 }
 
-void ui_zoom_tick(void) {
-    /* Just Made shows its columns (the folder, where it is, how many files) whatever the saved zoom is; the saved zoom is not touched and comes back on leaving */
-    static bool forced;
-    if (A.loc == LOC_FRESH) { A.zoom = Z_DETAILS; A.view = VIEW_LIST; forced = true; }
-    else if (forced) { forced = false; A.zoom = stop_of(A.zv); A.view = A.zoom == Z_DETAILS ? VIEW_LIST : VIEW_GRID; }
+static void glide_step(void) {
     if (!glide.on) return;
     double t = (cui_time(A.ui) - glide.t0) / app_glide_seconds();
     if (t >= 1) { glide.on = false; set_value(glide.to); return; }
     float e = 1.0f - (float)((1 - t) * (1 - t) * (1 - t));
     set_value(glide.from + (glide.to - glide.from) * e);
     cui_request_redraw(A.ui);
+}
+
+void ui_zoom_tick(void) {
+    glide_step();
+    force_fresh();
 }
 
 void app_load_view(void) {

@@ -62,8 +62,8 @@ static void wold(const wchar_t *name) {   /* created ten days ago */
     if (h != INVALID_HANDLE_VALUE) { SetFileTime(h, &f, NULL, NULL); CloseHandle(h); }
 }
 static void clean(void) {
-    static const wchar_t *const all[] = { L"a.txt", L"b.txt", L"c.txt", L"d.txt", L"e.txt", L"e2.txt", L"old.txt" };
-    for (int i = 0; i < 7; i++) { wchar_t w[MAX_PATH + 40]; wpath(all[i], w); DeleteFileW(w); RemoveDirectoryW(w); }
+    static const wchar_t *const all[] = { L"a.txt", L"b.txt", L"c.txt", L"d.txt", L"e.txt", L"e2.txt", L"f.txt", L"r.tmp", L"old.txt", L"old2.txt" };
+    for (int i = 0; i < 10; i++) { wchar_t w[MAX_PATH + 40]; wpath(all[i], w); DeleteFileW(w); RemoveDirectoryW(w); }
 }
 static void ev(DWORD action, const wchar_t *name) {   /* what the watcher reads from the folder */
     watch w; memset(&w, 0, sizeof w);
@@ -143,18 +143,20 @@ int main(void) {
     clean();
     {   /* S1: files replaced, written to or turned into a folder after the list was shown stay; the file renamed away stays too */
         reset();
-        static const wchar_t *const nm5[5] = { L"a.txt", L"b.txt", L"c.txt", L"d.txt", L"e.txt" };
-        for (int i = 0; i < 5; i++) { wfile(nm5[i], 100); ev(FILE_ACTION_ADDED, nm5[i]); }
+        static const wchar_t *const nm5[6] = { L"a.txt", L"b.txt", L"c.txt", L"d.txt", L"e.txt", L"f.txt" };
+        for (int i = 0; i < 6; i++) { wfile(nm5[i], 100); ev(FILE_ACTION_ADDED, nm5[i]); }
         settle(false);
         fresh_group *g = NULL; int gn = fresh_groups(&g);
-        CHECK(gn == 1 && g[0].count == 5, "five files in one group, got %d groups, first %u", gn, gn ? g[0].count : 0);
+        CHECK(gn == 1 && g[0].count == 6, "six files in one group, got %d groups, first %u", gn, gn ? g[0].count : 0);
         Sleep(60);
         wdel(L"b.txt"); wfile(L"b.txt", 37); ev(FILE_ACTION_REMOVED, L"b.txt"); ev(FILE_ACTION_ADDED, L"b.txt"); settle(false);   /* replaced, and the watcher already saw it */
         wappend(L"c.txt", 1);                                                                                                     /* written to, no event */
         wdel(L"d.txt"); wmkdir(L"d.txt");                                                                                         /* a folder where the file was */
+        wfile(L"r.tmp", 100);   /* a: replaced by a copy that has the same size and times (a restore tool, ReplaceFile): only its file id differs */
+        { wchar_t x[MAX_PATH + 40], y[MAX_PATH + 40]; wpath(L"a.txt", x); wpath(L"r.tmp", y); CopyFileW(x, y, FALSE); ReplaceFileW(x, y, NULL, 0, NULL, NULL); }
         wrename(L"e.txt", L"e2.txt"); ev(FILE_ACTION_RENAMED_OLD_NAME, L"e.txt"); ev(FILE_ACTION_RENAMED_NEW_NAME, L"e2.txt"); settle(false);
         char **p = NULL; int n = gn ? fresh_group_files(g[0].folder, g[0].start, &p) : 0;
-        CHECK(n == 1 && p && ends_with(p[0], "\\a.txt"), "only the unchanged file may go, got %d (%s)", n, n && p ? p[0] : "-");
+        CHECK(n == 1 && p && ends_with(p[0], "\\f.txt"), "only the unchanged file may go, got %d (%s)", n, n && p ? p[0] : "-");
         fresh_free_paths(p, n);
         free(g);
         clean();
@@ -163,6 +165,8 @@ int main(void) {
         reset();
         wfile(L"old.txt", 10); wfile(L"a.txt", 10);
         wold(L"old.txt");
+        wfile(L"old2.txt", 10); wold(L"old2.txt");   /* moved between two watched folders: arrives as an add */
+        ev(FILE_ACTION_ADDED, L"old2.txt");
         ev(FILE_ACTION_RENAMED_NEW_NAME, L"old.txt"); ev(FILE_ACTION_RENAMED_NEW_NAME, L"a.txt"); settle(false);
         fresh_group *g = NULL; int gn = fresh_groups(&g);
         CHECK(gn == 1 && g[0].count == 1, "only the new file counts, got %d groups, first %u", gn, gn ? g[0].count : 0);
