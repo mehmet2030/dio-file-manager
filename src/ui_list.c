@@ -7,7 +7,6 @@
 #include "ui.h"
 
 enum { C_NAME, C_LOC, C_SIZE, C_TIME, C_TYPE, C_STAR };
-enum { CELL_PAD = 24 };
 
 typedef struct colset { cui_grid_column cols[6]; int kind[6]; int n; } colset;
 
@@ -16,7 +15,7 @@ static int sort_key_of(int kind) {
 }
 
 static void add_col(colset *s, int kind, const char *title, float w, cui_text_align al, int prio) {
-    s->cols[s->n] = (cui_grid_column){ title, w, al, sort_key_of(kind) >= 0, kind == C_STAR || A.loc == LOC_FRESH, prio };
+    s->cols[s->n] = (cui_grid_column){ title, w, al, sort_key_of(kind) >= 0, kind == C_STAR, prio };
     s->kind[s->n++] = kind;
 }
 
@@ -78,33 +77,37 @@ bool ui_list_content_at(int row, float x) {   /* x: window px */
     return name_span[s].row == row + 1 && x >= name_span[s].x0 && x < name_span[s].x1;
 }
 
-static void fresh_location(cui_ctx *ui, int row, cui_rect cell, bool hovered, const char *path) {
-    const char *shown = path;
-    char fit[FS_PATH_MAX + 3];
-    float width = cell.w - CELL_PAD;
-    bool cut = ui_body_text_w(path) > width;
-    if (cut) {
-        const char *head = strchr(path, '\\'), *leaf = strrchr(path, '\\');
-        /* Keep the first two path components (workspace and project on E:\\w). */
-        for (int i = 0; head && i < 2; i++) head = strchr(head + 1, '\\');
-        if (head) {
-            const char *gap = head == leaf ? "" : "\\\xE2\x80\xA6";
-            int n = snprintf(fit, sizeof fit, "%.*s%s%s", (int)(head - path), path, gap, leaf);
-            if (ui_body_text_w(fit) <= width) shown = fit;
-            else {
-                n -= (int)strlen(leaf + 1);
-                fit[n] = 0;
-                float room = width - ui_body_text_w(fit);
-                if (room >= 20) { ui_fit_name(leaf + 1, room, cui_theme_get(ui)->text_body, fit + n); shown = fit; }
-            }
-        }
-        if (shown == path) { ui_fit_name(path, width, cui_theme_get(ui)->text_body, fit); shown = fit; }
-    }
+static void fit_location(const char *path, float width, float size, char *fit, size_t cap) {
+    const char *leaf = strrchr(path, '\\');
+    if (!leaf) { ui_fit_name(path, width, size, fit); return; }
+    const char *head = strchr(path, '\\');
+    for (int i = 0; i < 2 && head < leaf; i++) head = strchr(head + 1, '\\');
+    const char *gap = head == leaf ? "\\" : "\\\xE2\x80\xA6\\";
+    snprintf(fit, cap, "%.*s%s%s", (int)(head - path), path, gap, leaf + 1);
+    if (ui_body_text_w(fit) <= width) return;
+
+    char prefix[FS_PATH_MAX], start[FS_PATH_MAX + 3], end[FS_PATH_MAX + 3];
+    snprintf(prefix, sizeof prefix, "%.*s", (int)(head - path), path);
+    float room = width - ui_body_text_w(gap);
+    float leaf_w = ui_body_text_w(leaf + 1);
+    ui_fit_name(prefix, room - fminf(leaf_w, room * .5f), size, start);
+    ui_fit_name(leaf + 1, room - ui_body_text_w(start), size, end);
+    snprintf(fit, cap, "%s%s%s", start, gap, end);
+}
+
+static void fresh_location(cui_ctx *ui, int row, bool hovered, const char *path) {
     cui_data_grid_cell(ui);
-    cui_text(ui, shown, .nowrap = true, .line_height = 1.3f, .direction = CUI_DIRECTION_LTR);
+    cui_id id = cui_box_begin(ui, &(cui_box){ .id = "location", .dir = CUI_ROW, .align = CUI_ALIGN_CENTER,
+                                            .width = CUI_FILL, .height = CUI_FILL });
+    cui_rect cell = cui_get_rect(ui, id);
+    char fit[FS_PATH_MAX + 9];
+    bool cut = cell.w > 0 && ui_body_text_w(path) > cell.w;
+    if (cut) fit_location(path, cell.w, cui_theme_get(ui)->text_body, fit, sizeof fit);
+    cui_text(ui, cut ? fit : path, .nowrap = true, .line_height = 1.3f, .direction = CUI_DIRECTION_LTR);
+    cui_box_end(ui);
     cui_vec2 m = cui_mouse_pos(ui);
     bool hot = hovered && m.x >= cell.x && m.x < cell.x + cell.w && !cui_mouse_down(ui, CUI_MOUSE_LEFT);
-    ui_item_tooltip(ui, 0x7C300000u + (cui_id)row, cut && hot ? path : NULL, cell);
+    ui_location_tooltip(ui, 0x7C300000u + (cui_id)row, cut && hot ? path : NULL, cell);
 }
 
 void ui_list_view(void) {
@@ -113,8 +116,10 @@ void ui_list_view(void) {
     colset cs;
     columns_for(&cs);
     const char *id = ui_list_id();
-    if (A.loc == LOC_FRESH) {
-        /* CUI uses the passed widths only on the first frame. */
+    static float fresh_width;
+    if (A.loc == LOC_FRESH && fresh_width != A.content_w) {
+        /* Keep manual divider changes until the pane itself changes size. */
+        fresh_width = A.content_w;
         float *widths = cui_state(ui, cui_make_id(ui, id), cs.n * sizeof *widths);
         for (int c = 0; c < cs.n; c++) widths[c] = cs.cols[c].width;
     }
@@ -186,8 +191,7 @@ void ui_list_view(void) {
                     break;
                 case C_LOC:
                     if (A.searching) search_location_text(r, buf, sizeof buf); else view_location_text(r, buf, sizeof buf);
-                    if (A.loc == LOC_FRESH)
-                        fresh_location(ui, r, (cui_rect){ row_r.x + cs.cols[0].width, row_r.y, cs.cols[c].width, row_r.h }, row_hot, buf);
+                    if (A.loc == LOC_FRESH) fresh_location(ui, r, row_hot, buf);
                     else cui_data_grid_cell_text(ui, buf);
                     break;
                 case C_SIZE:

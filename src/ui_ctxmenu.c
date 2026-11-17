@@ -110,6 +110,57 @@ void ui_item_tooltip(cui_ctx *ui, cui_id id, const char *name, cui_rect label) {
     cui__tooltip_passive(ui, id, text);
 }
 
+/* Long locations exceed CUI's tooltip buffer. Use the same palette and a wider, wrapped surface. */
+void ui_location_tooltip(cui_ctx *ui, cui_id id, const char *path, cui_rect label) {
+    if (!path || strlen(path) < 200) { ui_item_tooltip(ui, id, path, label); return; }
+    if (ui->active || ui->hot_layer != ui->current_layer) return;
+    if (ui->tooltip_id != id) { ui->tooltip_id = id; ui->hover_start = ui->time; }
+    float wait = 0.7f - (float)(ui->time - ui->hover_start);
+    if (wait > 0) { cui__wakeup_after(ui, wait + .01f); return; }
+
+    cui_vec2 view = cui_viewport_size(ui);
+    float width = fminf(480, view.x - 34), height;
+    tip_measure m = { ui, cui__fs(ui, ui->theme.text_sm) };
+    char text[2 * FS_PATH_MAX];
+    do {
+        int lines = 0;
+        char *out = text;
+        for (const char *p = path; *p;) {
+            const char *end = p, *next = p;
+            do {
+                do { next++; } while (((unsigned char)*next & 0xC0) == 0x80);
+                if (end != p && tip_text_w(&m, p, (int)(next - p)) > width) break;
+                end = next;
+            } while (*next);
+            memcpy(out, p, (size_t)(end - p));
+            out += end - p;
+            if (*(p = end)) *out++ = '\n';
+            lines++;
+        }
+        *out = 0;
+        height = (float)lines * m.size * 1.35f + 10;
+        if (height <= view.y - 62) break;
+        m.size *= .9f;
+    } while (true);
+    int place = CUI_PLACE_BOTTOM;
+    if (label.y + label.h + 6 + height > view.y - 8) {
+        if (label.y - 6 - height >= 46) place = CUI_PLACE_TOP;
+        else { label.y = 48; label.h = 0; }
+    }
+    cui__state_entry(ui, id)->rect = label;
+    int root = cui__float_begin(ui, 0x7001718u, 0x7FFFFFF0, id, place, 6);
+    cui_node *n = &ui->nodes[root];
+    bool dark = ui->mode == CUI_THEME_DARK;
+    n->bg = cui_oklch(dark ? .93f : .20f, 0, 0, 1);
+    n->radius = CUI_CORNERS(CUI__R_ITEM(ui));
+    n->pad[0] = n->pad[2] = 5; n->pad[1] = n->pad[3] = 9;
+    n->elevation = CUI_ELEVATION_RAISED;
+    int tx = cui__text_node(ui, text, -1, CUI_FONT_MEDIUM, m.size, cui_oklch(dark ? .18f : .98f, 0, 0, 1), false);
+    ui->nodes[tx].line_height = 1.35f;
+    ui->nodes[tx].direction = CUI_DIRECTION_LTR;
+    cui__float_end(ui);
+}
+
 /* Close every open CUI popup (the one call main.c needs, so cui__ calls stay in this file). */
 void ui_popups_close_all(cui_ctx *ui) { cui__close_all_popups(ui); }
 
