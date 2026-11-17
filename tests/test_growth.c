@@ -105,6 +105,17 @@ int main(void) {
     CHECK(!vv->has_shrunk || vv->shrunk.bytes > -(int64_t)(300 * MB), "and nothing shrinks by more than the floor allows (%lld MB)", (long long)(vv->shrunk.bytes / (int64_t)MB));
     free(vv);
 
+    /* The same list sizes, a drive that really grew: no "Also shrank" on guesses (a new-only folder clamped to 0, an old-only one guessed at its floor). */
+    growth_test_reset();
+    for (int i = 0; i < 400; i++) { snprintf(nm_old[i], sizeof nm_old[i], i ? "f%03d" : "", i); snprintf(nm_new[i], sizeof nm_new[i], i ? "f%03d" : "", i); so[i] = sn[i] = 1000 * MB; }
+    so[0] = 400999 * MB; sn[0] = 402400 * MB;   /* 399 listed folders of 1000 MB, an unlisted x of 999 MB, own files 1000 MB */
+    snprintf(nm_new[1], sizeof nm_new[1], "x"); sn[1] = 300 * MB; sn[2] = 4000 * MB;   /* f001 deleted, x shrank to 300 MB, f002 grew 3000 MB, own files +100 MB */
+    add('C', now - 7 * d, so[0], 400, po, so, NULL); add('C', now - 60, sn[0], 400, pnew, sn, NULL);
+    vv = malloc(sizeof *vv);
+    CHECK(vv && growth_rows('C', now, vv), "the second full-list case builds its rows");
+    CHECK(!vv->has_shrunk || strcmp(vv->shrunk.path, ""), "the drive grew: the root is not named as what shrank");
+    free(vv);
+
     /* After a gap: snapshots 8 days and 7 days old, then now: the start is the one 7 days old. */
     growth_test_reset();
     add('C', now - 8 * d, 100 * GB, 6, p0, s0, NULL); add('C', now - 7 * d, 200 * GB, 6, p0, s0, NULL); add('C', now - 60, 220 * GB, 6, p0, s1, f1);

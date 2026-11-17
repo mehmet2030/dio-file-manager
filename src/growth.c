@@ -115,7 +115,7 @@ static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
                 const gfolder *b = B ? find(B, N->f[i].path) : NULL;
                 nd[m].p = N->f[i].path;
                 nd[m].v = B ? (b ? (int64_t)N->f[i].size - (int64_t)b->size : N->f[i].size > fb ? (int64_t)(N->f[i].size - fb) : 0) : (int64_t)N->f[i].fresh;   /* a folder the old snapshot did not list was at most its floor */
-                nd[m].ex = nd[m].v; nd[m].ub = 0; m++;
+                nd[m].ex = nd[m].v; nd[m].ub = B && !b && N->f[i].size < fb ? (int64_t)(fb - N->f[i].size) : 0; m++;
             }
             for (int i = 0; B && i < B->n; i++) if (!find(N, B->f[i].path)) { nd[m].p = B->f[i].path; nd[m].v = B->f[i].size > fn ? (int64_t)fn - (int64_t)B->f[i].size : 0; nd[m].ex = nd[m].v; nd[m].ub = (int64_t)(B->f[i].size < fn ? B->f[i].size : fn); m++; }
             qsort(nd, (size_t)m, sizeof *nd, ncmp);
