@@ -306,7 +306,7 @@ void act_trash_groups(void) {
     if (A.loc != LOC_FRESH || A.sel_n == 0 || !A.list || fs_list_state(A.list) != FS_DONE) return;
     char **all = NULL;
     size_t total = 0, cap = 0;
-    fresh_armed_clear();
+    if (!act_jobs_active()) fresh_armed_clear();   /* a job still running keeps asking for the files it was handed: only an idle moment forgets them */
     for (int i = 0; i < A.vis_n; i++) {
         if (!A.sel[i]) continue;
         char **p; int n = fresh_group_files(fs_extra(A.list, app_item(i)->path_off), app_item(i)->mtime, &p);
