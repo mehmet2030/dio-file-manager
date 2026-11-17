@@ -86,13 +86,25 @@ static void fit_location(const char *path, float width, float size, char *fit, s
     snprintf(fit, cap, "%.*s%s%s", (int)(head - path), path, gap, leaf + 1);
     if (ui_body_text_w(fit) <= width) return;
 
-    char prefix[FS_PATH_MAX], start[FS_PATH_MAX + 3], end[FS_PATH_MAX + 3];
-    snprintf(prefix, sizeof prefix, "%.*s", (int)(head - path), path);
+    char start[FS_PATH_MAX], end[FS_PATH_MAX + 3];
     float room = width - ui_body_text_w(gap);
     float leaf_w = ui_body_text_w(leaf + 1);
-    ui_fit_name(prefix, room - fminf(leaf_w, room * .5f), size, start);
-    ui_fit_name(leaf + 1, room - ui_body_text_w(start), size, end);
-    snprintf(fit, cap, "%s%s%s", start, gap, end);
+    float start_min = fminf(80, room * .5f);
+    float start_room = room - fminf(leaf_w, room - start_min);
+    int kept = 0;
+    while (path + kept < head) {
+        int next = kept + 1;
+        while (((unsigned char)path[next] & 0xC0) == 0x80) next++;
+        memcpy(start + kept, path + kept, (size_t)(next - kept));
+        start[next] = 0;
+        if (ui_body_text_w(start) > start_room) break;
+        kept = next;
+    }
+    start[kept] = 0;
+    float leaf_room = room - ui_body_text_w(start);
+    const char *last = leaf + 1;
+    if (leaf_w > leaf_room) { ui_fit_name(last, leaf_room, size, end); last = end; }
+    snprintf(fit, cap, "%s%s%s", start, gap, last);
 }
 
 static void fresh_location(cui_ctx *ui, int row, bool hovered, const char *path) {
@@ -101,6 +113,7 @@ static void fresh_location(cui_ctx *ui, int row, bool hovered, const char *path)
                                             .width = CUI_FILL, .height = CUI_FILL });
     cui_rect cell = cui_get_rect(ui, id);
     char fit[FS_PATH_MAX + 9];
+    if (cell.w <= 0) cui_request_redraw(ui);   /* the first layout gives this row its text width */
     bool cut = cell.w > 0 && ui_body_text_w(path) > cell.w;
     if (cut) fit_location(path, cell.w, cui_theme_get(ui)->text_body, fit, sizeof fit);
     cui_text(ui, cut ? fit : path, .nowrap = true, .line_height = 1.3f, .direction = CUI_DIRECTION_LTR);
