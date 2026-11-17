@@ -268,9 +268,10 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
 - Recent lists recently opened items. Recent and Starred show each item's location
   and offer Open Item Location in the item menu.
 - Just Made (sidebar row under Recent, sparkle icon, a count badge of the groups, up to 99) lists the files that were created on the
-  fixed drives while the app runs, in the last 24 hours, grouped by the folder they landed in: Folder, Location (the end of the
-  path), Files, Size and Started columns, newest first. A group is the files of one folder with at most 10 minutes between two
-  of them; groups of sibling folders written within 30 seconds of each other, and a subfolder inside a group's folder, join
+  fixed drives while the app runs, in the last 24 hours, grouped by the folder they landed in: Folder, Location, Files, Size
+  and Started columns, newest first. Location gets room ahead of long Folder names and shows the start and end of the path
+  when it has to shorten the middle. Hover over a shortened path to see it in the tooltip. A group is the files of one folder
+  with at most 10 minutes between two of them. Groups of sibling folders written within 30 seconds of each other, and a subfolder inside a group's folder, join
   the folder above (never a drive's top or the profile folder), so three worktrees that a build fills show as one group.
   Not counted: the user's %TEMP% and %TMP%, Windows, Program Files, ProgramData, AppData, `.git`, dot folders in the profile,
   the Recycle Bin and this program's own copy files; a project's own `tmp` folder is counted. A file that is created and

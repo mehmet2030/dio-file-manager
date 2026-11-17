@@ -7,6 +7,7 @@
 #include "ui.h"
 
 enum { C_NAME, C_LOC, C_SIZE, C_TIME, C_TYPE, C_STAR };
+enum { CELL_PAD = 24 };
 
 typedef struct colset { cui_grid_column cols[6]; int kind[6]; int n; } colset;
 
@@ -15,7 +16,7 @@ static int sort_key_of(int kind) {
 }
 
 static void add_col(colset *s, int kind, const char *title, float w, cui_text_align al, int prio) {
-    s->cols[s->n] = (cui_grid_column){ title, w, al, sort_key_of(kind) >= 0, kind == C_STAR, prio };
+    s->cols[s->n] = (cui_grid_column){ title, w, al, sort_key_of(kind) >= 0, kind == C_STAR || A.loc == LOC_FRESH, prio };
     s->kind[s->n++] = kind;
 }
 
@@ -27,11 +28,17 @@ static void columns_for(colset *s) {
         add_col(s, C_TIME, "Date Deleted", 160, CUI_TEXT_LEFT, 0);
         add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 2);
     } else if (A.loc == LOC_FRESH) {
-        add_col(s, C_NAME, "Folder", 200, CUI_TEXT_LEFT, 0);
-        add_col(s, C_LOC, "Location", 240, CUI_TEXT_LEFT, 3);
-        add_col(s, C_TYPE, "Files", 80, CUI_TEXT_RIGHT, 1);
-        add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 1);
-        add_col(s, C_TIME, "Started", 140, CUI_TEXT_LEFT, 0);
+        enum { FILES = 64, SIZE = 88, STARTED = 96 };
+        float width = A.content_w - 4;
+        float folder = fminf(200, fmaxf(96, floorf(width * 0.24f)));
+        float spare = width - folder - 248;
+        float stats = spare >= FILES + SIZE + STARTED ? FILES + SIZE + STARTED :
+                      spare >= FILES + STARTED ? FILES + STARTED : spare >= STARTED ? STARTED : 0;
+        add_col(s, C_NAME, "Folder", folder, CUI_TEXT_LEFT, 0);
+        add_col(s, C_LOC, "Location", width - folder - stats, CUI_TEXT_LEFT, 0);
+        add_col(s, C_TYPE, "Files", FILES, CUI_TEXT_RIGHT, 2);
+        add_col(s, C_SIZE, "Size", SIZE, CUI_TEXT_RIGHT, 3);
+        add_col(s, C_TIME, "Started", STARTED, CUI_TEXT_LEFT, 1);
     } else if (A.loc == LOC_FOLDER && !A.searching) {
         add_col(s, C_NAME, "Name", 380, CUI_TEXT_LEFT, 0);
         add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 1);
@@ -71,11 +78,46 @@ bool ui_list_content_at(int row, float x) {   /* x: window px */
     return name_span[s].row == row + 1 && x >= name_span[s].x0 && x < name_span[s].x1;
 }
 
+static void fresh_location(cui_ctx *ui, int row, cui_rect cell, bool hovered, const char *path) {
+    const char *shown = path;
+    char fit[FS_PATH_MAX + 3];
+    float width = cell.w - CELL_PAD;
+    bool cut = ui_body_text_w(path) > width;
+    if (cut) {
+        const char *head = strchr(path, '\\'), *leaf = strrchr(path, '\\');
+        /* Keep the first two path components (workspace and project on E:\\w). */
+        for (int i = 0; head && i < 2; i++) head = strchr(head + 1, '\\');
+        if (head) {
+            const char *gap = head == leaf ? "" : "\\\xE2\x80\xA6";
+            int n = snprintf(fit, sizeof fit, "%.*s%s%s", (int)(head - path), path, gap, leaf);
+            if (ui_body_text_w(fit) <= width) shown = fit;
+            else {
+                n -= (int)strlen(leaf + 1);
+                fit[n] = 0;
+                float room = width - ui_body_text_w(fit);
+                if (room >= 20) { ui_fit_name(leaf + 1, room, cui_theme_get(ui)->text_body, fit + n); shown = fit; }
+            }
+        }
+        if (shown == path) { ui_fit_name(path, width, cui_theme_get(ui)->text_body, fit); shown = fit; }
+    }
+    cui_data_grid_cell(ui);
+    cui_text(ui, shown, .nowrap = true, .line_height = 1.3f, .direction = CUI_DIRECTION_LTR);
+    cui_vec2 m = cui_mouse_pos(ui);
+    bool hot = hovered && m.x >= cell.x && m.x < cell.x + cell.w && !cui_mouse_down(ui, CUI_MOUSE_LEFT);
+    ui_item_tooltip(ui, 0x7C300000u + (cui_id)row, cut && hot ? path : NULL, cell);
+}
+
 void ui_list_view(void) {
     cui_ctx *ui = A.ui;
     A.cols = 1; A.cell_h = 36;
     colset cs;
     columns_for(&cs);
+    const char *id = ui_list_id();
+    if (A.loc == LOC_FRESH) {
+        /* CUI uses the passed widths only on the first frame. */
+        float *widths = cui_state(ui, cui_make_id(ui, id), cs.n * sizeof *widths);
+        for (int c = 0; c < cs.n; c++) widths[c] = cs.cols[c].width;
+    }
     int cur = 0;
     for (int i = 0; i < cs.n; i++) if (sort_key_of(cs.kind[i]) == A.sort_key) cur = i;
     cui_table_sort sort = { cur, A.sort_desc };
@@ -89,7 +131,7 @@ void ui_list_view(void) {
         float view_h = A.content_h > 50 ? A.content_h : 400;
         if (reset || idx < A.first_row || idx >= A.last_row - 1) ui_list_scroll_to("list", (float)idx * 36.0f - (view_h - 40.0f - 36.0f) / 2);
     }
-    if (cui_data_grid_begin(ui, "list", cs.cols, cs.n, A.vis_n, &first, &last, .row_height = 36, .selected = A.sel,
+    if (cui_data_grid_begin(ui, id, cs.cols, cs.n, A.vis_n, &first, &last, .row_height = 36, .selected = A.sel,
                             .hide_checkboxes = true, .sort = &sort, .cursor = &A.cursor, .anchor = &A.anchor)) {
         A.first_row = first; A.last_row = last;
         A.hover = -1;   /* this frame's rows set it; a hover left from an earlier frame would send a background drop into that folder */
@@ -144,7 +186,9 @@ void ui_list_view(void) {
                     break;
                 case C_LOC:
                     if (A.searching) search_location_text(r, buf, sizeof buf); else view_location_text(r, buf, sizeof buf);
-                    cui_data_grid_cell_text(ui, buf);
+                    if (A.loc == LOC_FRESH)
+                        fresh_location(ui, r, (cui_rect){ row_r.x + cs.cols[0].width, row_r.y, cs.cols[c].width, row_r.h }, row_hot, buf);
+                    else cui_data_grid_cell_text(ui, buf);
                     break;
                 case C_SIZE:
                     if (A.loc == LOC_FRESH) { fs_format_size(buf, sizeof buf, e->size); cui_data_grid_cell_text(ui, buf); }   /* the group's own new bytes, not the folder's size */

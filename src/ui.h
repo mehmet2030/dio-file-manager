@@ -245,6 +245,7 @@ void ui_view_options_surface(void);
 void ui_columns_begin(int *rows, int *first, int *last);
 void ui_columns_end(void);
 void ui_columns_reveal(int column);
+const char *ui_list_id(void);
 float ui_list_column_width(int column);            /* the details grid's width for a column, for the test state */
 void ui_list_scroll_to(const char *id, float y);   /* the details grid keeps its scroll under its own id xor a CUI constant, not under the id it is given */
 void ui_band_begin(void);                  /* inside the file view's scroll container, before its rows */

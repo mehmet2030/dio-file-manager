@@ -73,16 +73,8 @@ void view_location_text(int vis, char *out, size_t cap) {
     app_path_of(vis, p, sizeof p);
     if (!fs_parent(p, d, sizeof d)) snprintf(d, sizeof d, "%s", p);
     size_t hl = A.places[0][0] ? strlen(A.places[0]) : 0;
-    if (hl && _strnicmp(d, A.places[0], hl) == 0 && (d[hl] == 0 || d[hl] == '\\')) snprintf(out, cap, "Home%s", d + hl);
+    if (A.loc != LOC_FRESH && hl && _strnicmp(d, A.places[0], hl) == 0 && (d[hl] == 0 || d[hl] == '\\')) snprintf(out, cap, "Home%s", d + hl);
     else snprintf(out, cap, "%s", d);
-    if (A.loc == LOC_FRESH && strlen(out) > 36) {   /* the end of the path tells the worktrees apart: keep it, cut the front */
-        const char *t = out + strlen(out) - 35;
-        while ((*t & 0xC0) == 0x80) t++;   /* never start inside a multi-byte letter (Persian names) */
-        const char *b = strchr(t, '\\');
-        char k[FS_PATH_MAX];
-        snprintf(k, sizeof k, "\xE2\x80\xA6%s", b ? b : t);
-        snprintf(out, cap, "%s", k);
-    }
 }
 
 /* Open Item Location: the folder that holds the item, with the item selected. */

@@ -185,9 +185,12 @@ void ui_press_release(void) {
 }
 
 /* The scroll state of the named view: Details is CUI's data grid, which keeps its scrolling beside its own state. */
+const char *ui_list_id(void) { return A.loc == LOC_FRESH ? "fresh-list" : "list"; }
+
 static cui_scroll_state *view_scroll(const char *id) {
-    cui_id sid = cui_make_id(A.ui, id);
-    if (!strcmp(id, "list")) sid ^= 0x5C011u;
+    bool details = !strcmp(id, "list");
+    cui_id sid = cui_make_id(A.ui, details ? ui_list_id() : id);
+    if (details) sid ^= 0x5C011u;
     return cui_state(A.ui, sid, sizeof(cui_scroll_state));
 }
 
@@ -324,12 +327,12 @@ void ui_columns_reveal(int column) {
 
 /* CUI's data grid scrolls a child state at its id xor 0x5C011: cui_scroll_to on the grid's own id writes into its column widths. */
 void ui_list_scroll_to(const char *id, float y) {
-    cui_scroll_state *st = cui_state(A.ui, cui_make_id(A.ui, id) ^ 0x5C011u, sizeof *st);
+    cui_scroll_state *st = view_scroll(id);
     st->ty = y < 0 ? 0 : y;
 }
 
 float ui_list_column_width(int column) {
-    float *widths = cui_state(A.ui, cui_make_id(A.ui, "list"), 32 * sizeof(float));   /* the first member of CUI's grid state */
+    float *widths = cui_state(A.ui, cui_make_id(A.ui, ui_list_id()), 32 * sizeof(float));   /* the first member of CUI's grid state */
     return widths[column];
 }
 
