@@ -44,7 +44,7 @@ typedef struct fs_list {
     int vkind;           /* 0 a folder; else FS_V_* (Recent, Starred, Trash) */
     bool mixed;          /* sort without putting folders first */
 } fs_list;
-enum { FS_V_NONE = 0, FS_V_RECENT = 1, FS_V_STARRED = 2, FS_V_TRASH = 3 };
+enum { FS_V_NONE = 0, FS_V_RECENT = 1, FS_V_STARRED = 2, FS_V_TRASH = 3, FS_V_FRESH = 4 };
 
 fs_list *fs_list_start(const char *path, int sort_key, bool sort_desc);  /* returns at once */
 void fs_test_list_delay(unsigned ms);   /* checks only: every listing waits this long before it reads, so the loading view can be seen */

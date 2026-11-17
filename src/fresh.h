@@ -1,0 +1,29 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+/* Just Made: the files created on the fixed drives while the app runs, grouped by the folder they landed in.
+ * One worker thread holds ReadDirectoryChangesW handles (overlapped, on one completion port) and settles bursts; with nothing
+ * written it waits with no timeout (no timer). Nothing is kept on disk; records older than 24 hours leave. */
+void fresh_start(void *hwnd, void (*notify)(void));   /* the notify callback only posts a message; called at most about once a second */
+unsigned fresh_version(void);                         /* changes whenever the groups may have changed */
+int fresh_group_total(void);                          /* groups now, for the sidebar badge (computed on the worker) */
+bool fresh_missed(void);                              /* a buffer overflowed: some changes were missed */
+bool fresh_running(void);
+
+typedef struct fresh_group {
+    char folder[1040];
+    uint64_t start, end;       /* FILETIME of the first and the last file of the group */
+    uint32_t count;
+    uint64_t bytes;
+} fresh_group;
+/* A copy of the groups, newest first; free with free(). Blocking (stats files of the last minutes): call on a worker. */
+int fresh_groups(fresh_group **out);
+/* The new files of one group (folder and start as listed), as UTF-8 paths; free with fresh_free_paths. */
+int fresh_group_files(const char *folder, uint64_t start, char ***paths);
+void fresh_free_paths(char **p, int n);
+void fresh_force_refresh(void);                       /* the window trashed a group: reload the view once the job ends */
+bool fresh_take_refresh(void);
+/* Pure helpers, also used by tests/test_fresh.c */
+bool fresh_path_excluded(const wchar_t *path);        /* noise: Windows, Program Files, AppData, .git, temp folders ... */

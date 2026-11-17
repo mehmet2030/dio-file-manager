@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ui.h"
+#include "fresh.h"
 #include "dlgtext.h"
 #include "ops.h"
 #include "clip.h"
@@ -104,7 +105,7 @@ static void toast_error(const char *title, DWORD code, const char *path) {
     cui_toast(A.ui, title, .description = d, .tone = CUI_TONE_DANGER, .duration = 7);
 }
 
-static bool files_view(void) { return A.loc != LOC_OTHER && A.loc != LOC_TRASH && A.list && fs_list_state(A.list) == FS_DONE; }
+static bool files_view(void) { return A.loc != LOC_OTHER && A.loc != LOC_TRASH && A.loc != LOC_FRESH && A.list && fs_list_state(A.list) == FS_DONE; }
 void act_reselect(const char *name) { snprintf(G.reselect, sizeof G.reselect, "%s", name); G.reselect_reveal = false; }
 static bool in_folder(void) { return A.loc == LOC_FOLDER && !A.searching && A.list && fs_list_state(A.list) == FS_DONE; }
 
@@ -300,7 +301,26 @@ static void remove_recent(void) {
     }
 }
 
+/* Just Made: a row is a group, not a folder to delete: only the files that arrived in it go to the Recycle Bin (one job, one Undo). */
+void act_trash_groups(void) {
+    if (A.loc != LOC_FRESH || A.sel_n == 0 || !A.list || fs_list_state(A.list) != FS_DONE) return;
+    char **all = NULL;
+    size_t total = 0, cap = 0;
+    for (int i = 0; i < A.vis_n; i++) {
+        if (!A.sel[i]) continue;
+        char **p; int n = fresh_group_files(fs_extra(A.list, app_item(i)->path_off), app_item(i)->mtime, &p);
+        for (int k = 0; k < n; k++) {
+            if (total == cap) { cap = cap ? cap * 2 : 256; all = realloc(all, cap * sizeof *all); }
+            all[total++] = p[k];   /* the strings move to `all`; only the array is freed */
+        }
+        free(p);
+    }
+    if (total) { fresh_force_refresh(); start_job(OPS_TRASH, all, total, NULL, NULL, "Moving to Trash"); }
+    free_paths(all, total);
+}
+
 static void do_trash(void) {
+    if (A.loc == LOC_FRESH) { act_trash_groups(); return; }
     if (A.loc == LOC_TRASH) { views_ask_delete(); return; }
     if (!files_view() || A.sel_n == 0 || A.loc == LOC_RECENT) return;
     size_t n;
@@ -523,6 +543,13 @@ void act_pre_frame(void) {
 static void menu_items(void) {
     cui_ctx *ui = A.ui;
     if (A.loc == LOC_TRASH) { views_trash_menu(); return; }
+    if (A.loc == LOC_FRESH) {
+        if (G.ctx_item && A.sel_n > 0) {
+            if (cui_menu_item(ui, "Open Folder", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter", .disabled = A.sel_n != 1)) open_selected();
+            if (cui_menu_item(ui, "Move New Files to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act_trash_groups();
+        } else if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) app_select_all();
+        return;
+    }
     bool folder_ok = in_folder();
     bool virt = A.loc != LOC_FOLDER || A.searching;   /* Recent, Starred or search results: items from many folders */
     if (G.ctx_item && A.sel_n > 0) {

@@ -223,7 +223,7 @@ void dnd_row(const char *target) {
 }
 
 void dnd_press(int idx) {
-    if (idx < 0 || idx >= A.vis_n || A.loc == LOC_TRASH || A.loc == LOC_OTHER || D.session || D.drag_posted) return;
+    if (idx < 0 || idx >= A.vis_n || A.loc == LOC_TRASH || A.loc == LOC_OTHER || A.loc == LOC_FRESH || D.session || D.drag_posted) return;
     if (app_item(idx)->flags & FS_INCOMING) return;
     D.press = idx;
     D.press_at = cui_mouse_pos(A.ui);
@@ -564,7 +564,7 @@ static IDataObject *make_drag_data(char ***paths, size_t *n) {
 
 void dnd_run(void) {
     D.drag_posted = false;
-    if (A.loc == LOC_TRASH || A.loc == LOC_OTHER || !act_drop_allowed()) return;
+    if (A.loc == LOC_TRASH || A.loc == LOC_OTHER || A.loc == LOC_FRESH || !act_drop_allowed()) return;
     char **paths; size_t n;
     IDataObject *d = make_drag_data(&paths, &n);
     if (!d) return;

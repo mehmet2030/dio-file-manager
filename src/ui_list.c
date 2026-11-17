@@ -26,6 +26,12 @@ static void columns_for(colset *s) {
         add_col(s, C_LOC, "Original Location", 260, CUI_TEXT_LEFT, 1);
         add_col(s, C_TIME, "Date Deleted", 160, CUI_TEXT_LEFT, 0);
         add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 2);
+    } else if (A.loc == LOC_FRESH) {
+        add_col(s, C_NAME, "Folder", 280, CUI_TEXT_LEFT, 0);
+        add_col(s, C_LOC, "Location", 260, CUI_TEXT_LEFT, 2);
+        add_col(s, C_TYPE, "Files", 90, CUI_TEXT_RIGHT, 3);
+        add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 1);
+        add_col(s, C_TIME, "Started", 140, CUI_TEXT_LEFT, 0);
     } else if (A.loc == LOC_FOLDER && !A.searching) {
         add_col(s, C_NAME, "Name", 380, CUI_TEXT_LEFT, 0);
         add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 1);
@@ -154,7 +160,8 @@ void ui_list_view(void) {
                     cui_data_grid_cell_text(ui, buf);
                     break;
                 case C_TYPE:
-                    cui_data_grid_cell_text(ui, fs_kind_name(e->kind));
+                    if (A.loc == LOC_FRESH) { snprintf(buf, sizeof buf, "%s", fs_extra(A.list, e->id_off)); cui_data_grid_cell_text(ui, buf); }
+                    else cui_data_grid_cell_text(ui, fs_kind_name(e->kind));
                     break;
                 case C_STAR: {
                     cui_data_grid_cell(ui);

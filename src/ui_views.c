@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "dlgtext.h"
 #include "views.h"
+#include "fresh.h"
 #include "starred.h"
 
 static const float PI_F = 3.14159265f;
@@ -157,6 +158,19 @@ void ui_trash_bar(void) {
         cui_text(ui, t, .color = CUI_COLOR_TEXT_SECONDARY, .width = CUI_FILL);
         if (cui_button(ui, "Restore", .size = CUI_SIZE_SM, .disabled = A.sel_n == 0 || busy)) views_restore_selection();
         if (cui_button(ui, "Empty Trash\xE2\x80\xA6", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_DANGER, .disabled = !loaded || A.list->count == 0 || busy)) views_ask_empty();
+    }
+    cui_separator(ui);
+}
+
+void ui_fresh_bar(void) {
+    cui_ctx *ui = A.ui;
+    bool loaded = A.list && fs_list_state(A.list) == FS_DONE;
+    cui_row(ui, .width = CUI_FILL, .pad_x = 16, .pad_y = 8, .gap = 8, .align = CUI_ALIGN_CENTER) {
+        char t[160] = "";
+        if (loaded) snprintf(t, sizeof t, A.vis_n == 1 ? "1 group of new files, the last 24 hours" : "%d groups of new files, the last 24 hours", A.vis_n);
+        if (fresh_missed()) snprintf(t + strlen(t), sizeof t - strlen(t), loaded ? ". Some changes were missed." : "Some changes were missed.");
+        cui_text(ui, t, .color = CUI_COLOR_TEXT_SECONDARY, .width = CUI_FILL);
+        if (cui_button(ui, "Move to Trash", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_DANGER, .disabled = A.sel_n == 0)) act_trash_groups();
     }
     cui_separator(ui);
 }

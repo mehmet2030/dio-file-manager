@@ -6,7 +6,7 @@
 #include "fs.h"
 #include <stdio.h>
 
-enum { LOC_FOLDER = 0, LOC_RECENT, LOC_STARRED, LOC_TRASH, LOC_OTHER };
+enum { LOC_FOLDER = 0, LOC_RECENT, LOC_STARRED, LOC_TRASH, LOC_OTHER, LOC_FRESH };
 enum { VIEW_GRID = 0, VIEW_LIST = 1 };
 enum { Z_DETAILS, Z_LIST, Z_SMALL, Z_MEDIUM, Z_LARGE, Z_EXTRA, Z_COUNT };
 enum { HIST_MAX = 48 };
@@ -225,6 +225,8 @@ void views_frame(void);
 bool views_modal_open(void);
 int views_state(void);
 void ui_trash_bar(void);
+void ui_fresh_bar(void);                    /* Just Made: the line above the groups */
+void act_trash_groups(void);                /* Just Made: the selected groups' new files go to the Recycle Bin */
 void ui_other_locations(void);
 void act_reselect(const char *name);
 

@@ -24,6 +24,7 @@
 #include "foldersize.h"
 #include "resident.h"
 #include "watch.h"
+#include "fresh.h"
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
@@ -244,6 +245,7 @@ static void poll_list(void) {
 /* ---- navigation ---- */
 
 static void quiet_cleanup(void);
+static unsigned fresh_seen;   /* the trail version the open Just Made list was asked at */
 static bool watch_wanted;   /* a change settled on disk: list the folder again, quietly, when the window can */
 static void load_entry(const char *entry) {
     cmp_close();   /* every way to another listing (a folder, Back, Forward, a place) ends the comparison */
@@ -263,7 +265,7 @@ static void load_entry(const char *entry) {
     } else {
         A.loc = LOC_FOLDER;
     }
-    bool by_date = A.loc == LOC_RECENT || A.loc == LOC_TRASH;
+    bool by_date = A.loc == LOC_RECENT || A.loc == LOC_TRASH || A.loc == LOC_FRESH;
     if (by_date && !A.sort_swapped) {
         A.saved_key = A.sort_key; A.saved_desc = A.sort_desc; A.sort_swapped = true;
         A.sort_key = FS_SORT_MODIFIED; A.sort_desc = true;
@@ -273,6 +275,7 @@ static void load_entry(const char *entry) {
     if (A.loc == LOC_RECENT) A.list = fs_list_start_virtual(FS_V_RECENT, A.sort_key, A.sort_desc);
     else if (A.loc == LOC_STARRED) A.list = fs_list_start_virtual(FS_V_STARRED, A.sort_key, A.sort_desc);
     else if (A.loc == LOC_TRASH) A.list = fs_list_start_virtual(FS_V_TRASH, A.sort_key, A.sort_desc);
+    else if (A.loc == LOC_FRESH) { fresh_seen = fresh_version(); A.list = fs_list_start_virtual(FS_V_FRESH, A.sort_key, A.sort_desc); }
     else if (A.loc == LOC_OTHER) A.drive_n = fs_drives(A.drives, 26);
     else {
         A.loc = LOC_FOLDER;
@@ -398,7 +401,18 @@ void app_reload_after_job(void) {
 /* The watch (watch.c) says another program changed the open folder: list it again quietly, once per settled burst. Never
  * while a listing runs (the new listing is read after the old one, so a change made meanwhile is not lost), and not in
  * search (Esc lists the folder again). */
+static void poll_fresh(void) {   /* Just Made is open and the trail changed: list it again, once, unless a selection or a running job would be lost */
+    if (A.loc != LOC_FRESH || !A.list || !A.list_seen || next_list || fs_list_state(A.list) == FS_LOADING) return;
+    bool forced = fresh_take_refresh();
+    unsigned v = fresh_version();
+    if (!forced && v == fresh_seen) return;
+    if (act_jobs_active() || (A.sel_n && !forced)) { if (forced) fresh_force_refresh(); cui_request_wakeup(A.ui, 0.2f); return; }
+    fresh_seen = v;
+    app_reload();
+}
+
 static void poll_watch(void) {
+    poll_fresh();
     if (watch_take()) watch_wanted = true;
     if (!watch_wanted) return;
     if (A.loc != LOC_FOLDER || A.searching || !A.list || fs_list_state(A.list) == FS_FAILED) { watch_wanted = false; return; }
@@ -570,6 +584,7 @@ static void list_body(void) {
         if (A.loc == LOC_RECENT) ui_state_view(CUI_ICON_CLOCK, "No Recent Files", "Files you open will show up here.", NULL);
         else if (A.loc == LOC_STARRED) ui_state_view(CUI_ICON_STAR, "No Starred Files", "Star a file or folder to find it quickly.", NULL);
         else if (A.loc == LOC_TRASH) ui_state_view(CUI_ICON_TRASH_2, "Trash is Empty", "Items you move to the Trash will show up here.", NULL);
+        else if (A.loc == LOC_FRESH) ui_state_view(CUI_ICON_SPARKLES, "Nothing New Yet", fresh_running() ? "Files created on your drives while this app runs show up here, grouped by folder." : "Could not watch the drives for new files.", NULL);
         else { ui_state_view(CUI_ICON_FOLDER_OPEN, "Folder is Empty", NULL, NULL); }
         return;
     }
@@ -598,6 +613,10 @@ static void content_body(void) {
     if (A.loc == LOC_OTHER) { ui_other_locations(); return; }
     if (A.loc == LOC_TRASH) {
         cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) { ui_trash_bar(); list_body(); }
+        return;
+    }
+    if (A.loc == LOC_FRESH) {
+        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) { ui_fresh_bar(); list_body(); }
         return;
     }
     list_body();
@@ -759,7 +778,7 @@ static void parse_args(options *o) {
         if (!wcscmp(a, L"--shot") && more) arg_u8(argv[++i], o->shot, sizeof o->shot);
         else if (!wcscmp(a, L"--test-state") && more) arg_u8(argv[++i], o->test_state, sizeof o->test_state);
         else if (!wcscmp(a, L"--path") && more) arg_u8(argv[++i], o->path, sizeof o->path);
-        else if (!wcscmp(a, L"--loc") && more) { ++i; o->loc = !wcscmp(argv[i], L"recent") ? LOC_RECENT : !wcscmp(argv[i], L"starred") ? LOC_STARRED : !wcscmp(argv[i], L"trash") ? LOC_TRASH : !wcscmp(argv[i], L"other") ? LOC_OTHER : 0; }
+        else if (!wcscmp(a, L"--loc") && more) { ++i; o->loc = !wcscmp(argv[i], L"recent") ? LOC_RECENT : !wcscmp(argv[i], L"starred") ? LOC_STARRED : !wcscmp(argv[i], L"trash") ? LOC_TRASH : !wcscmp(argv[i], L"other") ? LOC_OTHER : !wcscmp(argv[i], L"fresh") ? LOC_FRESH : 0; }
         else if (!wcscmp(a, L"--select") && more) arg_u8(argv[++i], o->select, sizeof o->select);
         else if (!wcscmp(a, L"--search") && more) arg_u8(argv[++i], o->search, sizeof o->search);
         else if (!wcscmp(a, L"--act") && more) { ++i; o->act = !wcscmp(argv[i], L"menu") ? 1 : !wcscmp(argv[i], L"bgmenu") ? 2 : !wcscmp(argv[i], L"rename") ? 3 : !wcscmp(argv[i], L"newdir") ? 4 : !wcscmp(argv[i], L"listmenu") ? 5 : !wcscmp(argv[i], L"listbg") ? 6 : 0; }
@@ -818,6 +837,13 @@ static void test_snapshot(const char *base) {
     FILE *f = fopen(output, "w");
     if (!f) return;
     fprintf(f, "{\"loc\":%d,\"trash\":%d,\"views\":%d,\"path\":", A.loc, A.trash_n, views_state()); json_text(f, A.path);
+    fprintf(f, ",\"fresh_total\":%d,\"fresh_missed\":%d,\"fresh_running\":%d,\"fresh\":[", fresh_group_total(), fresh_missed(), fresh_running());
+    for (int i = 0; A.loc == LOC_FRESH && A.list && i < A.vis_n; i++) {   /* Just Made: the shown groups, for the checks */
+        fprintf(f, "%s[", i ? "," : "");
+        json_text(f, fs_extra(A.list, app_item(i)->path_off));
+        fprintf(f, ",%s,%llu,%llu]", fs_extra(A.list, app_item(i)->id_off), (unsigned long long)app_item(i)->size, (unsigned long long)app_item(i)->mtime);
+    }
+    fprintf(f, "]");
     fprintf(f, ",\"view\":%d,\"state\":%d,\"count\":%d,\"selected\":%d,\"cursor\":%d,"
                "\"first\":%d,\"last\":%d,\"cols\":%d,\"hidden\":%d,\"narrow\":%d,\"overlay\":%d,"
                "\"typing\":%d,\"ctx\":%d,\"search\":%d,\"searching\":%d,\"act\":%d,\"row\":[%.2f,%.2f,%.2f,%.2f],\"selection\":[",
@@ -1004,6 +1030,7 @@ int main(void) {
     }
     growth_start(sizes_notify, fs_drives);
     watch_init(A.hwnd, watch_notify);
+    fresh_start(A.hwnd, watch_notify);
     if (test_mode && getenv("DFM_TEST_FSZ_DELAY_MS")) fsz_test_delay((unsigned)atoi(getenv("DFM_TEST_FSZ_DELAY_MS")));
     ui_text_clipboard(A.ui);
     chrome_init(hwnd, o.w, o.h, 360, 280);

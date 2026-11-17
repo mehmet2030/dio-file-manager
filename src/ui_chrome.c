@@ -6,6 +6,7 @@
 #include <string.h>
 #include <cui_internal.h>
 #include "ui.h"
+#include "fresh.h"
 #include "dlgtext.h"
 #include "watch.h"
 #include "sidebar.h"
@@ -329,6 +330,13 @@ void ui_sidebar_places(void) {
             if (place_row("Recent", CUI_ICON_CLOCK, A.loc == LOC_RECENT)) app_navigate("@1");
             row_rclick(cui_last_rect(ui), "recent", false);
         }
+        if (!sidebar_is_hidden("fresh")) {
+            top++;
+            char fb[16];
+            snprintf(fb, sizeof fb, "%d", fresh_group_total() > 99 ? 99 : fresh_group_total());
+            if (cui_nav_item(A.ui, "Just Made", .icon = CUI_ICON_SPARKLES, .selected = A.loc == LOC_FRESH, .group = A.loc == LOC_FRESH ? "Just Made" : "places", .badge = fresh_group_total() > 0 ? fb : NULL)) app_navigate("@5");
+            row_rclick(cui_last_rect(ui), "fresh", false);
+        }
         if (!sidebar_is_hidden("starred")) {
             top++;
             if (place_row("Starred", CUI_ICON_STAR, A.loc == LOC_STARRED)) app_navigate("@2");
@@ -435,7 +443,7 @@ static int build_segments(bool *home_first) {
     int n = 0;
     *home_first = false;
     if (A.loc != LOC_FOLDER) {
-        const char *t = A.loc == LOC_RECENT ? "Recent" : A.loc == LOC_STARRED ? "Starred" : A.loc == LOC_TRASH ? "Trash" : "Other Locations";
+        const char *t = A.loc == LOC_RECENT ? "Recent" : A.loc == LOC_STARRED ? "Starred" : A.loc == LOC_TRASH ? "Trash" : A.loc == LOC_FRESH ? "Just Made" : "Other Locations";
         snprintf(seg_label[0], sizeof seg_label[0], "%s", t);
         seg_path[0][0] = 0;
         return 1;

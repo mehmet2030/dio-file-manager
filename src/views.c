@@ -11,6 +11,7 @@
 #include "recent.h"
 #include "trash.h"
 #include "starred.h"
+#include "fresh.h"
 
 static const char *leaf_of(const char *p) {
     const char *l = strrchr(p, '\\');
@@ -63,11 +64,26 @@ static long fill_trash(fs_list *l) {
     return FS_DONE;
 }
 
+/* Just Made: one row per group. The name is the folder's last part, the path the folder, the time the group's start, the size its
+ * new files' total; the "id" holds the file count as text (the Files column). */
+static long fill_fresh(fs_list *l) {
+    fresh_group *g = NULL;
+    int n = fresh_groups(&g);
+    for (int i = 0; i < n && !l->abandoned; i++) {
+        char cnt[16];
+        snprintf(cnt, sizeof cnt, "%u", g[i].count);
+        fs_list_add(l, leaf_of(g[i].folder), FS_DIR, g[i].bytes, g[i].start, g[i].folder, cnt);
+    }
+    free(g);
+    return FS_DONE;
+}
+
 long views_fill(fs_list *l) {
     switch (l->vkind) {
     case FS_V_RECENT: return fill_recent(l);
     case FS_V_STARRED: return fill_starred(l);
     case FS_V_TRASH: return fill_trash(l);
+    case FS_V_FRESH: return fill_fresh(l);
     }
     return FS_FAILED;
 }
