@@ -11,6 +11,7 @@
 #include "fs.h"
 
 #define DEPTH_MAX 120
+#define SCAN_WORKERS 3
 #define SNAP_TOTAL_MAX (GROWTH_SNAPS_MAX * 26)
 
 typedef struct { char *path; uint64_t size, fresh; } gfolder;
@@ -28,6 +29,7 @@ static struct {
     const char *roots;
     unsigned delay_ms;
 } G;
+static SRWLOCK save_lock = SRWLOCK_INIT;
 
 int64_t growth_now(void) { FILETIME ft; GetSystemTimeAsFileTime(&ft); return (int64_t)((((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime) / 10000000ull) - 11644473600ll; }
 static int pcmp(const void *a, const void *b) { return strcmp(((const gfolder *)a)->path, ((const gfolder *)b)->path); }
@@ -283,11 +285,19 @@ static bool scan_drive(const fs_drive *d, const wchar_t *root_w) {
             if (c.n && !c.r[0].path[0]) {
                 EnterCriticalSection(&G.cs);
                 add_snap(&sn);
-                sbuf o = G.file[0] ? serialize_locked() : (sbuf){ 0 };
                 LeaveCriticalSection(&G.cs);
-                if (o.b) write_text(G.file, &o);
-                free(o.b);
                 c.r = NULL; c.n = 0; ok = true;
+                if (G.notify) G.notify();
+                if (G.file[0]) {
+                    /* Take the latest state after reserving the writer, so an older save can't replace a newer one. */
+                    AcquireSRWLockExclusive(&save_lock);
+                    EnterCriticalSection(&G.cs);
+                    sbuf o = serialize_locked();
+                    LeaveCriticalSection(&G.cs);
+                    if (o.b) write_text(G.file, &o);
+                    free(o.b);
+                    ReleaseSRWLockExclusive(&save_lock);
+                }
             }
         }
     }
@@ -307,22 +317,50 @@ static bool test_root(char letter, wchar_t *out) {
     return false;
 }
 
+typedef struct {
+    const fs_drive *d;
+    int count;
+    volatile LONG next;
+    struct { int drive; wchar_t root[MAX_PATH]; } jobs[26];
+} scan_batch;
+
+static unsigned __stdcall scan_worker(void *arg) {
+    scan_batch *b = arg;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    while (!G.stop) {
+        LONG i = InterlockedIncrement(&b->next) - 1;
+        if (i >= b->count) break;
+        scan_drive(&b->d[b->jobs[i].drive], b->jobs[i].root);
+    }
+    return 0;
+}
+
 static unsigned __stdcall thread_main(void *arg) {
     (void)arg;
-    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
     if (WaitForSingleObject(G.ev, G.delay_ms) == WAIT_OBJECT_0) return 0;
     do {
         fs_drive d[26]; int n = G.drives ? G.drives(d, 26) : 0;
+        scan_batch b = { .d = d };
         for (int i = 0; i < n && !G.stop; i++) {
             if (d[i].type != DRIVE_FIXED || !d[i].total) continue;
-            wchar_t root[MAX_PATH];
-            if (G.roots) { if (!test_root(d[i].root[0], root)) continue; }
-            else { root[0] = (wchar_t)d[i].root[0]; root[1] = L':'; root[2] = L'\\'; root[3] = 0; }
             EnterCriticalSection(&G.cs);
             const gsnap *s = newest(d[i].root[0]);
             bool due = !s || growth_now() - s->time >= GROWTH_REFRESH;
             LeaveCriticalSection(&G.cs);
-            if (due && scan_drive(&d[i], root) && G.notify) G.notify();
+            if (!due) continue;
+            wchar_t *root = b.jobs[b.count].root;
+            if (G.roots) { if (!test_root(d[i].root[0], root)) continue; }
+            else { root[0] = (wchar_t)d[i].root[0]; root[1] = L':'; root[2] = L'\\'; root[3] = 0; }
+            b.jobs[b.count++].drive = i;
+        }
+        HANDLE workers[SCAN_WORKERS - 1] = { 0 };
+        for (int i = 0; i < SCAN_WORKERS - 1 && i + 1 < b.count; i++)
+            workers[i] = (HANDLE)_beginthreadex(NULL, 0, scan_worker, &b, 0, NULL);
+        scan_worker(&b);
+        for (int i = 0; i < SCAN_WORKERS - 1; i++) {
+            if (!workers[i]) continue;
+            WaitForSingleObject(workers[i], INFINITE);
+            CloseHandle(workers[i]);
         }
     } while (WaitForSingleObject(G.ev, 6 * 3600 * 1000) == WAIT_TIMEOUT);
     return 0;

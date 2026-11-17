@@ -5,7 +5,7 @@ names the folders a scan may walk (none by default: a check never walks a real d
            the folders with growth of their own, the one that shrank); a click on a row opens that folder; Esc closes it
   dayone   one snapshot only: "+12.4 GB", "new files, last 7 days" and the line about when the weekly figure shows
   quiet    growth under 100 MB, or no snapshot: no chip, no lighter part
-  scan     no file: a real scan of a sandbox folder makes the chip appear without a restart
+  scan     no file: a fast drive displays a chip while another drive is still scanning
 Pictures of the whole window, light and dark, go to WORK/shots. Run from the repo: python tests/use/growth_smoke.py
 (DFM_USE_WORK and DFM_EXE select isolated artifacts and the executable.)
 """
@@ -184,10 +184,20 @@ def inside():
         shot(a, n)
 
     def scan(a, n):
+        d = wait_chip(a, 'D', 30)
+        assert d['text'] == '+270.0 MB', f'{n}: chip {d}'
+        assert growth_of(a.snap(), 'C') is None, f'{n}: the slower drive showed first'
         c = wait_chip(a, 'C', 30)
         assert c['text'].endswith('MB') and not c['net'], f'{n}: chip {c}'
         assert 600 <= float(c['text'][1:].split()[0]) <= 700, f'{n}: {c["text"]}'
-        assert (WORK / 'appdata' / 'dio-file-manager' / 'growth.txt').exists(), f'{n}: the snapshot was not saved'
+        file = WORK / 'appdata' / 'dio-file-manager' / 'growth.txt'
+        def saved():
+            try:
+                text = file.read_text(encoding='utf-8')
+            except (FileNotFoundError, PermissionError):
+                return False
+            return '\nS C ' in text and '\nS D ' in text
+        a.until('both snapshots were not saved', saved)
 
     scanroot = WORK / 'scanroot'
     shutil.rmtree(scanroot, ignore_errors=True)
@@ -199,7 +209,11 @@ def inside():
         check(f'net-{theme}', net, net_fixture(), theme)
         check(f'dayone-{theme}', dayone, dayone_fixture(), theme)
     check('quiet', quiet, quiet_fixture())
-    check('scan', scan, None, roots=f'C={scanroot}', delay=400)
+    for i in range(80):
+        (scanroot / str(i)).mkdir()
+    os.environ['DFM_TEST_FSZ_DELAY_MS'] = '50'
+    fast = scanroot / 'big' / 'nested'
+    check('scan', scan, None, roots=f'C={scanroot};D={fast}', delay=400)
     for r in results:
         print(r)
     return 0 if all(r['result'] == 'passed' for r in results) else 1

@@ -1,12 +1,13 @@
 /* What grew: weekly size snapshots of the fixed drives, and what they say about the folders that grew.
- * One background thread (below normal priority, background I/O) walks a drive with the folder-size engine's directory reader and keeps,
+ * Up to three below-normal workers use the folder-size engine's directory reader and keep,
  * per drive, the folders of 256 MB and more (400 at most) with their total size and the bytes of files created in the last 7 days.
  * Snapshots live in %APPDATA%\dio-file-manager\growth.txt (never in the user's folders): at most 5 per drive, none older than 40 days,
  * and of three in a row the middle one goes when the outer two are under 2 days apart, so a daily walk still leaves one 6 days old.
  * A drive is walked at start when its newest snapshot is 18 hours old or more (or there is none) and checked again every 6 hours.
  * Growth is the size now minus the size in the newest snapshot that is 6 days old or more. Until one exists (day one) the figure is
  * the bytes of new files in the last 7 days as of the newest snapshot. Rows name the folders with growth of their own (a folder's
- * growth less its measured subfolders'), so nothing is counted twice. UI thread reads; the walk thread writes; one lock. */
+ * growth less its measured subfolders'), so nothing is counted twice. The UI and workers share a snapshot lock.
+ * A separate writer lock orders disk saves, so disk I/O never holds the UI lock. */
 #ifndef DFM_GROWTH_H
 #define DFM_GROWTH_H
 #include <stdbool.h>

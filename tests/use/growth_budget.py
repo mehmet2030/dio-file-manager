@@ -7,6 +7,8 @@ The scan walks PATH in place of drive C (a sandbox drive list and DFM_TEST_GROWT
   - idle CPU is below 0.1 % of one core over 20 s once the scan has ended;
   - growth.txt is at most 512 KB.
 Usage: DFM_BASE_EXE=<exe without the feature> python tests/use/growth_budget.py PATH [PATH ...]   (DFM_EXE, DFM_USE_WORK as in input_smoke.py)
+Use --real-drives to opt into read-only scans of the real fixed drives. DFM_BASE_EXE then selects
+an optional old build with the feature. C: must produce its first chip within 600 s if above the display threshold.
 Writes <work>/growth-budget.json.
 """
 import ctypes as C
@@ -14,6 +16,7 @@ from ctypes import wintypes as W
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -27,6 +30,8 @@ WORK = base.WORK
 K = C.WinDLL('kernel32', use_last_error=True)
 P = C.WinDLL('psapi', use_last_error=True)
 MB = 10 ** 6
+FIRST_SCAN_SECONDS = 600
+MIN_NEW_BYTES = 100 << 20
 
 
 class MEM(C.Structure):
@@ -88,7 +93,111 @@ def run_one(exe, label, path, with_scan):
     return out
 
 
+def real_roots():
+    mask = K.GetLogicalDrives()
+    roots = [f'{chr(65 + i)}:\\' for i in range(26) if mask >> i & 1]
+    K.GetDriveTypeW.argtypes = [W.LPCWSTR]
+    return {r[0]: r for r in roots if K.GetDriveTypeW(r) == 3}
+
+
+def first_snapshots(file):
+    try:
+        lines = file.read_text(encoding='utf-8').splitlines()
+    except (FileNotFoundError, PermissionError):
+        return {}
+    roots = {}
+    letter = None
+    for line in lines:
+        if line.startswith('S '):
+            letter = line.split()[1]
+        elif letter is not None and line.startswith('F '):
+            _, _, fresh, path = line.split(' ', 3)
+            if path == '':
+                roots[letter] = int(fresh)
+    return roots
+
+
+def run_real(exe, label, roots, folder):
+    base.EXE = Path(exe)
+    file = WORK / 'appdata' / 'dio-file-manager' / 'growth.txt'
+    file.unlink(missing_ok=True)
+    os.environ.pop('DFM_TEST_DRIVES', None)
+    os.environ.pop('DFM_TEST_GROWTH_DELAY_MS', None)
+    # --test-state disables automatic drive walks. Only these explicitly named roots are read.
+    os.environ['DFM_TEST_GROWTH_ROOTS'] = ';'.join(f'{letter}={path}' for letter, path in roots.items())
+    a = base.App(label, folder, 'grid', 'dark', extra=('--size', '1280x800'))
+    h = K.OpenProcess(0x1000 | 0x0400, False, a.proc.pid)
+    scans, chips, fresh = {}, {}, {}
+    shown = {}
+    worst = 0.0
+    try:
+        while time.monotonic() - a.started <= FIRST_SCAN_SECONDS:
+            worst = max(worst, a.msg(0))
+            arrived = first_snapshots(file)
+            new_scan = arrived.keys() - scans.keys()
+            for letter in sorted(new_scan):
+                scans[letter] = time.monotonic() - a.started
+                fresh[letter] = arrived[letter]
+                print(f'{label} {letter}: snapshot at {scans[letter]:.1f}s', flush=True)
+            due_chips = {letter for letter, n in fresh.items() if n >= MIN_NEW_BYTES}
+            if new_scan or due_chips - chips.keys():
+                for drive in a.snap()['growth']['drives']:
+                    if drive['chip'][2] > 0:
+                        chips.setdefault(drive['root'], time.monotonic() - a.started)
+                        shown[drive['root']] = drive
+            if roots.keys() <= scans.keys() and due_chips <= chips.keys():
+                break
+            time.sleep(.1)
+        if label == 'growth' and shown:
+            drive = shown.get('C') or next(iter(shown.values()))
+            x, y, w, height = drive['chip']
+            a.click(x + w / 2, y + height / 2)
+            a.until('growth popover did not open', lambda: a.snap()['growth']['pop'] >= 0)
+            time.sleep(.4)
+            state = a.snap()['growth']
+            assert state['rows'], 'growth popover has no folder rows'
+            shutil.copyfile(str(a.base) + '.png', WORK / 'what-grew-popover.png')
+        ws, peak = mem_mb(h)
+        return dict(exe=label, fixed=list(roots), scan_seconds=scans, chip_seconds=chips,
+                    new_file_bytes=fresh, cpu_seconds=round(cpu_s(h), 3),
+                    working_set_mb=round(ws, 1), peak_working_set_mb=round(peak, 1),
+                    max_message_ms=round(worst * 1000, 1))
+    finally:
+        K.CloseHandle(h)
+        a.close()
+
+
+def real_inside():
+    roots = real_roots()
+    assert 'C' in roots, 'C: is not a fixed drive'
+    folder = WORK / 'folder'
+    folder.mkdir(exist_ok=True)
+    results = []
+    if os.environ.get('DFM_BASE_EXE'):
+        results.append(run_real(os.environ['DFM_BASE_EXE'], 'old', roots, folder))
+        print(json.dumps(results[-1]), flush=True)
+    r = run_real(os.environ['DFM_EXE'], 'growth', roots, folder)
+    results.append(r)
+    print(json.dumps(r), flush=True)
+    (WORK / 'growth-budget.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
+    if r['scan_seconds'].get('C', float('inf')) > FIRST_SCAN_SECONDS:
+        print(f'FAIL C: did not finish scanning within {FIRST_SCAN_SECONDS} seconds', flush=True)
+        return 1
+    if r['new_file_bytes']['C'] >= MIN_NEW_BYTES:
+        if r['chip_seconds'].get('C', float('inf')) > FIRST_SCAN_SECONDS:
+            print(f'FAIL C: did not show a chip within {FIRST_SCAN_SECONDS} seconds', flush=True)
+            return 1
+    elif 'C' in r['chip_seconds']:
+        print('FAIL C: showed a chip below the display threshold', flush=True)
+        return 1
+    else:
+        print('C: below the display threshold', flush=True)
+    return 0
+
+
 def inside():
+    if '--real-drives' in sys.argv:
+        return real_inside()
     (WORK / 'folder').mkdir(parents=True, exist_ok=True)
     os.environ['DFM_TEST_DRIVES'] = str(WORK / 'drives.txt')
     (WORK / 'drives.txt').write_text(f'C 3 Local Disk|{238200 * MB}|{38700 * MB}\n', encoding='utf-8')
@@ -116,9 +225,13 @@ def main():
     for d in ('tmp', 'appdata'):
         (WORK / d).mkdir(parents=True, exist_ok=True)
     os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    if '--real-drives' in sys.argv:
+        local = WORK / 'localappdata'
+        local.mkdir(exist_ok=True)
+        os.environ['LOCALAPPDATA'] = str(local)
     if '--inside' in sys.argv:
         return inside()
-    if not os.environ.get('DFM_BASE_EXE'):
+    if '--real-drives' not in sys.argv and not os.environ.get('DFM_BASE_EXE'):
         print('set DFM_BASE_EXE to the exe built without this feature')
         return 2
     gaming = r'C:\Users\Omid\.agents\tools\gaming.py'
