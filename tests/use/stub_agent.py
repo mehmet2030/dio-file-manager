@@ -24,7 +24,12 @@ if mode == 'broken':
     sys.stdout.write('Here you go: {"names":[{"old":"' + (files[0][0] if files else 'x') + '","new":"Beach')
     sys.exit(0)
 out = []
+about = 'About lines for the files' in prompt   # About lines: one line per file, in the same answer shape
 for i, (name, snip) in enumerate(files):
+    if about:
+        out.append({'old': name, 'new': ('خلاصه گزارش فروش' if re.search(r'[؀-ۿ]', snip) else 'Notes about ' + name)})
+        continue
+
     stem, dot, ext = name.rpartition('.')
     ext = dot + ext if dot else ''
     if re.search(r'[؀-ۿ]', snip):
