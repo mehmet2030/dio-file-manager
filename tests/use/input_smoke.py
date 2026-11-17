@@ -331,7 +331,7 @@ def inside():
         forward(); at(fixture/'B', 'Forward button after the menu closed')
         back(); at(fixture/'A', 'step')
         # Explorer's history: every way to change folder is a step, a new step after Back drops Forward.
-        a.click(90, 46+4*34+16)                                       # sidebar place
+        a.click(*sidebar_row(a, 'place2'))                           # sidebar place (Documents), read from the app: rows above it may come and go
         s = a.wait_ready(); docs = s['documents']; assert s['path'] == docs, 'Sidebar'
         back(); at(fixture/'A', 'Back after a sidebar click')
         a.path(fixture/'C'); at(fixture/'C', 'Typed path')
@@ -387,9 +387,9 @@ def inside():
         a.key(116); assert a.wait_ready()['count'] == 1, 'F5'
 
     def sidebar(a):
-        a.click(90, 46+4*34+16)
+        a.click(*sidebar_row(a, 'place2'))
         s=a.wait_ready(); assert s['path'] == s['documents'] and s['place'], 'Documents sidebar/current mark'
-        a.click(90,420)
+        a.click(*sidebar_row(a, 'drive:' + s['drive'][0].upper()))
         s=a.wait_ready(); assert s['path'] == s['drive'], 'Drive sidebar'
 
     def narrow(a):
@@ -399,7 +399,8 @@ def inside():
         assert a.snap()['narrow'], 'Sidebar not hidden'
         a.click(24,23); time.sleep(.6)
         assert a.snap('overlay')['overlay'], 'Overlay did not open'
-        a.click(80,230)
+        x, y, w, h = [r['r'] for r in a.snap()['sbrows'] if r['key'] == 'place2'][0]   # Documents, where the app drew it (the sheet is as tall as the window)
+        a.click(x + w / 2, y + h / 2)
         s=a.wait_ready(); assert not s['overlay'] and s['place'], 'Overlay navigation'
 
     def empty(a):
@@ -600,7 +601,7 @@ def inside():
         a.key(13)
         a.until('Star menu did not persist the sandbox path', lambda: saved.exists() and str(SAND/'starred.txt') in saved.read_text(encoding='utf-8'))
         a.restart()
-        a.click(90, 46+34+16)
+        a.click(*sidebar_row(a, 'starred'))
         s = a.wait_ready()
         assert s['loc'] == 2 and s['count'] == 1, 'Starred after restart'
         a.cell(0)
@@ -619,7 +620,7 @@ def inside():
         elapsed = time.monotonic() - a.started
         assert elapsed < 2, f'Startup badge check arrived too late ({elapsed:.2f}s)'
         print(json.dumps({'startup_trash': initial['trash'], 'seconds': round(elapsed, 3)}), flush=True)
-        a.click(90, 46+9*34+16)
+        a.click(*sidebar_row(a, 'trash'))
         s = a.wait_ready()
         assert s['loc'] == 3, 'Trash sidebar'
         a.key(36)
