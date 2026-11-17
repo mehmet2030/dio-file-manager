@@ -574,6 +574,7 @@ static DWORD expiry_wait(void) {
 }
 
 /* Stat what is pending: a file that is gone or is a folder leaves; the rest gets its size. Up to a bounded number per call. */
+static bool g_open_pass;   /* worker only: this settle is the one for a list that was just opened */
 static bool settle(bool recheck) {
     bool more = false;
     uint64_t now = now_ft();
@@ -582,11 +583,11 @@ static bool settle(bool recheck) {
     /* the newest files may still be growing (no write events are watched): at each recheck wake, look at the last few hundred again, for two minutes.
      * Only while the list is on screen (a size is shown only there) and once when it opens (fresh_set_open): with the list closed the badge needs no size, and
      * a stat costs about 20 us, so a build's few hundred files would be read twice over for nobody. */
-    for (uint32_t i = Rn, k = 0; recheck && g_open && i > 0 && k < 300; i--) {
+    for (uint32_t i = Rn, k = 0; recheck && g_open && i > 0 && k < (g_open_pass ? 2000u : 300u); i--) {
         rec *r = &R[i - 1];
         if (r->flags & RF_DEAD) continue;
         k++;
-        if (r->t + 120ULL * FT_SEC < now) break;
+        if (!g_open_pass && r->t + 120ULL * FT_SEC < now) break;   /* the pass for a list that opens reads the newest 2,000 whatever their age: Delete skips a file whose size changed since it was shown */
         if (!(r->flags & RF_PENDING)) { r->flags |= RF_PENDING; push_pend(i - 1); }
     }
     LeaveCriticalSection(&lk);
@@ -624,7 +625,7 @@ static bool settle(bool recheck) {
         last_build = tk;
         int badge = gn > 99 ? 99 : gn;   /* the window needs a wake-up only for what it shows: the open list, the badge, the missed note */
         last_badge = badge; last_missed = g_missed != 0;
-        owed = g_open || badge != shown_badge || last_missed != shown_missed;   /* a number that went up and came back needs no frame */
+        if (g_open || badge != shown_badge || last_missed != shown_missed) owed = true;   /* stays owed until the frame is sent: a frame drawn meanwhile may have shown the number that is gone now */
     }
     LeaveCriticalSection(&lk);
     if (rebuilt) g_changed = false;
@@ -667,7 +668,9 @@ static unsigned __stdcall worker(void *unused) {
             if (!ok && GetLastError() != WAIT_TIMEOUT) continue;
             bool was_dirty = dirty;
             if (key == 2) recheck = 1000;   /* the list was just opened: the sizes it is about to show are read again, whatever was pending */
+            g_open_pass = key == 2;
             dirty = settle(key == 2 || !was_dirty);
+            g_open_pass = false;
             if (!dirty && recheck) { recheck *= 2; if (recheck > 16000) recheck = 0; }
             first = last = GetTickCount();
             continue;
