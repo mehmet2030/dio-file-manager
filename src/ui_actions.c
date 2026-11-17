@@ -541,7 +541,7 @@ static void menu_items(void) {
             char sl[96];
             ui_ghost_menu_label(sl, sizeof sl);
             if (cui_menu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) ui_ghost_suggest();
-            if (cui_menu_item(ui, "Add About Lines", .icon = CUI_ICON_SPARKLES)) ui_about_start();
+            if (cui_menu_item(ui, "Add About Lines", .icon = CUI_ICON_SPARKLES)) ui_about_menu_start();
         }
         if (A.loc != LOC_RECENT && cui_menu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) do_trash();
         if (A.loc == LOC_RECENT && cui_menu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) remove_recent();
@@ -565,6 +565,11 @@ static void menu_items(void) {
         cui_menu_separator(ui);
         if (cui_menu_item(ui, "Open in Terminal", .icon = CUI_ICON_TERMINAL)) act_open_terminal();
         if (cui_menu_item(ui, "Properties", .icon = CUI_ICON_INFO)) properties(false);
+        if (ui_about_have_here() || ui_about_off()) {   /* only where the lines are, or to turn them on again */
+            cui_menu_separator(ui);
+            if (cui_menu_item(ui, "About Lines", .icon = CUI_ICON_SPARKLES, .checked = !ui_about_off())) ui_about_toggle();
+            if (ui_about_have_here() && cui_menu_item(ui, "Clear About Lines of This Folder", .icon = CUI_ICON_X)) ui_about_clear();
+        }
     }
 }
 

@@ -1,0 +1,355 @@
+"""About lines (the agent writes one grey line under each file name), on the shared private-desktop driver with the stand-in agent.
+The stand-in (stub_agent.py) answers "About lines for the files ..." prompts with "Notes about <name>" (a Persian line for a Persian text).
+Fixture and helpers come from ghost_smoke.py. Lines live in the sandbox APPDATA (dio-file-manager/aboutlines.txt), never in the folder.
+Run from the repo:  python tests/use/about_smoke.py   (DFM_EXE, DFM_USE_WORK as in input_smoke.py; USE_ONLY=<prefix> runs one check;
+DFM_BUDGET=1 adds the budget check, about 3 minutes)"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+os.environ.setdefault('DFM_USE_WORK', str(ROOT / '.agent-work/use-checks' / Path(__file__).stem))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghost_smoke as gs
+base = gs.base
+
+WORK, FIX, APPDATA = gs.WORK, gs.FIX, gs.APPDATA
+LINES = APPDATA / 'dio-file-manager' / 'aboutlines.txt'
+VK_ESC, VK_RET, VK_DOWN = 27, 13, 40
+THREE = ['IMG_4821.jpg', 'IMG_4822.jpg', 'a1b2c3d4e5f6.txt']   # the .txt holds Persian text
+
+
+class Ab(base.App):
+    def __init__(self, name, view='grid', theme='light'):
+        os.environ['DFM_TEST_AGENT'] = 'python -I "%s"' % gs.STUB
+        os.environ['DFM_TEST_NO_AGENTS'] = '1'
+        os.environ['DFM_STUB_MODE'] = str(gs.MODE)
+        os.environ['DFM_STUB_PID'] = str(gs.PID)
+        os.environ.pop('DFM_TEST_AGENT_TIMEOUT_MS', None)
+        super().__init__(name, FIX, view, theme, extra=('--zoom', '3') if view == 'grid' else ('--zoom', '0'))
+        self.wait_ready()
+
+    def ab(self):
+        return self.snap()['about']
+
+    def row_xy(self, name):
+        s = self.snap()
+        i = s['names'].index(name)
+        x, y, w, h = s['row']
+        if self.view == 'list':
+            return x + 80, y + (i - s['first']) * h + h / 2
+        return self.cell_xy(i)
+
+    def disk(self):
+        return sorted(p.name for p in FIX.iterdir())
+
+    def open_three(self, names=('IMG_4821.jpg', 'IMG_4822.jpg', 'IMG_4823.jpg')):
+        for n in names:
+            self.click(*self.row_xy(n))
+            self.key(VK_RET)
+
+    def add_by_menu(self, names, downs):
+        """Select `names` (Ctrl click), right click the last one, walk the item menu with Down (disabled rows are skipped).
+        Disabled rows count: Open, Open With, Cut, Copy, Rename, Suggest names, Add About Lines = 7 presses, one file or several."""
+        for i, n in enumerate(names):
+            x, y = self.row_xy(n)
+            self.click(x, y, (17,) if i else ())
+        self.rclick(*self.row_xy(names[-1]))
+        self.until('the item menu did not open', lambda: self.snap()['ctx'], 3)
+        for _ in range(downs):
+            self.key(VK_DOWN)
+        self.key(VK_RET)
+
+    def lines_ready(self, n, seconds=20):
+        self.until('lines did not arrive (%d wanted): %s' % (n, self.ab()),
+                   lambda: len(self.ab()['pairs']) >= n and not self.ab()['running'], seconds)
+        return self.ab()['pairs']
+
+    def first_lines(self):
+        self.add_by_menu(THREE, 7)
+        return self.lines_ready(3)
+
+    def click_rect(self, r):
+        x, y, w, h = r
+        assert w > 0 and h > 0, ('a button is not on screen', r)
+        self.click(x + w / 2, y + h / 2)
+
+    def view_rows(self):
+        if self.snap()['popups'] == 0:
+            self.click(*self.header_icon(0))
+            self.until('View options did not open', lambda: self.snap()['popups'] >= 1)
+            time.sleep(.5)
+        return self.snap()['menu_rows']
+
+    def pick_view_row(self, i):
+        r = self.view_rows()[i]
+        self.click(r[0] + r[2] / 2, r[1] + r[3] / 2)
+        time.sleep(.3)
+
+    def close_popups(self):
+        while self.snap()['popups']:
+            self.key(VK_ESC)
+            time.sleep(.2)
+
+
+def inside():
+    results = []
+
+    def check(name, fn, chosen=True, **kw):
+        if os.environ.get('USE_ONLY') and not name.startswith(os.environ['USE_ONLY']):
+            return
+        names = gs.make_fixture()
+        shutil.rmtree(APPDATA, ignore_errors=True)
+        APPDATA.mkdir(parents=True)
+        gs.set_mode('ok')
+        if chosen:
+            gs.choose()
+        a = None
+        try:
+            a = Ab(name, **kw)
+            fn(a, names)
+            results.append(dict(check=name, result='passed'))
+        except Exception as e:
+            if a and a.proc.poll() is None:
+                a.snap(name + '-failed')
+            results.append(dict(check=name, result='FAILED', reason=str(e)))
+        finally:
+            if a:
+                a.close()
+        print(json.dumps(results[-1]), flush=True)
+
+    def folder_untouched(a, names):
+        extra = [n for n in a.disk() if n not in sorted(names + gs.EXTRA)]
+        assert not extra, 'something new in the folder: %s' % extra
+        assert a.disk() == sorted(names + gs.EXTRA), 'files changed'
+
+    def menu_three(a, names):
+        pairs = dict(map(tuple, a.first_lines()))
+        assert len(pairs) == 3, pairs
+        assert pairs['IMG_4821.jpg'] == 'Notes about IMG_4821.jpg', pairs
+        assert 'خلاصه' in pairs['a1b2c3d4e5f6.txt'], 'the Persian text did not get a Persian line: %s' % pairs
+        assert a.ab()['result'] == 'ok', a.ab()
+        assert LINES.exists() and 'Notes about IMG_4821.jpg' in LINES.read_text(encoding='utf-8'), 'the lines are not in the settings file'
+        folder_untouched(a, names)
+        a.snap('1-grid-lines')
+
+    def not_sent_again(a, names):
+        a.first_lines()
+        (FIX / 'zz-new.txt').write_text('new file', encoding='utf-8')
+        a.until('the new file did not show', lambda: 'zz-new.txt' in a.snap()['names'], 10)
+        a.key(ord('A'), (17,))
+        a.rclick(*a.row_xy('zz-new.txt'))
+        a.until('the item menu did not open', lambda: a.snap()['ctx'], 3)
+        for _ in range(7):
+            a.key(VK_DOWN)
+        a.key(VK_RET)
+        a.until('second run', lambda: a.ab()['runs'] == 2 and not a.ab()['running'], 20)
+        sent = Path(str(gs.PID) + '.prompt').read_text(encoding='utf-8')
+        assert 'zz-new.txt' in sent, sent
+        assert 'IMG_4821.jpg' not in sent and 'a1b2c3d4e5f6.txt' not in sent, 'files that have lines were sent again:\n' + sent
+        assert len(a.ab()['pairs']) == len(names) + len(gs.EXTRA) + 1, len(a.ab()['pairs'])
+        (FIX / 'zz-new.txt').unlink()
+
+    def changed_file(a, names):
+        a.first_lines()
+        (FIX / 'IMG_4821.jpg').write_bytes(b'x' * 100 + b'changed')
+        a.until('the changed file kept its line', lambda: len(a.ab()['pairs']) == 2 and all(p[0] != 'IMG_4821.jpg' for p in a.ab()['pairs']), 10)
+
+    def offer_not_now(a, names):
+        a.open_three()
+        a.until('no offer after three opened files', lambda: a.ab()['offer'] == 1)
+        a.snap('2-offer-grid')
+        a.click_rect(a.ab()['rects'][1])
+        a.until('Not now did not hide the offer', lambda: a.ab()['offer'] == 0)
+        a.open_three()
+        time.sleep(.5)
+        assert a.ab()['offer'] == 0, 'the offer came back in the same folder after Not now'
+
+    def offer_esc_and_leave(a, names):
+        a.open_three()
+        a.until('no offer', lambda: a.ab()['offer'] == 1)
+        a.key(VK_ESC)
+        a.until('Esc did not hide the offer', lambda: a.ab()['offer'] == 0)
+        a.path(WORK)   # another folder
+        a.path(FIX)
+        a.open_three()
+        time.sleep(.5)
+        assert a.ab()['offer'] == 0, 'Esc was Not now: no offer again this session'
+
+    def offer_hides_when_leaving(a, names):
+        a.open_three()
+        a.until('no offer', lambda: a.ab()['offer'] == 1)
+        a.path(WORK)
+        a.until('the offer stayed in another folder', lambda: a.ab()['offer'] == 0)
+
+    def offer_runs(a, names):
+        a.open_three()
+        a.until('no offer', lambda: a.ab()['offer'] == 1)
+        a.click_rect(a.ab()['rects'][0])
+        a.lines_ready(len(names) + len(gs.EXTRA))
+        a.snap('3-offer-run-grid')
+        folder_untouched(a, names)
+
+    def first_use_picks(a, names):
+        a.open_three()
+        a.until('no offer', lambda: a.ab()['offer'] == 1)
+        a.click_rect(a.ab()['rects'][0])
+        a.until('picker did not open', lambda: a.snap()['ghost']['pop'] == 1)
+        assert a.snap()['ghost']['found'] == ['test'], a.snap()['ghost']
+        a.snap('4-first-use-picker')
+        a.click_rect(a.snap()['ghost']['rects'][4])
+        a.until('choice saved', lambda: a.snap()['ghost']['choice'] == 'Test agent \u00b7 Default')
+        a.lines_ready(len(names) + len(gs.EXTRA))
+        assert a.snap()['ghost']['runs'] == 0, 'Ghost names ran too'
+
+    def cancel(a, names):
+        gs.set_mode('slow')
+        a.open_three()
+        a.until('no offer', lambda: a.ab()['offer'] == 1)
+        a.click_rect(a.ab()['rects'][0])
+        a.until('running', lambda: a.ab()['running'] and gs.PID.exists())
+        a.snap('5-running-bar')
+        a.click_rect(a.ab()['rects'][2])
+        a.until('cancelled', lambda: a.ab()['result'] == 'cancelled' and not a.ab()['running'])
+        time.sleep(1)
+        assert not gs.alive(int(gs.PID.read_text())), 'the agent is still running'
+        assert a.ab()['pairs'] == []
+        folder_untouched(a, names)
+
+    def bg_menu(a, downs):
+        """The folder's own menu (right click on empty space): New Folder, Paste, Select All, Open in Terminal, Properties, then
+        About Lines and Clear About Lines of This Folder, which show only where the lines are (or to turn them on again)."""
+        a.close_popups()
+        a.rclick(800, 560)
+        a.until('the folder menu did not open', lambda: a.snap()['ctx'], 3)
+        for _ in range(downs):
+            a.key(VK_DOWN)
+        a.key(VK_RET)
+        time.sleep(.3)
+
+    def view_menu(a, names):
+        a.first_lines()
+        a.rclick(800, 560)
+        a.until('the folder menu did not open', lambda: a.snap()['ctx'], 3)
+        a.snap('6-folder-menu')
+        a.key(VK_ESC)
+        bg_menu(a, 6)             # About Lines off
+        a.until('lines still shown after Off', lambda: a.ab()['off'] == 1 and a.ab()['lines'] == 0)
+        assert 'Notes about IMG_4821.jpg' in LINES.read_text(encoding='utf-8'), 'Off lost the lines'
+        bg_menu(a, 6)             # on again (the only About row while they are off)
+        a.until('lines did not come back', lambda: a.ab()['off'] == 0 and a.ab()['lines'] == 3)
+        bg_menu(a, 7)             # Clear About Lines of This Folder
+        a.until('Clear left lines', lambda: a.ab()['lines'] == 0)
+        assert 'Notes about' not in LINES.read_text(encoding='utf-8'), 'Clear left them in the file'
+        s = a.snap('7-cleared-toast')
+        a.click(s['vw'] - 110, s['vh'] - 45)   # the toast's Undo (same place as actions_smoke's toast)
+        a.until('Undo did not bring the lines back', lambda: a.ab()['lines'] == 3)
+        folder_untouched(a, names)
+
+    def list_view(a, names):
+        a.first_lines()
+        time.sleep(.3)
+        a.snap('8-list-lines')
+
+    def dark_grid(a, names):
+        a.first_lines()
+        time.sleep(.3)
+        a.snap('9-dark-grid-lines')
+
+    def dark_list(a, names):
+        a.first_lines()
+        time.sleep(.3)
+        a.snap('10-dark-list-lines')
+
+    def failed_agent(a, names):
+        gs.set_mode('broken')
+        a.add_by_menu(THREE, 7)
+        a.until('the broken answer was not judged', lambda: a.ab()['result'] in ('none', 'failed') and not a.ab()['running'])
+        assert a.ab()['pairs'] == []
+        folder_untouched(a, names)
+
+    def budgets(a, names):
+        import psutil
+        tool = r'C:\Users\Omid\.agents\tools\cpu_budget.py'
+        out = {}
+        rss0 = psutil.Process(a.proc.pid).memory_info().rss
+        a.first_lines()
+        time.sleep(1)
+        out['working_set_growth_mb'] = round((psutil.Process(a.proc.pid).memory_info().rss - rss0) / 1048576, 2)
+        out['lines_file_bytes'] = LINES.stat().st_size
+        r = subprocess.run([sys.executable, tool, '--pid', str(a.proc.pid), '--max', '0.1'], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        out['idle_with_lines'] = r.stdout[-600:]
+        assert r.returncode == 0, 'idle CPU with lines on screen: ' + r.stdout[-400:]
+        gs.set_mode('slow')
+        (FIX / 'zz-new.txt').write_text('new', encoding='utf-8')
+        a.until('new file', lambda: 'zz-new.txt' in a.snap()['names'], 10)
+        a.rclick(*a.row_xy('zz-new.txt'))
+        a.until('menu', lambda: a.snap()['ctx'], 3)
+        for _ in range(7):
+            a.key(VK_DOWN)
+        a.key(VK_RET)
+        a.until('run started', lambda: a.ab()['running'])
+        r = subprocess.run([sys.executable, tool, '--pid', str(a.proc.pid), '--max', '0.1'], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        out['idle_while_running'] = r.stdout[-600:]
+        assert r.returncode == 0, 'idle CPU while a run goes: ' + r.stdout[-400:]
+        lat = []
+        for _ in range(60):
+            t = time.perf_counter(); a.msg(0); lat.append((time.perf_counter() - t) * 1000)
+        lat.sort()
+        out['window_answer_ms_p50_p95_max'] = [round(lat[30], 1), round(lat[56], 1), round(lat[-1], 1)]
+        (WORK / 'about-budgets.json').write_text(json.dumps(out, indent=2), encoding='utf-8')
+        assert lat[56] < 50, 'the window answers slowly while a run goes: %s' % lat[56]
+        assert out['working_set_growth_mb'] < 2, out
+        assert out['lines_file_bytes'] < 1048576, out
+
+    check('1-menu-three-files', menu_three)
+    check('2-not-sent-again', not_sent_again)
+    check('3-changed-file', changed_file)
+    check('4-offer-not-now', offer_not_now)
+    check('5-offer-esc-and-leave', offer_esc_and_leave)
+    check('6-offer-hides-when-leaving', offer_hides_when_leaving)
+    check('7-offer-runs', offer_runs)
+    check('8-first-use-picks', first_use_picks, chosen=False)
+    check('9-cancel', cancel)
+    check('10-view-menu', view_menu)
+    check('11-list-view', list_view, view='list')
+    check('12-dark-grid', dark_grid, theme='dark')
+    check('13-dark-list', dark_list, view='list', theme='dark')
+    check('14-broken-answer', failed_agent)
+    if os.environ.get('DFM_BUDGET') or (os.environ.get('USE_ONLY') or '').startswith('15'):
+        check('15-budgets', budgets)
+    (WORK / 'about-results.json').write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding='utf-8')
+    return int(any(r['result'] != 'passed' for r in results))
+
+
+def main():
+    for d in ('tmp', 'appdata', 'final'):
+        (WORK / d).mkdir(parents=True, exist_ok=True)
+    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    if '--inside' in sys.argv:
+        return inside()
+    gaming = r'C:\Users\Omid\.agents\tools\gaming.py'
+    rc = subprocess.run([sys.executable, gaming, 'check'], creationflags=subprocess.CREATE_NO_WINDOW).returncode
+    if rc == 3:
+        subprocess.run([sys.executable, gaming, 'wait', '--cap', '60'], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    elif rc:
+        return rc
+    sys.path.insert(0, r'C:\Users\Omid\.agents\source\correct')
+    from hidden import popen
+    started = time.strftime('%H:%M:%S')
+    with (WORK / 'about.log').open('wb') as out, (WORK / 'about.err').open('wb') as err:
+        run = popen([sys.executable, str(Path(__file__).resolve()), '--inside'], ROOT, dict(os.environ), b'', out, err)
+        try:
+            return run.wait(timeout=900)
+        finally:
+            run.close()
+            with open(r'E:\w\dio-file-manager\.agent-work\feature-build-2026-11-17\test-runs.log', 'a', encoding='utf-8') as log:
+                log.write('about_smoke.py | %s | %s | hidden | aboutlines\n' % (started, time.strftime('%H:%M:%S')))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

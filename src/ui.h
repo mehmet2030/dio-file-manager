@@ -185,6 +185,7 @@ void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a ch
 /* ui_about.c: About lines (one grey line under each name, written by the agent, kept in the app's own file) */
 const char *ui_about_for(const char *name);   /* the line of this file in the folder on screen, or NULL */
 bool ui_about_active(void);                 /* lines are on screen: the grid cells are a line taller */
+void ui_about_menu_start(void);             /* the item menu: the selected files only */
 void ui_about_start(void);                  /* the selected files, or every file of the folder, that have no line yet */
 void ui_about_poll(void);                   /* every frame: the run, the offer, the Undo of a clear */
 void ui_about_opened(void);                 /* a file was opened: the third in a folder offers the lines */

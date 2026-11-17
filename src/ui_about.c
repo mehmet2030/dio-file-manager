@@ -18,7 +18,7 @@ static struct {
     char name[AB_MAX][300];
     unsigned long long size[AB_MAX], mtime[AB_MAX];
     int total, next, batch_n, got;
-    bool offer, detected, stale;
+    bool offer, detected, stale, whole;    /* whole: the offer's button was pressed, the run covers the whole folder, not the selection */
     int offer_n, opens, runs;
     char seen[FS_PATH_MAX], dismissed[FS_PATH_MAX], clear_dir[FS_PATH_MAX];
     int clear_toast;                       /* toast id + 1 */
@@ -106,11 +106,12 @@ static void finish(void) {
 
 void ui_about_start(void) {
     int a, m;
-    if (G.job || !folder_ready()) return;
+    if (G.job || !folder_ready()) { G.whole = false; return; }
     if (!G.detected) { agent_detect(); G.detected = true; }
     if (!agent_choice(&a, &m) || !agent_found(a)) { agent_detect(); ui_ghost_pick(ui_about_start); return; }   /* the first use: the picker opens, the run starts after the choice */
     bool any_sel = false;
-    for (int i = 0; i < A.vis_n; i++) if (A.sel[i] && !(app_item(i)->flags & (FS_DIR | FS_INCOMING))) any_sel = true;
+    for (int i = 0; i < A.vis_n && !G.whole; i++) if (A.sel[i] && !(app_item(i)->flags & (FS_DIR | FS_INCOMING))) any_sel = true;
+    G.whole = false;
     G.total = 0;
     for (int i = 0; i < A.vis_n && G.total < AB_MAX; i++) {
         const fs_entry *e = app_item(i);
@@ -167,7 +168,8 @@ void ui_about_opened(void) {
     cui_request_redraw(A.ui);
 }
 
-void ui_about_dismiss(void) { if (G.offer) { snprintf(G.dismissed, sizeof G.dismissed, "%s", A.path); G.offer = false; } }
+void ui_about_menu_start(void) { G.whole = false; ui_about_start(); }
+void ui_about_dismiss(void) { G.whole = false; if (G.offer) { snprintf(G.dismissed, sizeof G.dismissed, "%s", A.path); G.offer = false; } }
 int ui_about_state(void) { return G.job ? 2 : G.offer ? 1 : 0; }
 
 void ui_about_status(char *out, size_t cap) {
@@ -182,7 +184,7 @@ void ui_about_buttons(void) {   /* inside the row of the bar, after the chip */
         if (cui_button(ui, "Cancel", .size = CUI_SIZE_SM)) agent_cancel(G.job);
         G.r_cancel = cui_last_rect(ui);
     } else {
-        if (cui_button(ui, "Tell me what these are", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY)) ui_about_start();
+        if (cui_button(ui, "Tell me what these are", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY)) { G.whole = true; ui_about_start(); }
         G.r_go = cui_last_rect(ui);
         if (cui_button(ui, "Not now", .size = CUI_SIZE_SM)) ui_about_dismiss();
         G.r_no = cui_last_rect(ui);

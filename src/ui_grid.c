@@ -406,7 +406,7 @@ static void ghost_line(cui_ctx *ui, const char *gh, float x, float y, float widt
     snprintf(t, sizeof t, "%s", gh);
     if (n < len) {   /* too long: the start, an ellipsis, then the extension, so the kind of file stays readable */
         const char *dot = strrchr(gh, '.');
-        int el = dot && dot != gh && len - (int)(dot - gh) <= 8 ? len - (int)(dot - gh) : 0;
+        int el = !about && dot && dot != gh && len - (int)(dot - gh) <= 8 ? len - (int)(dot - gh) : 0;   /* a line of text ends with the ellipsis */
         n = fit_prefix(ui, gh, len - el, width - text_w(ui, "\xE2\x80\xA6", 3) - (el ? text_w(ui, gh + len - el, el) : 0));
         if (n > (int)sizeof t - 16) n = (int)sizeof t - 16;
         memcpy(t, gh, (size_t)n); memcpy(t + n, "\xE2\x80\xA6", 3);
