@@ -25,6 +25,8 @@ int fresh_groups(fresh_group **out);
  * tracked: one replaced, written to or turned into a folder since is left out. Free with fresh_free_paths. */
 int fresh_group_files(const char *folder, uint64_t start, char ***paths);
 void fresh_free_paths(char **p, int n);
+void fresh_armed_clear(void);                         /* forget the files fresh_group_files handed out */
+int fresh_trash_guard(const char *path);              /* for ops_next_trash_guard: 1 only while the file is still the one fresh_group_files handed out */
 void fresh_force_refresh(void);                       /* the window trashed a group: reload the view once the job ends */
 bool fresh_take_refresh(void);
 /* Pure helpers, also used by tests/test_fresh.c */

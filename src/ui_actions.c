@@ -306,6 +306,7 @@ void act_trash_groups(void) {
     if (A.loc != LOC_FRESH || A.sel_n == 0 || !A.list || fs_list_state(A.list) != FS_DONE) return;
     char **all = NULL;
     size_t total = 0, cap = 0;
+    fresh_armed_clear();
     for (int i = 0; i < A.vis_n; i++) {
         if (!A.sel[i]) continue;
         char **p; int n = fresh_group_files(fs_extra(A.list, app_item(i)->path_off), app_item(i)->mtime, &p);
@@ -315,7 +316,7 @@ void act_trash_groups(void) {
         }
         free(p);
     }
-    if (total) { fresh_force_refresh(); start_job(OPS_TRASH, all, total, NULL, NULL, "Moving to Trash"); }
+    if (total) { fresh_force_refresh(); ops_next_trash_guard(fresh_trash_guard); start_job(OPS_TRASH, all, total, NULL, NULL, "Moving to Trash"); ops_next_trash_guard(NULL); }
     free_paths(all, total);
 }
 

@@ -781,6 +781,31 @@ int fresh_groups(fresh_group **out) {
     return o ? gn : 0;
 }
 
+/* The files handed out for a trash job, each with the size and id it was validated with: the job asks again right before it recycles one. */
+typedef struct armed_m { char *path; uint64_t size, id; } armed_m;
+static armed_m *armed; static size_t armed_n, armed_cap; static bool armed_sorted;
+static int cmp_armed(const void *a, const void *b) { return strcmp(((const armed_m *)a)->path, ((const armed_m *)b)->path); }
+void fresh_armed_clear(void) {
+    if (!lk_ready) return;
+    EnterCriticalSection(&lk);
+    for (size_t i = 0; i < armed_n; i++) free(armed[i].path);
+    free(armed); armed = NULL; armed_n = armed_cap = 0; armed_sorted = false;
+    LeaveCriticalSection(&lk);
+}
+int fresh_trash_guard(const char *path) {
+    armed_m key = { (char *)path, 0, 0 }, *hit, copy = { 0 };
+    if (!lk_ready) return 0;
+    EnterCriticalSection(&lk);
+    if (!armed_sorted && armed_n) { qsort(armed, armed_n, sizeof *armed, cmp_armed); armed_sorted = true; }
+    hit = armed_n ? bsearch(&key, armed, armed_n, sizeof *armed, cmp_armed) : NULL;
+    if (hit) copy = *hit;
+    LeaveCriticalSection(&lk);
+    if (!hit) return 0;
+    finfo fi;
+    stat_one(path, &fi);
+    return fi.ok && fi.size == copy.size && fi.id == copy.id;
+}
+
 int fresh_group_files(const char *folder, uint64_t start, char ***paths) {
     *paths = NULL;
     if (!lk_ready) return 0;
@@ -803,7 +828,13 @@ int fresh_group_files(const char *folder, uint64_t start, char ***paths) {
     for (uint32_t k = 0; k < cn; k++) {
         finfo fi;
         stat_one(cand[k], &fi);
-        if (fi.ok && fi.size == want[k].size && fi.id == want[k].id) cand[n++] = cand[k]; else free(cand[k]);
+        if (fi.ok && fi.size == want[k].size && fi.id == want[k].id) {
+            EnterCriticalSection(&lk);
+            if (armed_n == armed_cap) { armed_cap = armed_cap ? armed_cap * 2 : 256; armed = realloc(armed, armed_cap * sizeof *armed); }
+            if (armed && (armed[armed_n].path = _strdup(cand[k]))) { armed[armed_n].size = want[k].size; armed[armed_n].id = want[k].id; armed_n++; armed_sorted = false; }
+            LeaveCriticalSection(&lk);
+            cand[n++] = cand[k];
+        } else free(cand[k]);
     }
     free(want);
     *paths = cand;

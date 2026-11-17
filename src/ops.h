@@ -33,6 +33,9 @@ typedef struct ops_state {
    Paths must be absolute. A NULL return sets GetLastError(). */
 ops_job *ops_start(ops_kind kind, const char *const *sources, size_t count,
                    const char *destination, const char *name);
+/* The next ops_start (UI thread) takes this guard: a trash job asks it for each item right before the Recycle Bin call, after any
+   cannot-recycle prompt has been answered, and leaves the item when it returns 0. NULL clears it. */
+void ops_next_trash_guard(int (*keep)(const char *utf8_path));
 void ops_poll(ops_job *job, ops_state *state);
 void ops_cancel(ops_job *job);
 void ops_resolve(ops_job *job, ops_answer answer, int apply_to_all);

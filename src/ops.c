@@ -105,7 +105,10 @@ struct ops_job {
     int answer, all_answer;
     uint64_t copy_base;
     DWORD test_copy_delay;
+    int (*guard)(const char *);
 };
+static int (*g_next_guard)(const char *);
+void ops_next_trash_guard(int (*keep)(const char *utf8_path)) { g_next_guard = keep; }
 static int cancelled(ops_job *j) { return InterlockedCompareExchange(&j->cancel, 0, 0) != 0; }
 static void text_path(char *out, size_t size, const wchar_t *w) {
     wchar_t *x = plain_dup(w); char *u = x ? dfm_utf8(x) : NULL;   /* shown without the extended prefix */
@@ -338,6 +341,7 @@ static unsigned __stdcall run(void *context) {
                     if (delete_item(j, j->sources[i])) { EnterCriticalSection(&j->lock); ++j->state.deleted; LeaveCriticalSection(&j->lock); }
                 }
             }
+            if (j->guard) { size_t w = 0, k; for (k = 0; k < n; ++k) { if (j->guard(paths[k])) paths[w++] = paths[k]; else free(paths[k]); } n = w; }   /* a file that is no longer the one the caller meant stays */
             if (SUCCEEDED(hr) && n && !cancelled(j)) {
                 unsigned recycled = 0;
                 hr = dfm_trash_move_cancel((const char *const *)paths, n, &j->cancel, &recycled);
@@ -380,6 +384,7 @@ ops_job *ops_start(ops_kind kind, const char *const *sources, size_t count, cons
         (kind == OPS_RENAME && count != 1) || ((kind == OPS_RENAME || kind == OPS_NEW_FOLDER) && ops_name_error(name))) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     j = calloc(1, sizeof(*j)); if (!j) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
     InitializeCriticalSection(&j->lock); j->kind = kind; j->count = count; j->all_answer = -1;
+    j->guard = g_next_guard; g_next_guard = NULL;
     /* Slow real CopyFileEx callbacks only when a private-desktop check requests it. */
     char delay[16];
     DWORD delay_n = GetEnvironmentVariableA("DFM_TEST_COPY_DELAY_MS", delay, sizeof delay);

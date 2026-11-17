@@ -296,6 +296,17 @@ static void partial_success(void) {
     CHECK(SUCCEEDED(trash_undo())); content(two[0], "first"); CHECK(!in_bin("partial-first.txt"));
     CHECK(shell_prompts == 0);
 }
+/* A guard set for the next trash job decides per item, right before the bin call: the refused item stays, the others go. */
+static int guard_refuses_keep(const char *p) { return strstr(p, "guard-keep") == NULL; }
+static void trash_guard(void) {
+    const char *two[2] = { ROOT "\\guard-go.txt", ROOT "\\guard-keep.txt" };
+    file(two[0], "go"); file(two[1], "keep");
+    ops_next_trash_guard(guard_refuses_keep);
+    CHECK(trash_job_any(two, 2, OPS_SKIP) == 0);
+    CHECK(!exists(two[0])); CHECK(exists(two[1])); CHECK(state->trashed == 1 && !state->errors);
+    CHECK(SUCCEEDED(trash_undo())); content(two[0], "go");
+    CHECK(shell_prompts == 0);
+}
 static void unrecyclable(void) {
     char *bad = long_file(285, "dfm-nuke-probe-a.txt", "keep me");
     char *edge = long_file(259, "dfm-nuke-probe-e.txt", "edge");
@@ -319,6 +330,7 @@ static void unrecyclable(void) {
     { wchar_t *x = extended(ROOT "\\long"); remove_tree(x); free(x); }
     free(bad); free(edge); free(bad2);
     nested_long(); through_junction(); partial_success();
+    trash_guard();
     puts("PASS a trash request never deletes an item the Recycle Bin cannot take: it asks, and Skip/Cancel keep it");
 }
 static void cross_volume(void) {
@@ -493,7 +505,7 @@ int main(void) {
     CreateThread(NULL, 0, watch_prompts, NULL, 0, NULL);
     { char only[16]; size_t got = 0;   /* DFM_TEST_ONLY=nested|junction|partial runs one trash check alone (used to show it fails on older code) */
       if (!getenv_s(&got, only, sizeof only, "DFM_TEST_ONLY") && got) {
-          if (!strcmp(only, "names")) dialog_names(); else if (!strcmp(only, "nested")) nested_long(); else if (!strcmp(only, "junction")) through_junction(); else if (!strcmp(only, "partial")) partial_success(); else CHECK(0);
+          if (!strcmp(only, "names")) dialog_names(); else if (!strcmp(only, "nested")) nested_long(); else if (!strcmp(only, "junction")) through_junction(); else if (!strcmp(only, "partial")) partial_success(); else if (!strcmp(only, "guard")) trash_guard(); else CHECK(0);
           puts("PASS the one check ran"); cleanup(); return 0;
       } }
     dialog_names(); basic(); conflicts(); names(); cancellation(); searching(); clipboard(); recycle(); unrecyclable(); cross_volume(); long_paths();

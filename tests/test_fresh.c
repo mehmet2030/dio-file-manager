@@ -157,6 +157,10 @@ int main(void) {
         wrename(L"e.txt", L"e2.txt"); ev(FILE_ACTION_RENAMED_OLD_NAME, L"e.txt"); ev(FILE_ACTION_RENAMED_NEW_NAME, L"e2.txt"); settle(false);
         char **p = NULL; int n = gn ? fresh_group_files(g[0].folder, g[0].start, &p) : 0;
         CHECK(n == 1 && p && ends_with(p[0], "\\f.txt"), "only the unchanged file may go, got %d (%s)", n, n && p ? p[0] : "-");
+        CHECK(n == 1 && fresh_trash_guard(p[0]) == 1 && fresh_trash_guard("nowhere.txt") == 0, "the guard passes the handed-out file only");
+        wappend(L"f.txt", 1);   /* written to while a "cannot recycle" prompt waited */
+        CHECK(n == 1 && fresh_trash_guard(p[0]) == 0, "the guard stops a file that changed after it was handed out");
+        fresh_armed_clear();
         fresh_free_paths(p, n);
         free(g);
         clean();
