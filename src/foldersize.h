@@ -25,6 +25,11 @@ int fsz_get(const char *path, uint64_t *size); /* FSZ_DONE with the size (maybe 
 int fsz_open(void);                            /* wanted folders of the current view whose work has not finished */
 unsigned fsz_version(void);                    /* grows whenever a result lands */
 bool fsz_stale(const char *path);              /* the value is the last known one: it is being measured again */
+/* One directory read for the growth scan (growth.c): the bytes of its files, of those created at or after FILETIME `since` (0: not counted),
+ * and its real subfolder names as one buffer of NUL-ended names (malloc'd, the caller frees). buf: FSZ_READ_BUF bytes, scratch: FSZ_READ_SCRATCH wide chars. False: not listed to its end. */
+#define FSZ_READ_BUF (128 * 1024)
+#define FSZ_READ_SCRATCH 32768
+bool fsz_read(const wchar_t *path, size_t pl, uint64_t since, void *buf, wchar_t *scratch, uint64_t *own, uint64_t *fresh, wchar_t **names, size_t *nlen);
 bool fsz_test_path_fits(size_t path_len);      /* checks only: does the walk's buffer take \?\ + a path this long + 0? */
 bool fsz_test_drive_ok(unsigned drive_type);   /* checks only: is a drive of this GetDriveType kind measured? */
 void fsz_test_delay(unsigned ms_per_folder);   /* checks only: slow each folder down */

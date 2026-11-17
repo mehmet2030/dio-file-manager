@@ -20,6 +20,12 @@ target_compile_definitions(dfm-foldersize-tests PRIVATE UNICODE _UNICODE WIN32_L
 target_compile_options(dfm-foldersize-tests PRIVATE /W4 /WX /utf-8)
 add_test(NAME dfm-foldersize COMMAND dfm-foldersize-tests)
 
+add_executable(dfm-growth-tests test_growth.c ../src/growth.c ../src/foldersize.c)
+target_include_directories(dfm-growth-tests PRIVATE ../src)
+target_compile_definitions(dfm-growth-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(dfm-growth-tests PRIVATE /W4 /WX /utf-8)
+add_test(NAME dfm-growth COMMAND dfm-growth-tests)
+
 add_executable(dfm-treemap-tests test_treemap.c ../src/treemap.c)
 target_include_directories(dfm-treemap-tests PRIVATE ../src)
 target_compile_options(dfm-treemap-tests PRIVATE /W4 /WX /utf-8)
@@ -35,7 +41,7 @@ set(DFM_TEST_WORK "${CMAKE_SOURCE_DIR}/.agent-work/console" CACHE PATH "Console 
 file(MAKE_DIRECTORY "${DFM_TEST_WORK}")
 file(TO_NATIVE_PATH "${DFM_TEST_WORK}" DFM_TEST_NATIVE)
 string(REPLACE "\\" "\\\\" DFM_TEST_NATIVE "${DFM_TEST_NATIVE}")
-foreach(check_target dfm-ops-tests dfm-thumbs-tests dfm-foldersize-tests dfm-agent-tests)
+foreach(check_target dfm-ops-tests dfm-thumbs-tests dfm-foldersize-tests dfm-agent-tests dfm-growth-tests)
   target_compile_definitions(${check_target} PRIVATE "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 endforeach()
 

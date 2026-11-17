@@ -175,7 +175,7 @@ static void open_count(entry *e) {
 
 /* ---- tasks ---- */
 
-typedef struct listing { uint64_t own; wchar_t *names; size_t nlen, ncap, n; } listing;
+typedef struct listing { uint64_t own, fresh; wchar_t *names; size_t nlen, ncap, n; } listing;
 
 #define NT_NO_MORE_FILES ((LONG)0x80000006)   /* the end of a listing */
 #define NT_NO_SUCH_FILE ((LONG)0xC000000F)    /* an empty listing at the first call */
@@ -185,9 +185,9 @@ static bool path_fits(size_t pl) { return pl + 5 <= PATH_W; }
 
 /* One directory read: the size of its files, and the names of its real subfolders. False when the folder cannot be listed
  * to its end (no access, a path that does not fit): what was read is still counted by its parent, but the folder has no size. */
-static bool read_dir(const wchar_t *path, size_t pl, BYTE *buf, listing *L, wchar_t *scratch) {
+static bool read_dir(const wchar_t *path, size_t pl, BYTE *buf, listing *L, wchar_t *scratch, uint64_t since) {
     bool ok = false;
-    L->own = 0; L->nlen = 0; L->n = 0;
+    L->own = 0; L->fresh = 0; L->nlen = 0; L->n = 0;
     InterlockedIncrement(&G.reads);
     LONG a = InterlockedIncrement(&G.active), pk;
     while (a > (pk = G.peak)) InterlockedCompareExchange(&G.peak, a, pk);
@@ -219,7 +219,10 @@ static bool read_dir(const wchar_t *path, size_t pl, BYTE *buf, listing *L, wcha
                             }
                             memcpy(L->names + L->nlen, e->name, nl * sizeof *L->names); L->nlen += nl; L->names[L->nlen++] = 0; L->n++;
                         }
-                    } else L->own += (uint64_t)e->eof.QuadPart;
+                    } else {
+                        L->own += (uint64_t)e->eof.QuadPart;
+                        if (since && (uint64_t)e->created.QuadPart >= since) L->fresh += (uint64_t)e->eof.QuadPart;   /* new files (growth.c) */
+                    }
                 }
                 if (!e->next) break;
                 e = (const dirinfo_t *)((const BYTE *)e + e->next);
@@ -335,7 +338,7 @@ static void finalize(task *t) {
 static void run_task(task *t, BYTE *buf, wchar_t *scratch) {
     listing L = { 0 };
     t->mseq = InterlockedCompareExchange(&G.seq, 0, 0);
-    t->denied = !read_dir(t->path, t->len, buf, &L, scratch);
+    t->denied = !read_dir(t->path, t->len, buf, &L, scratch, 0);
     task *first = NULL, *last = NULL; LONG n = 0;
     if (t->depth < DEPTH_MAX) {
         for (size_t at = 0; at < L.nlen; ) {
@@ -408,6 +411,14 @@ static unsigned __stdcall manager_thread(void *arg) {
 }
 
 /* ---- the interface ---- */
+
+bool fsz_read(const wchar_t *path, size_t pl, uint64_t since, void *buf, wchar_t *scratch, uint64_t *own, uint64_t *fresh, wchar_t **names, size_t *nlen) {
+    listing L = { 0 };
+    if (!G.nt) return false;
+    bool ok = read_dir(path, pl, buf, &L, scratch, since);
+    *own = L.own; *fresh = L.fresh; *names = L.names; *nlen = L.nlen;
+    return ok;
+}
 
 static int to_wide(const char *s, wchar_t *w, int cap) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, w, cap);
