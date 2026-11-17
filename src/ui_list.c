@@ -86,6 +86,7 @@ static void fit_location(const char *path, float width, float size, char *fit, s
     snprintf(fit, cap, "%.*s%s%s", (int)(head - path), path, gap, leaf + 1);
     if (ui_body_text_w(fit) <= width) return;
 
+    gap = "\\\xE2\x80\xA6\\";
     char start[FS_PATH_MAX], end[FS_PATH_MAX + 3];
     float room = width - ui_body_text_w(gap);
     float leaf_w = ui_body_text_w(leaf + 1);
