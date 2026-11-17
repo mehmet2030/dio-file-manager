@@ -19,6 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 os.environ.setdefault('DFM_USE_WORK', str(ROOT / '.agent-work/use-checks' / Path(__file__).stem))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import recycle_guard
 import ghost_smoke as gs   # the same driver, fixture helpers and stub setup
 import input_smoke as base
 
@@ -41,6 +42,7 @@ def listing():
 
 def inside():
     results = []
+    started = time.time()
     gs.make_fixture = make_fixture
 
     def check(name, fn, chosen=True, mode='why-safe', **kw):
@@ -67,6 +69,8 @@ def inside():
         finally:
             if a:
                 a.close()
+            # Move to Trash in check 4 sent the fixture folder to the real Recycle Bin: take out exactly the items from this work folder now
+            recycle_guard.purge(recycle_guard.bin_dirs_for(WORK), WORK, started)
         print(json.dumps(results[-1]), flush=True)
 
     def why(a):

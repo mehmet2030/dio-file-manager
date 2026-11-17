@@ -453,7 +453,7 @@ static void poll_jobs(void) {
     if (G.wjob) {
         const char *text; double sec;
         int st = agent_poll(G.wjob, &text, &sec);
-        if (st == AGENT_RUNNING) cui_request_wakeup(A.ui, 15.0f);   /* the job wakes the window itself when it ends; this is only a safety net */
+        if (st == AGENT_RUNNING) cui_request_wakeup(A.ui, 30.0f);   /* the job wakes the window itself when it ends; this is only a safety net */
         else { why_take(st, text); agent_free(G.wjob); G.wjob = NULL; cui_request_redraw(A.ui); }
     }
     if (G.f2job) {
