@@ -380,7 +380,10 @@ void ui_sidebar_places(void) {
             cui_push_id_int(ui, i);
             cui_row(ui, .width = CUI_FILL, .gap = 0) {
                 cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL) {
-                    if (place_row(A.drives[i].name, CUI_ICON_SERVER, here)) app_navigate(A.drives[i].root);
+                    float chip_w = ui_growth_prepare(&A.drives[i]);   /* what grew: the label leaves room for the chip */
+                    char dlabel[UI_NAME_BYTES];
+                    if (chip_w > 0) ui_fit_name(A.drives[i].name, name_w - chip_w - 8, 14.0f, dlabel);
+                    if (place_row(chip_w > 0 ? dlabel : A.drives[i].name, CUI_ICON_SERVER, here)) app_navigate(A.drives[i].root);
                     row_rclick(cui_last_rect(ui), key, false);
                     dnd_row(A.drives[i].root);
                     if (A.drives[i].total) {   /* how full the drive is: a thin bar under the label, in the Other Locations colours */
@@ -392,6 +395,7 @@ void ui_sidebar_places(void) {
                             cui_progress(ui, used, .height = 3, .tone = used > 0.9f ? CUI_TONE_DANGER : CUI_TONE_ACCENT);
                         }
                     }
+                    ui_growth_draw(&A.drives[i], pane.w > 0 ? pane.w : 240.0f);
                 }
                 if (A.drives[i].type == DRIVE_REMOVABLE) {
                     cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(36), .height = CUI_PX(36)) {

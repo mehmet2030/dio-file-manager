@@ -267,6 +267,12 @@ float fsearch_strip_h(void);                /* height of the strip that holds th
 void fsearch_filter_alt(int n);             /* Recent, Starred, Trash: how many entries only the other reading found */
 void fsearch_chip(void);                    /* the "Also read as" pill over the results */
 
+/* ui_growth.c: what grew (the drive's chip, the lighter bar part and the popover) */
+float ui_growth_prepare(const fs_drive *d);        /* before the drive's label: the chip's width, 0 for none */
+void ui_growth_draw(const fs_drive *d, float pane_w);   /* in the drive's stack box, after the label and the bar */
+void ui_growth_close(void);
+void ui_growth_snapshot(FILE *f);
+
 /* ui_thumbs.c */
 typedef struct ui_thumb { cui_texture tex; int w, h; } ui_thumb;
 bool ui_thumb_wanted(const fs_entry *e, const char *name);

@@ -423,3 +423,14 @@ budgets of `docs/design.md` "Disk tree" on real folders (message delay, idle CPU
 `test_agent.c` (CTest `dfm-agent`, a console program on `agent.c` alone, its choice file in a sandbox APPDATA): what an answer may do to a name (illegal characters, a path, device names, direction controls, an overlong name, the extension kept, the same name refused, Persian kept), which names count as machine-made, reading answers (fence, chatter, cut off, `\u` escapes, the room given), the Persian start of a text file in the prompt, and the runner with `findstr` as the stand-in agent (600 KB in and out without a stall, the timeout, Cancel, a missing program).
 
 `use/ghost_smoke.py` runs 14 checks on the private desktop with `use/stub_agent.py` as the stand-in (modes ok, broken, slow, collide, illegal; the real agents stay hidden; the choice file is written before the app starts): none installed, first use picks once, Accept all with Tab and Undo, Esc, name collisions, illegal characters, broken JSON, timeout, Cancel (the process is gone), F2 on a machine-made name, F2 on a normal name, F2 never opens the picker, List view, and a click on Accept all. `DFM_BUDGET=1` (or `USE_ONLY=15`) adds check 15, about 5 minutes: idle CPU with suggestions on screen and while a run goes (`cpu_budget.py`, at most 0.5 %), the window's answer time while a run goes (95th percentile under 50 ms), and the working set, written to `ghost-budgets.json`. `DFM_USE_WORK` must be an absolute path without `..`. Not covered by the stand-in: a real agent's answer; run Claude Code by hand once on a folder of machine-named files.
+
+## What grew
+
+`tests/test_growth.c` (CTest target `dfm-growth-tests`) checks the snapshots alone: net growth against the week's start, no double counting
+(a folder keeps only its own growth), the folder that shrank, day one, under 100 MB shows nothing, 5 snapshots at most a drive, the file round
+trip with a Persian name, and one real walk of a sandbox folder. `tests/use/growth_smoke.py` runs 6 checks on the private desktop with sandbox
+drives and a `growth.txt` fixture in the redirected APPDATA (chip text and place, the lighter part, the popover rows, a click on a row opens
+the folder, Esc, day one, nothing under 100 MB, and a scan of a sandbox folder with no file at all); pictures of the whole window, light and
+dark, go to `shots/`. `DFM_TEST_GROWTH_ROOTS` ("C=folder;D=folder", empty by default in a test: a check never walks a real drive) and
+`DFM_TEST_GROWTH_DELAY_MS` steer the scan. `DFM_BASE_EXE=<exe without the feature> python tests/use/growth_budget.py PATH...` fails over
+the budgets of `docs/design.md` "What grew".

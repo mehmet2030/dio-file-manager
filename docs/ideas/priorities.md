@@ -15,4 +15,6 @@ Omid's words: «یه ایده‌ای هم خودم دارم برای اضافه 
 | 7 | Fresh Trail / Just Made (S03, round 1) | round 1 | no | medium | Needs watching where new files appear across drives |
 | 8 | Blink Compare (S19, round 1) | round 1 | no | medium | Stands alone; useful, less often needed |
 
+Status: row 1 (disk tree) and row 6 (What Grew This Week) are built; see docs/design.md "Disk tree" and "What grew".
+
 Mocks: `2026-11-17\` (round 1) and `2026-11-17-agents\` (round 2).

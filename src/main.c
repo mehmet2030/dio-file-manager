@@ -10,6 +10,7 @@
 #include <wchar.h>
 #include <cui/cui_render.h>
 #include "ui.h"
+#include "growth.h"
 #include "keymatch.h"
 #include "agent.h"
 #include "shell.h"
@@ -872,6 +873,7 @@ static void test_snapshot(const char *base) {
     ui_default_fm_snapshot(f);
     ui_view_mode_snapshot(f);
     ui_tree_snapshot(f);
+    ui_growth_snapshot(f);
     menu_snapshot(f);
     chrome_snapshot(f);
     fprintf(f, "}"); fclose(f);
@@ -993,6 +995,12 @@ int main(void) {
     A.hwnd = cui_app_native_window(g_app);
     dnd_init(A.hwnd, test_mode);
     fsz_start(sizes_notify);
+    if (test_mode) {   /* a check never walks the owner's drives: only the folders it names */
+        const char *gr = getenv("DFM_TEST_GROWTH_ROOTS");
+        growth_test_roots(gr ? gr : "");
+        if (getenv("DFM_TEST_GROWTH_DELAY_MS")) growth_test_delay((unsigned)atoi(getenv("DFM_TEST_GROWTH_DELAY_MS")));
+    }
+    growth_start(sizes_notify, fs_drives);
     watch_init(A.hwnd, watch_notify);
     if (test_mode && getenv("DFM_TEST_FSZ_DELAY_MS")) fsz_test_delay((unsigned)atoi(getenv("DFM_TEST_FSZ_DELAY_MS")));
     ui_text_clipboard(A.ui);
@@ -1053,6 +1061,7 @@ int main(void) {
         }
         if (shot && frames > 600) { rc = 3; break; }
     }
+    growth_stop();
     fsz_stop();
     dnd_shutdown();
     act_shutdown();

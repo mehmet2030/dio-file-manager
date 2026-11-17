@@ -99,9 +99,10 @@ static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
             qsort(nd, (size_t)m, sizeof *nd, ncmp);
             for (int i = 0; i < m; i++) {   /* a folder keeps its growth less its measured subfolders' */
                 if (!nd[i].p[0]) continue;
-                char par[400]; const char *bs = strrchr(nd[i].p, '\\');
-                snprintf(par, sizeof par, "%.*s", bs ? (int)(bs - nd[i].p) : 0, nd[i].p);
-                node k = { par, 0, 0 }, *q = bsearch(&k, nd, (size_t)m, sizeof *nd, ncmp);
+                char par[400]; snprintf(par, sizeof par, "%s", nd[i].p);   /* the nearest ancestor that was kept (small folders between are not) */
+                node *q = NULL;
+                for (char *bs; !q && (bs = strrchr(par, '\\')) != NULL; ) { *bs = 0; node k = { par, 0, 0 }; q = bsearch(&k, nd, (size_t)m, sizeof *nd, ncmp); }
+                if (!q) { node k = { "", 0, 0 }; q = bsearch(&k, nd, (size_t)m, sizeof *nd, ncmp); }
                 if (q) q->ex -= nd[i].v;
             }
             bool taken[GROWTH_FOLDERS_MAX * 2 + 2] = { false };
@@ -149,8 +150,7 @@ static void finish_snap(gsnap *cur) {
 
 static bool load_locked(const char *file) {
     wchar_t w[MAX_PATH]; FILE *f = NULL;
-    if (MultiByteToWideChar(CP_UTF8, 0, file, -1, w, MAX_PATH)) f = _wfopen(w, L"rb");
-    if (!f) return false;
+    if (!MultiByteToWideChar(CP_UTF8, 0, file, -1, w, MAX_PATH) || _wfopen_s(&f, w, L"rb") || !f) return false;
     char line[1100]; gsnap cur = { 0 }; bool have = false, head = false;
     int cap = 0;
     while (fgets(line, sizeof line, f)) {
@@ -159,12 +159,13 @@ static bool load_locked(const char *file) {
         if (line[0] == 'S' && line[1] == ' ') {
             if (have) finish_snap(&cur);
             memset(&cur, 0, sizeof cur); cap = 0; have = false;
-            char c; long long t; unsigned long long u, tt;
-            if (sscanf(line + 2, "%c %lld %llu %llu", &c, &t, &u, &tt) == 4 && c >= 'A' && c <= 'Z') { cur.letter = c; cur.time = t; cur.used = u; cur.total = tt; have = true; }
+            char *e; char c = line[2];
+            long long t = _strtoi64(line + 4, &e, 10); unsigned long long u = _strtoui64(e, &e, 10), tt = _strtoui64(e, &e, 10);
+            if (c >= 'A' && c <= 'Z' && line[3] == ' ' && !*e) { cur.letter = c; cur.time = t; cur.used = u; cur.total = tt; have = true; }
         } else if (have && line[0] == 'F' && line[1] == ' ' && cur.n <= GROWTH_FOLDERS_MAX) {
-            unsigned long long sz, fr; int at = 0;
-            if (sscanf(line + 2, "%llu %llu %n", &sz, &fr, &at) < 2) continue;
-            if (!at) at = (int)strlen(line + 2);
+            char *e; unsigned long long sz = _strtoui64(line + 2, &e, 10), fr = _strtoui64(e, &e, 10);
+            if (*e != ' ') continue;
+            int at = (int)(e + 1 - (line + 2));
             if (cur.n == cap) { cap = cap ? cap * 2 : 64; gfolder *nf = realloc(cur.f, (size_t)cap * sizeof *nf); if (!nf) break; cur.f = nf; }
             cur.f[cur.n].path = _strdup(line + 2 + at); cur.f[cur.n].size = sz; cur.f[cur.n].fresh = fr; cur.n++;
         }

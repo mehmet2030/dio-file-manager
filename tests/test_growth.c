@@ -73,7 +73,8 @@ int main(void) {
     growth_test_reset();
     const char *pp[] = { "", "My Games\\\xd9\x82\xd8\xb1\xd8\xa7\xd8\xb1\xd8\xaf\xd8\xa7\xd8\xaf" };
     uint64_t ss[] = { 3 * GB, 1 * GB }, ff[] = { 1 * GB, 1 * GB };
-    add('E', now - 7 * d, 100 * GB, 2, pp, ss, ff); add('E', now - 5, 103 * GB, 2, pp, ss, ff);
+    uint64_t ss2[] = { 6 * GB, 3 * GB };
+    add('E', now - 7 * d, 100 * GB, 2, pp, ss, ff); add('E', now - 5, 103 * GB, 2, pp, ss2, ff);
     char file[MAX_PATH]; snprintf(file, sizeof file, "%s\\growth-test.txt", DFM_TEST_WORK);
     CreateDirectoryA(DFM_TEST_WORK, NULL);
     CHECK(growth_test_save(file), "saved");
