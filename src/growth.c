@@ -55,28 +55,22 @@ static void trim(int64_t now) {   /* at most 5 a drive, none over 40 days old (a
     }
 }
 
-static void thin(char letter) {   /* of a drive's three newest, the middle one goes when the other two are under 2 days apart: a daily refresh keeps the week's start */
-    int a = -1, b = -1, c = -1;
+static void thin(char letter, int64_t now) {   /* of a drive's three newest, the middle one goes when the other two are under 2 days apart, unless it is the week's start: a daily refresh keeps the start */
+    int a = -1, b = -1, c = -1; int64_t start = -1;
+    for (int i = 0; i < G.n; i++) if (G.s[i].letter == letter && now - G.s[i].time >= GROWTH_WEEK_MIN && G.s[i].time > start) start = G.s[i].time;
     for (int i = 0; i < G.n; i++) {
         if (G.s[i].letter != letter) continue;
         if (a < 0 || G.s[i].time > G.s[a].time) { c = b; b = a; a = i; }
         else if (b < 0 || G.s[i].time > G.s[b].time) { c = b; b = i; }
         else if (c < 0 || G.s[i].time > G.s[c].time) c = i;
     }
-    if (c >= 0 && G.s[b].time - G.s[c].time < 2 * GROWTH_DAY) drop_at(b);
-}
-
-static void drop_useless(char letter, int64_t now) {   /* a snapshot older than the week's start can never be the start again */
-    int64_t base = -1;
-    for (int i = 0; i < G.n; i++) if (G.s[i].letter == letter && now - G.s[i].time >= GROWTH_WEEK_MIN && G.s[i].time > base) base = G.s[i].time;
-    for (int i = 0; base >= 0 && i < G.n; ) { if (G.s[i].letter == letter && G.s[i].time < base) drop_at(i); else i++; }
+    if (c >= 0 && G.s[b].time - G.s[c].time < 2 * GROWTH_DAY && G.s[b].time != start) drop_at(b);
 }
 
 static void add_snap(gsnap *s) {   /* takes the folders; f is sorted */
     if (G.n >= SNAP_TOTAL_MAX) drop_at(0);
     G.s[G.n++] = *s;
-    drop_useless(s->letter, growth_now());
-    thin(s->letter);
+    thin(s->letter, growth_now());
     trim(growth_now());
     InterlockedIncrement(&G.version);
 }
@@ -91,7 +85,7 @@ static const gfolder *find(const gsnap *s, const char *p) { gfolder k = { (char 
 
 /* ---- what grew ---- */
 
-typedef struct { const char *p; int64_t v, ex; } node;
+typedef struct { const char *p; int64_t v, ex, ub; } node;   /* ub: how much an old-only folder's guessed shrink may be too big, summed into the parent */
 static int ncmp(const void *a, const void *b) { return strcmp(((const node *)a)->p, ((const node *)b)->p); }
 
 static uint64_t floor_of(const gsnap *s) {   /* a folder this snapshot does not list was no bigger than this: its smallest listed folder when the list is full, else the keep line */
@@ -121,9 +115,9 @@ static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
                 const gfolder *b = B ? find(B, N->f[i].path) : NULL;
                 nd[m].p = N->f[i].path;
                 nd[m].v = B ? (b ? (int64_t)N->f[i].size - (int64_t)b->size : N->f[i].size > fb ? (int64_t)(N->f[i].size - fb) : 0) : (int64_t)N->f[i].fresh;   /* a folder the old snapshot did not list was at most its floor */
-                nd[m].ex = nd[m].v; m++;
+                nd[m].ex = nd[m].v; nd[m].ub = 0; m++;
             }
-            for (int i = 0; B && i < B->n; i++) if (!find(N, B->f[i].path)) { nd[m].p = B->f[i].path; nd[m].v = B->f[i].size > fn ? (int64_t)fn - (int64_t)B->f[i].size : 0; nd[m].ex = nd[m].v; m++; }
+            for (int i = 0; B && i < B->n; i++) if (!find(N, B->f[i].path)) { nd[m].p = B->f[i].path; nd[m].v = B->f[i].size > fn ? (int64_t)fn - (int64_t)B->f[i].size : 0; nd[m].ex = nd[m].v; nd[m].ub = (int64_t)(B->f[i].size < fn ? B->f[i].size : fn); m++; }
             qsort(nd, (size_t)m, sizeof *nd, ncmp);
             for (int i = 0; i < m; i++) {   /* a folder keeps its growth less its measured subfolders' */
                 if (!nd[i].p[0]) continue;
@@ -131,7 +125,7 @@ static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
                 node *q = NULL;
                 for (char *bs; !q && (bs = strrchr(par, '\\')) != NULL; ) { *bs = 0; node k = { par, 0, 0 }; q = bsearch(&k, nd, (size_t)m, sizeof *nd, ncmp); }
                 if (!q) { node k = { "", 0, 0 }; q = bsearch(&k, nd, (size_t)m, sizeof *nd, ncmp); }
-                if (q) q->ex -= nd[i].v;
+                if (q) { q->ex -= nd[i].v; q->ub += nd[i].ub; }
             }
             bool taken[GROWTH_FOLDERS_MAX * 2 + 2] = { false };
             for (; v->n < GROWTH_ROWS; v->n++) {
@@ -142,7 +136,7 @@ static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
                 snprintf(v->rows[v->n].path, sizeof v->rows[0].path, "%s", nd[w].p); v->rows[v->n].bytes = nd[w].ex;
             }
             int w = -1;
-            for (int i = 0; B && i < m; i++) if (nd[i].ex <= -GROWTH_ROW_MIN && (w < 0 || nd[i].ex < nd[w].ex)) w = i;
+            for (int i = 0; B && i < m; i++) if (nd[i].ex + nd[i].ub <= -GROWTH_ROW_MIN && (w < 0 || nd[i].ex < nd[w].ex)) w = i;   /* a guessed shrink below it may be too big */
             if (w >= 0) { v->has_shrunk = true; snprintf(v->shrunk.path, sizeof v->shrunk.path, "%s", nd[w].p); v->shrunk.bytes = nd[w].ex; }
             free(nd);
         }

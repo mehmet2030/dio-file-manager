@@ -96,10 +96,10 @@ int main(void) {
         po[i] = nm_old[i]; pnew[i] = nm_new[i]; so[i] = sn[i] = i ? 1000 * MB : 10 * GB;
     }
     snprintf(nm_new[1], sizeof nm_new[1], "x"); sn[1] = 900 * MB;   /* a week ago f001 (1000 MB) was listed and x (900 MB) was not; now f001 shrank and fell off */
-    add('C', now - 7 * d, 10 * GB, 400, po, so, NULL); add('C', now - 60, 10 * GB, 400, pnew, sn, NULL);
+    add('C', now - 7 * d, 10 * GB, 400, po, so, NULL); add('C', now - 60, 12 * GB, 400, pnew, sn, NULL);
     growth_view *vv = malloc(sizeof *vv);
     CHECK(vv != NULL, "memory");
-    growth_rows('C', now, vv);
+    CHECK(growth_rows('C', now, vv), "the full-list case builds its rows");
     int hasx = 0; for (int i = 0; i < vv->n; i++) if (!strcmp(vv->rows[i].path, "x")) hasx = 1;
     CHECK(!hasx, "an unchanged folder that only entered the full list is not a growth row");
     CHECK(!vv->has_shrunk || vv->shrunk.bytes > -(int64_t)(300 * MB), "and nothing shrinks by more than the floor allows (%lld MB)", (long long)(vv->shrunk.bytes / (int64_t)MB));
