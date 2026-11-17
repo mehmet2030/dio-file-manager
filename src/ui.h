@@ -168,6 +168,7 @@ void act_rename_edit(const char *old_name, const char *suggestion);   /* the ren
 /* ui_ghost.c: agent names */
 void ui_ghost_frame(void);                  /* inside the content stack: the bar, the picker, runs, accept, undo */
 void ui_ghost_keys(void);                   /* Ctrl+Shift+R, Tab, Esc, Ctrl+Z */
+void ui_ghost_why(void);                    /* Why is this here? for the one selected item (the "?" key, the item menu, the offer) */
 void ui_ghost_suggest(void);                /* Suggest names for the selection (opens the picker the first time) */
 bool ui_ghost_active(void);                 /* suggestions are on screen (the grid cells are a line taller) */
 const char *ui_ghost_for(const char *name); /* the grey name under this one, or NULL */
@@ -180,6 +181,7 @@ bool ui_ghost_took_undo(void);            /* this frame's Ctrl+Z went to the ren
 bool ui_ghost_f2_tab(void);                 /* the F2 box: a Tab took the suggestion */
 bool ui_ghost_grab_tab(void);               /* the window procedure asks on each Tab press: true = Ghost names takes it (CUI would turn it into a focus move) */
 void ui_ghost_snapshot(FILE *f);
+void act_trash_selection(void);            /* ui_actions.c: Move to Trash for the selection, as the Delete key does */
 void ui_ghost_shutdown(void);
 void ui_ghost_drop(void);                  /* drops suggested names that wait for Accept (nothing was renamed) */
 void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a choice, after() starts (Suggest names when NULL) */

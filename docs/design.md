@@ -504,6 +504,15 @@ settings and are never written as files into his folders.
   window over 0.25 % (a single window on this busy PC can spike to 0.2 % also for the stock exe, so the mean is the fair test);
   the longest window message delay under 50 ms while a run goes; working set growth under 2 MB.
 
+## Why is this here
+
+Omid (2026-11-17): «این ایدهٔ جالبیه واسه وقتی که فضای دیسک کم باشه». Select one file or folder you do not know; the agent chosen for Ghost names (the same single choice, the same chip and picker) says what made it, whether anything still uses it, and whether it is safe to trash.
+
+- **Asking.** The `?` key, "Why is this here?" in the item menu, or the offer: after the selection rests on one item for 4 seconds the bar shows "Why is this here?" with the chip and "Don't offer" (turns the offer off for good; kept as `why_offer=0` in `agent.txt`; the key and menu still work). The offer is also there in the disk tree (Ctrl+3), where the selection is the same.
+- **The prompt** carries what the app reads itself (date, size, the first 40 entries inside a folder, the first 30 next to the item, the start of a text file) and tells the agent to read only; the agent never deletes, moves or changes anything.
+- **The answer** is a card in the place of the bar: the verdict first and largest (Safe to trash green, Check first amber, Keep it red), then "Made by" and "Still used", one sentence each. "Move to Trash" is there for the first two (the app's own Trash move with its Undo toast) and Done. An unknown verdict reads as Check first, never Safe. A new selection or Esc closes the card and stops a run.
+- **Budgets** (checks in `tests/use/why_smoke.py`): exe growth at most 20,000 bytes and the exe under 819,200; idle CPU under 0.1 % of one core with the offer, a run and the card; the window answers in under 50 ms while a run goes; working set growth at most 10 MB.
+
 ## Colours (Halo, from `tokens.json`)
 
 | Role | Light | Dark | CUI token |

@@ -330,6 +330,8 @@ static void do_trash(void) {
     free_paths(p, n);
 }
 
+void act_trash_selection(void) { do_trash(); }
+
 static void ask_delete_forever(void) {
     if (A.loc == LOC_TRASH) { views_ask_delete(); return; }
     if (!files_view() || A.sel_n == 0 || A.loc == LOC_RECENT) return;
@@ -570,6 +572,7 @@ static void menu_items(void) {
             ui_ghost_menu_label(sl, sizeof sl);
             if (cui_menu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) ui_ghost_suggest();
             if (cui_menu_item(ui, "Add About Lines", .icon = CUI_ICON_SPARKLES)) ui_about_menu_start();
+            if (A.loc == LOC_FOLDER && cui_menu_item(ui, "Why is this here?", .icon = CUI_ICON_SPARKLES, .shortcut = "?", .disabled = !one)) ui_ghost_why();
         }
         if (A.loc != LOC_RECENT && cui_menu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) do_trash();
         if (A.loc == LOC_RECENT && cui_menu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) remove_recent();
