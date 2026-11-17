@@ -1,8 +1,9 @@
 /* What grew: weekly size snapshots of the fixed drives, and what they say about the folders that grew.
  * One background thread (below normal priority, background I/O) walks a drive with the folder-size engine's directory reader and keeps,
  * per drive, the folders of 256 MB and more (400 at most) with their total size and the bytes of files created in the last 7 days.
- * Snapshots live in %APPDATA%\dio-file-manager\growth.txt (never in the user's folders): at most 5 per drive, none older than 40 days.
- * A drive is walked at start when its newest snapshot is 6 days old or more (or there is none) and checked again every 6 hours.
+ * Snapshots live in %APPDATA%\dio-file-manager\growth.txt (never in the user's folders): at most 5 per drive, none older than 40 days,
+ * and of three in a row the middle one goes when the outer two are under 2 days apart, so a daily walk still leaves one 6 days old.
+ * A drive is walked at start when its newest snapshot is 18 hours old or more (or there is none) and checked again every 6 hours.
  * Growth is the size now minus the size in the newest snapshot that is 6 days old or more. Until one exists (day one) the figure is
  * the bytes of new files in the last 7 days as of the newest snapshot. Rows name the folders with growth of their own (a folder's
  * growth less its measured subfolders'), so nothing is counted twice. UI thread reads; the walk thread writes; one lock. */
@@ -20,8 +21,9 @@
 #define GROWTH_SNAPS_MAX 5
 #define GROWTH_DAY 86400ll
 #define GROWTH_WEEK_MIN (6 * GROWTH_DAY)   /* a snapshot this old (or older) is the week's start */
+#define GROWTH_REFRESH (18 * 3600ll)       /* a drive is walked again when its newest snapshot is this old */
 #define GROWTH_FILE_MAX (512u << 10)
-#define GROWTH_ROWS 8
+#define GROWTH_ROWS 6
 
 typedef void (*growth_notify_fn)(void);
 typedef struct growth_row { char path[400]; int64_t bytes; } growth_row;       /* path below the drive root, "" for the root's own files */

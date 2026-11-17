@@ -55,9 +55,21 @@ static void trim(int64_t now) {   /* at most 5 a drive, none over 40 days old (a
     }
 }
 
+static void thin(char letter) {   /* of a drive's three newest, the middle one goes when the other two are under 2 days apart: a daily refresh keeps the week's start */
+    int a = -1, b = -1, c = -1;
+    for (int i = 0; i < G.n; i++) {
+        if (G.s[i].letter != letter) continue;
+        if (a < 0 || G.s[i].time > G.s[a].time) { c = b; b = a; a = i; }
+        else if (b < 0 || G.s[i].time > G.s[b].time) { c = b; b = i; }
+        else if (c < 0 || G.s[i].time > G.s[c].time) c = i;
+    }
+    if (c >= 0 && G.s[b].time - G.s[c].time < 2 * GROWTH_DAY) drop_at(b);
+}
+
 static void add_snap(gsnap *s) {   /* takes the folders; f is sorted */
     if (G.n >= SNAP_TOTAL_MAX) drop_at(0);
     G.s[G.n++] = *s;
+    thin(s->letter);
     trim(growth_now());
     InterlockedIncrement(&G.version);
 }
@@ -93,10 +105,10 @@ static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
             for (int i = 0; i < N->n; i++) {   /* every folder of the newest snapshot, then the ones that were only in the old */
                 const gfolder *b = B ? find(B, N->f[i].path) : NULL;
                 nd[m].p = N->f[i].path;
-                nd[m].v = B ? (int64_t)N->f[i].size - (int64_t)(b ? b->size : 0) : (int64_t)N->f[i].fresh;
+                nd[m].v = B ? (int64_t)N->f[i].size - (int64_t)(b ? b->size : GROWTH_KEEP_BYTES) : (int64_t)N->f[i].fresh;   /* a folder the old snapshot did not keep was under 256 MB */
                 nd[m].ex = nd[m].v; m++;
             }
-            for (int i = 0; B && i < B->n; i++) if (!find(N, B->f[i].path)) { nd[m].p = B->f[i].path; nd[m].v = -(int64_t)B->f[i].size; nd[m].ex = nd[m].v; m++; }
+            for (int i = 0; B && i < B->n; i++) if (!find(N, B->f[i].path)) { nd[m].p = B->f[i].path; nd[m].v = (int64_t)GROWTH_KEEP_BYTES - (int64_t)B->f[i].size; nd[m].ex = nd[m].v; m++; }
             qsort(nd, (size_t)m, sizeof *nd, ncmp);
             for (int i = 0; i < m; i++) {   /* a folder keeps its growth less its measured subfolders' */
                 if (!nd[i].p[0]) continue;
@@ -299,7 +311,7 @@ static unsigned __stdcall thread_main(void *arg) {
             else { root[0] = (wchar_t)d[i].root[0]; root[1] = L':'; root[2] = L'\\'; root[3] = 0; }
             EnterCriticalSection(&G.cs);
             const gsnap *s = newest(d[i].root[0]);
-            bool due = !s || growth_now() - s->time >= GROWTH_WEEK_MIN;
+            bool due = !s || growth_now() - s->time >= GROWTH_REFRESH;
             LeaveCriticalSection(&G.cs);
             if (due && scan_drive(&d[i], root) && G.notify) G.notify();
         }

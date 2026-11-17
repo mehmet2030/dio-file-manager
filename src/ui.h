@@ -271,6 +271,7 @@ void fsearch_chip(void);                    /* the "Also read as" pill over the 
 float ui_growth_prepare(const fs_drive *d);        /* before the drive's label: the chip's width, 0 for none */
 void ui_growth_draw(const fs_drive *d, float pane_w);   /* in the drive's stack box, after the label and the bar */
 void ui_growth_close(void);
+bool ui_growth_open(void);                         /* the popover is open: it has Enter, Tab and Esc */
 void ui_growth_snapshot(FILE *f);
 
 /* ui_thumbs.c */

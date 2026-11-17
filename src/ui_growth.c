@@ -50,7 +50,7 @@ float ui_growth_prepare(const fs_drive *d) {
     chipinfo *c = &S.c[slot(d)];
     growth_view v; char sz[24];
     memset(c, 0, sizeof *c);
-    if (!d->total || d->root[0] < 'A' || d->root[0] > 'Z' || !growth_total(d->root[0], growth_now(), &v)) return 0;
+    if (d->type != 3 /* DRIVE_FIXED */ || !d->total || d->root[0] < 'A' || d->root[0] > 'Z' || !growth_total(d->root[0], growth_now(), &v)) return 0;
     fs_format_size(sz, sizeof sz, (uint64_t)v.bytes);
     snprintf(c->text, sizeof c->text, "+%s", sz);
     c->on = true; c->net = v.net; c->bytes = v.bytes;
@@ -78,16 +78,14 @@ static void popover(const fs_drive *d, int L) {
     day_text(v->base, base, sizeof base);
     if (v->net) snprintf(S.pop_since, sizeof S.pop_since, "since %s", base);
     else snprintf(S.pop_since, sizeof S.pop_since, "new files, last 7 days");
-    char later[64] = "";
-    if (!v->net) { char t[24]; day_text(v->time + 6 * GROWTH_DAY, t, sizeof t); snprintf(later, sizeof later, "Growth since last week shows from %s", t); }
     S.rows_n = 0;
+    int pick = -1;   /* a click closes the popover after its scopes have ended */
     cui_popover_open(ui, "growth");
     if (cui_popover_begin(ui, "growth", &(cui_popover_opts){ .placement = CUI_PLACE_RIGHT_START, .width = 360, .pad = 16 })) {
         cui_column(ui, .width = CUI_FILL, .gap = 16) {
             cui_column(ui, .width = CUI_FILL, .gap = 4) {
                 cui_text(ui, big, .size = 28, .font = CUI_FONT_MEDIUM);
                 cui_text(ui, S.pop_since, .color = CUI_COLOR_TEXT_SECONDARY);
-                if (later[0]) cui_text(ui, later, .size = 12, .color = CUI_COLOR_TEXT_MUTED);
             }
             cui_column(ui, .width = CUI_FILL, .gap = 8) {
                 int64_t top = v->n ? v->rows[0].bytes : 1;
@@ -101,10 +99,7 @@ static void popover(const fs_drive *d, int L) {
                     cui_push_id_int(ui, i);
                     cui_column(ui, .width = CUI_FILL, .gap = 4) {
                         cui_row(ui, .width = CUI_FILL, .gap = 8) {
-                            if (cui_button(ui, label, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .tooltip = full)) {
-                                if (v->rows[i].path[0]) app_navigate(full); else app_navigate(d->root);
-                                S.pop = -1; cui_popover_close(ui, "growth");
-                            }
+                            if (cui_button(ui, label, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .tooltip = full)) pick = i;
                             S.row[S.rows_n++] = cui_last_rect(ui);
                             cui_spacer(ui);
                             cui_text(ui, amt, .nowrap = true, .font = CUI_FONT_MEDIUM);
@@ -125,6 +120,10 @@ static void popover(const fs_drive *d, int L) {
             }
         }
         cui_popover_end(ui);
+    }
+    if (pick >= 0) {
+        if (v->rows[pick].path[0]) { char full[420]; snprintf(full, sizeof full, "%s%s", d->root, v->rows[pick].path); app_navigate(full); } else app_navigate(d->root);
+        S.pop = -1; cui_popover_close(ui, "growth");
     }
     if (!cui_popover_is_open(ui, "growth")) S.pop = -1;
     (void)L;
@@ -170,6 +169,7 @@ void ui_growth_draw(const fs_drive *d, float pane_w) {
     if (S.pop == L) popover(d, L);
 }
 
+bool ui_growth_open(void) { return S.pop >= 0; }
 void ui_growth_close(void) { S.pop = -1; if (A.ui) cui_popover_close(A.ui, "growth"); }
 
 static void json_str(FILE *f, const char *s) {

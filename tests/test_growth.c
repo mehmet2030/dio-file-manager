@@ -69,6 +69,25 @@ int main(void) {
     CHECK(growth_test_count('C') == GROWTH_SNAPS_MAX, "at most 5 snapshots a drive (%d)", growth_test_count('C'));
     CHECK(growth_total('C', now, &v) && v.net && v.base == now - 6 * d - 60, "start is the newest snapshot 6+ days old (age %lld days)", (long long)((now - v.base) / d));
 
+    /* A folder the old snapshot did not keep (it was under 256 MB) counts as 256 MB, never as empty: no false growth, no false shrink above it. */
+    growth_test_reset();
+    const char *pk[] = { "", "A", "A\\c" };
+    uint64_t k0[] = { 10 * GB, 500 * MB, 0 }, k1[] = { 11 * GB, 650 * MB, 350 * MB };
+    add('C', now - 7 * d, 10 * GB, 2, pk, k0, NULL); add('C', now - 60, 11 * GB, 3, pk, k1, NULL);
+    CHECK(growth_rows('C', now, &v) && v.n >= 1 && !strcmp(v.rows[0].path, "") , "the folder that grew past 256 MB: the root keeps the rest first ('%s')", v.n ? v.rows[0].path : "");
+    int found = -1; for (int i = 0; i < v.n; i++) if (!strcmp(v.rows[i].path, "A\\c")) found = i;
+    CHECK(found >= 0 && v.rows[found].bytes == (int64_t)(350 * MB - 256 * MB), "its row is 94 MB, not 350 MB (%lld)", found >= 0 ? (long long)(v.rows[found].bytes / MB) : -1LL);
+    CHECK(!v.has_shrunk, "the parent does not shrink");
+
+    /* A daily walk keeps the snapshot that will be 6 days old. */
+    growth_test_reset();
+    for (int i = 9; i >= 0; i--) add('C', now - (int64_t)i * d - 60, (uint64_t)(100 + 10 - i) * GB, 6, p0, s1, f1);
+    CHECK(growth_test_count('C') <= GROWTH_SNAPS_MAX, "ten daily snapshots leave at most 5 (%d)", growth_test_count('C'));
+    CHECK(growth_total('C', now, &v) && v.net && now - v.base >= 6 * d && now - v.base <= 9 * d, "a start 6 to 9 days old is still there (age %lld days)", (long long)((now - v.base) / d));
+    growth_test_reset();
+    for (int i = 6; i >= 0; i--) add('C', now - (int64_t)i * d - 60, (uint64_t)(100 + 10 - i) * GB, 6, p0, s1, f1);
+    CHECK(growth_total('C', now, &v) && v.net && now - v.base >= 6 * d && now - v.base < 7 * d, "after 7 daily walks the start is the first one (age %lld days)", (long long)((now - v.base) / d));
+
     /* The file: round trip, a name with a space and Persian, bounds. */
     growth_test_reset();
     const char *pp[] = { "", "My Games\\\xd9\x82\xd8\xb1\xd8\xa7\xd8\xb1\xd8\xaf\xd8\xa7\xd8\xaf" };

@@ -511,7 +511,7 @@ static void global_keys(void) {
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_H)) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
     if (cui_key_pressed(ui, CUI_KEY_F5)) app_reload();
     ui_zoom_keys();
-    if (ctxmenu_is_open(ui) || ui_view_options_open()) return;   /* an open menu has Up, Down, Enter and Esc; the view and the search field do not */
+    if (ctxmenu_is_open(ui) || ui_view_options_open() || ui_growth_open()) return;   /* an open menu has Up, Down, Enter and Esc; the view and the search field do not */
     if (typing) {
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE) && A.search_open) app_set_search_open(false);
         return;

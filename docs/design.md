@@ -524,20 +524,19 @@ added this week, and one click says which folders hold it.
 
 What he sees. On a fixed drive with 100 MB or more of growth the row gets a small "+18.4 GB" chip at its right end and a lighter
 part at the end of the usage bar (danger colour above 90 % used, as the bar). A click on the chip or on the lighter part opens a
-popover: the total in large type, one line under it ("since Nov 10"), up to 8 folders with their growth and a thin bar in
+popover: the total in large type, one line under it ("since Nov 10"), up to 6 folders with their growth and a thin bar in
 proportion, and one quiet line "Also shrank: <folder> -X GB". A folder holds only its own growth (its measured subfolders are
 listed on their own), so nothing is counted twice; "Other folders on C:" is the rest. A click on a folder opens it and closes the
 popover; Esc closes it. Tooltip of the chip: "18.4 GB more than on Nov 10". A drive with less growth, no snapshot yet, or a
 removable or network drive shows nothing at all (no "not yet" text).
 
 Day one. Growth against last week needs a snapshot a week old, so until then the figure is "new files in the last 7 days" (files
-created in the last 7 days, counted by the first scan), with one quiet line "Growth since last week shows from <day>" in the
-popover. After 6 days the figure is the size now less the size in the newest snapshot that is 6 days old or more.
+created in the last 7 days, counted by the first scan), and nothing else about the week to come. After 6 days the figure is the size now less the size in the newest snapshot that is 6 days old or more.
 
 How. `src/growth.c`: one background thread (below-normal priority and background I/O) walks each fixed drive with the folder-size
 engine's directory reader (`fsz_read`, which also adds up the bytes of files created since a time; the engine has no second walker).
-It starts 6 s after the window and walks a drive whose newest snapshot is 6 days old or more (or missing), and looks again every
-6 hours. It keeps the folders of 256 MB or more (400 at most, the largest) with their size and new-file bytes, at most 5 snapshots
+It starts 6 s after the window and walks a drive whose newest snapshot is 18 hours old or more (or missing), and looks again every
+6 hours, so a download made yesterday shows today. Of three snapshots in a row the middle one is dropped when the outer two are under 2 days apart, so the one 6 days old is kept. It keeps the folders of 256 MB or more (400 at most, the largest) with their size and new-file bytes, at most 5 snapshots
 a drive and none older than 40 days, in `%APPDATA%\dio-file-manager\growth.txt` (text, never in the user's folders, at most 512 KB).
 `src/ui_growth.c`: the chip, the lighter part and the popover; the window reads the totals once a frame (a lock and a few
 additions). Not in this version: a Week/Month switch and selecting the new files after opening a row (steps 3 and 5 of the mock).
