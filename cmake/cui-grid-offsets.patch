@@ -9,9 +9,9 @@
      bool hidden[CUI__GRID_COLS];   /* columns hidden by priority in a narrow grid */
      int last_col;            /* the last shown column, which takes the spare width */
 @@ -72,9 +73,23 @@
-
+ 
  typedef struct { float hover; } cui__grid_head_paint;
-
+ 
 -/** Open the grid and return the visible row range for the current row count. */
 -bool cui_data_grid_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_column *cols, int ncols, int nrows,
 -                            int *first, int *last, const cui_grid_opts *o) {
@@ -101,7 +101,7 @@
 +                            int *first, int *last, const cui_grid_opts *o) {
 +    return dfm_data_grid_begin(ui, id_str, cols, ncols, nrows, first, last, o, NULL);
  }
-
+ 
  static void cui__grid_close_row(cui_ctx *ui, struct cui_grid_build *b) {
 @@ -335,7 +361,8 @@
      int n = cui__node_new(ui, rid);
