@@ -57,8 +57,8 @@ def add_by_menu(a, index):
     a.cell(index)
     a.rclick(*a.cell_xy(index))
     a.until('the item menu did not open', lambda: a.snap()['ctx'], 3)
-    for _ in range(10):   # "Suggest names" and "Add About Lines" sit before Move to Trash
-        a.key(0x28)
+    for _ in range(3):   # counted from the end (Up from the top lands on the last row, hovered or not): Properties, Copy Path, Add to Sidebar
+        a.key(0x26)
     a.key(13)
     a.until('the item menu did not close', lambda: not a.snap()['ctx'], 3)
     time.sleep(.2)
