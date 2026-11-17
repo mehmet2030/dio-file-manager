@@ -106,7 +106,7 @@ def main():
         a.close()
     # a light-theme picture of a few groups side by side
     L = SB / 'light'
-    a = base.App('fresh-light', SB, 'list', 'light', extra=('--loc', 'fresh', '--zoom', '0'))
+    a = base.App('light-run', SB, 'list', 'light', extra=('--loc', 'fresh', '--zoom', '0'))
     try:
         (L / 'agent-1' / 'logs').mkdir(parents=True); (L / 'agent-2' / 'work' / 'shots').mkdir(parents=True); (L / 'Downloads' / 'pack' / 'sub').mkdir(parents=True)
         for i in range(200): (L / 'agent-1' / 'logs' / f'run{i:03d}.log').write_bytes(b'l' * 3000)

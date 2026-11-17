@@ -481,7 +481,7 @@ static void stat_paths(const char **paths, uint32_t k, uint64_t *sz, uint8_t *st
         while (m < k && folder_len(paths[m]) == fl && !memcmp(paths[m], paths[j], fl)) m++;
         uint32_t cnt = m - j;
         bool listed = false;
-        if (cnt >= 16 && fl > 2 && fl < FS_PATH_MAX - 4) {
+        if (cnt >= 4 && fl > 2 && fl < FS_PATH_MAX - 4) {
             nm *set = malloc(cnt * sizeof *set);
             wchar_t *wn = malloc((size_t)cnt * 260 * sizeof *wn);
             uint8_t *seen = calloc(cnt, 1);
@@ -526,12 +526,12 @@ static bool settle(bool recheck) {
     uint64_t now = now_ft();
     uint32_t done = 0;
     EnterCriticalSection(&lk);
-    /* the newest files may still be growing (no write events are watched): at each recheck wake, look at the last few hundred again, for five minutes */
+    /* the newest files may still be growing (no write events are watched): at each recheck wake, look at the last few hundred again, for two minutes */
     for (uint32_t i = Rn, k = 0; recheck && i > 0 && k < 300; i--) {
         rec *r = &R[i - 1];
         if (r->flags & RF_DEAD) continue;
         k++;
-        if (r->t + 300ULL * FT_SEC < now) break;
+        if (r->t + 120ULL * FT_SEC < now) break;
         if (!(r->flags & RF_PENDING)) { r->flags |= RF_PENDING; push_pend(i - 1); }
     }
     LeaveCriticalSection(&lk);
@@ -589,7 +589,7 @@ static unsigned __stdcall worker(void *unused) {
     if (on && on < 1040) attach(only, true, false, false);
     else for (wchar_t *d = drives; dl && *d; d += wcslen(d) + 1) if (GetDriveTypeW(d) == DRIVE_FIXED) plan_drive(d);
     InterlockedExchange(&g_running, Wn > 0);
-    DWORD first = 0, last = 0, recheck = 0;   /* recheck: the newest files may still be growing; look again after 1, 2, 4 ... 64 s */
+    DWORD first = 0, last = 0, recheck = 0;   /* recheck: the newest files may still be growing; look again after 1, 2, 4, 8, 16 s */
     bool dirty = false;
     for (;;) {
         DWORD wait = INFINITE;
@@ -606,7 +606,7 @@ static unsigned __stdcall worker(void *unused) {
             if (!ok && GetLastError() != WAIT_TIMEOUT) continue;
             bool was_dirty = dirty;
             dirty = settle(!was_dirty);
-            if (!dirty && recheck) { recheck *= 2; if (recheck > 64000) recheck = 0; }
+            if (!dirty && recheck) { recheck *= 2; if (recheck > 16000) recheck = 0; }
             first = last = GetTickCount();
             continue;
         }

@@ -267,6 +267,20 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   The rename and new-folder popovers open centred just below the selected item's row.
 - Recent lists recently opened items. Recent and Starred show each item's location
   and offer Open Item Location in the item menu.
+- Just Made (sidebar row under Recent, sparkle icon, a count badge of the groups, up to 99) lists the files that were created on the
+  fixed drives while the app runs, in the last 24 hours, grouped by the folder they landed in: Folder, Location (the end of the
+  path), Files, Size and Started columns, newest first. A group is the files of one folder with at most 10 minutes between two
+  of them; groups of sibling folders written within 30 seconds of each other, and a subfolder inside a group's folder, join
+  the folder above (never a drive's top or the profile folder), so three worktrees that a build fills show as one group.
+  Not counted: the user's %TEMP% and %TMP%, Windows, Program Files, ProgramData, AppData, `.git`, dot folders in the profile,
+  the Recycle Bin and this program's own copy files; a project's own `tmp` folder is counted. A file that is created and
+  deleted within a moment never shows. The bar says how many groups there are and has Move to Trash for the selected groups
+  (Delete does the same): their new files, only those, go to the Recycle Bin with a toast and Undo; Undo puts the files back,
+  and they show again as a new group. Double click opens the group's folder. It stays empty after a restart (it only knows
+  what happened while the app ran); "Some changes were missed" appears when Windows dropped events on a very busy tree, and
+  60,000 files are tracked at most. Sizes of a file that is still growing lag by a few seconds (no write events are watched).
+  The cost budget: under 0.1% of one core while nothing is written and while a real build writes, a window that answers within
+  50 ms during 2,000 new files, at most 25 MB more memory for 60,000 files.
 - Trash shows the Recycle Bin with Original Location and Date Deleted columns.
   Its bar shows an item count, Restore for the selection and Empty Trash.
   Empty Trash and Delete Permanently require confirmation.

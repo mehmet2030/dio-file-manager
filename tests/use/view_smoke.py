@@ -277,11 +277,11 @@ def inside():
     def special(a):
         for stop in range(6):
             set_stop(a, stop)
-            for y,loc in ((62,1),(96,2),(368,3)):
+            for y,loc in ((62,1),(96,5),(130,2),(402,3)):
                 a.click(90,y)
                 assert a.wait_ready()['loc'] == loc
                 assert a.snap()['zoom'] == stop, 'Special place changed stop'
-            for _ in range(3):
+            for _ in range(4):
                 a.key(37,(18,))
             assert a.wait_ready()['path'] == str(WORK/'views'), 'History did not return to the fixture'
             a.key(70,(17,))

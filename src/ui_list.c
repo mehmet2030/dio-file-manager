@@ -27,9 +27,9 @@ static void columns_for(colset *s) {
         add_col(s, C_TIME, "Date Deleted", 160, CUI_TEXT_LEFT, 0);
         add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 2);
     } else if (A.loc == LOC_FRESH) {
-        add_col(s, C_NAME, "Folder", 280, CUI_TEXT_LEFT, 0);
-        add_col(s, C_LOC, "Location", 260, CUI_TEXT_LEFT, 2);
-        add_col(s, C_TYPE, "Files", 90, CUI_TEXT_RIGHT, 3);
+        add_col(s, C_NAME, "Folder", 200, CUI_TEXT_LEFT, 0);
+        add_col(s, C_LOC, "Location", 240, CUI_TEXT_LEFT, 3);
+        add_col(s, C_TYPE, "Files", 80, CUI_TEXT_RIGHT, 1);
         add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 1);
         add_col(s, C_TIME, "Started", 140, CUI_TEXT_LEFT, 0);
     } else if (A.loc == LOC_FOLDER && !A.searching) {
@@ -147,7 +147,8 @@ void ui_list_view(void) {
                     cui_data_grid_cell_text(ui, buf);
                     break;
                 case C_SIZE:
-                    if (e->flags & FS_DIR) {
+                    if (A.loc == LOC_FRESH) { fs_format_size(buf, sizeof buf, e->size); cui_data_grid_cell_text(ui, buf); }   /* the group's own new bytes, not the folder's size */
+                    else if (e->flags & FS_DIR) {
                         int sk = sizes_cell(e, app_item_name(r), buf, sizeof buf);
                         if (sk == 1) cui_data_grid_cell_text(ui, buf);
                         else if (sk == 2) { cui_data_grid_cell(ui); cui_text(ui, "\xE2\x80\xA6", .color = CUI_COLOR_TEXT_MUTED, .align = CUI_TEXT_RIGHT, .width = CUI_FILL); }
