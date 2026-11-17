@@ -36,12 +36,18 @@ target_compile_definitions(dfm-agent-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_A
 target_compile_options(dfm-agent-tests PRIVATE /W3 /utf-8)
 add_test(NAME dfm-agent COMMAND dfm-agent-tests)
 
+add_executable(dfm-aboutlines-tests test_aboutlines.c ../src/aboutlines.c)
+target_include_directories(dfm-aboutlines-tests PRIVATE ../src)
+target_compile_definitions(dfm-aboutlines-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(dfm-aboutlines-tests PRIVATE /W3 /utf-8)
+add_test(NAME dfm-aboutlines COMMAND dfm-aboutlines-tests)
+
 set(DFM_TEST_WORK "${CMAKE_SOURCE_DIR}/.agent-work/console" CACHE PATH "Console check sandbox parent")
 # The checks make their own folders inside it; a fresh clone or a CI runner does not have it yet.
 file(MAKE_DIRECTORY "${DFM_TEST_WORK}")
 file(TO_NATIVE_PATH "${DFM_TEST_WORK}" DFM_TEST_NATIVE)
 string(REPLACE "\\" "\\\\" DFM_TEST_NATIVE "${DFM_TEST_NATIVE}")
-foreach(check_target dfm-ops-tests dfm-thumbs-tests dfm-foldersize-tests dfm-agent-tests dfm-growth-tests)
+foreach(check_target dfm-ops-tests dfm-thumbs-tests dfm-foldersize-tests dfm-agent-tests dfm-growth-tests dfm-aboutlines-tests)
   target_compile_definitions(${check_target} PRIVATE "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 endforeach()
 
