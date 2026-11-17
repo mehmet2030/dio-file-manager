@@ -90,7 +90,8 @@ static void load(void) {
         char *tx = strchr(nm, '\t');
         if (!tx) continue;
         *tx++ = 0;
-        if (*dir && *nm && *tx) add(dir, nm, size, mtime, tx, ++S.seq);
+        char clean[AL_TEXT_MAX + 4];   /* a damaged or edited file gets the same cleaning as a new line */
+        if (*dir && *nm && *tx && al_clean_text(tx, clean, sizeof clean)) add(dir, nm, size, mtime, clean, ++S.seq);
     }
     fclose(f);
 }
@@ -144,7 +145,13 @@ static int mark(const char *dir, bool from, bool to) {
     if (k) al_save();
     return k;
 }
-int al_clear_dir(const char *dir) { return mark(dir, false, true); }
+int al_clear_dir(const char *dir) {   /* a new clear forgets what an earlier one kept for Undo */
+    load();
+    for (int i = 0; i < S.n;) {
+        if (S.e[i].dead && !_stricmp(S.e[i].dir, dir)) { free(S.e[i].dir); S.e[i] = S.e[--S.n]; S.sorted = false; } else i++;
+    }
+    return mark(dir, false, true);
+}
 int al_restore_dir(const char *dir) { return mark(dir, true, false); }
 
 bool al_off(void) { load(); return S.off; }

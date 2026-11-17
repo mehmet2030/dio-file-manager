@@ -76,13 +76,36 @@ static void cap(void) {
     CHECK(d.nFileSizeLow < 1048576, "file under 1 MB");
 }
 
+static void hostile_file(void) {   /* before the first load: a damaged or edited file gets the same cleaning as a new line */
+    wchar_t p[MAX_PATH], d[MAX_PATH];
+    app_file(p);
+    _snwprintf(d, MAX_PATH, L"%.*ls", (int)(wcsrchr(p, L'\\') - p), p);
+    CreateDirectoryW(d, NULL);
+    FILE *f = _wfopen(p, L"wb");
+    fprintf(f, "5\t6\tC:\\Hostile\tbad.txt\t");
+    fputs("\xE2\x80\xAEreversed", f);
+    for (int i = 0; i < 250; i++) fputc('x', f);
+    fputs("\n", f);
+    fclose(f);
+    const char *t = al_find("C:\\Hostile", "bad.txt", 5, 6);
+    CHECK(t && !strstr(t, "\xE2\x80\xAE") && strlen(t) <= AL_TEXT_MAX, "a loaded line is cleaned: %u bytes", t ? (unsigned)strlen(t) : 0);
+}
+
+static void undo_scope(void) {   /* Undo brings back only the last clear's lines */
+    CHECK(al_put("C:\\Two", "a.txt", 1, 1, "A") && al_put("C:\\Two", "b.txt", 1, 1, "B"), "two lines");
+    CHECK(al_clear_dir("C:\\Two") == 2, "first clear");
+    CHECK(al_put("C:\\Two", "a.txt", 1, 1, "A again"), "A written again");
+    CHECK(al_clear_dir("C:\\Two") == 1, "second clear takes only A");
+    CHECK(al_restore_dir("C:\\Two") == 1 && al_find("C:\\Two", "a.txt", 1, 1) && !al_find("C:\\Two", "b.txt", 1, 1), "Undo brings back A only");
+}
+
 int main(void) {
     char dir[MAX_PATH];
     snprintf(dir, sizeof dir, "%s\\aboutlines-%lu", DFM_TEST_WORK, GetCurrentProcessId());
     CreateDirectoryA(DFM_TEST_WORK, NULL);
     CreateDirectoryA(dir, NULL);
     SetEnvironmentVariableA("APPDATA", dir);   /* never the real one */
-    keyed(); safe_text(); saved(); cap();
+    hostile_file(); keyed(); safe_text(); saved(); undo_scope(); cap();
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

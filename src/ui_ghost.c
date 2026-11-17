@@ -166,6 +166,7 @@ void ui_ghost_suggest(void) {
     if (!start_run(A.path, names, n, false)) G.dir[0] = 0;
 }
 
+void ui_ghost_drop(void) { if (G.n || G.job) { stop_run(); clear_ghosts(); } }
 void ui_ghost_pick(void (*after)(void)) { agent_detect(); G.detected = true; G.picking = G.want_pick = G.after_pick = true; G.after_fn = after; cui_request_redraw(A.ui); }
 
 void ui_ghost_menu_label(char *out, size_t cap) {
@@ -465,7 +466,7 @@ void ui_ghost_frame(void) {
     agent_choice_text(chip, sizeof chip);
     if (!chip[0]) snprintf(chip, sizeof chip, "Choose an agent");
     if (ab && !running && !G.n) ui_about_status(status, sizeof status);
-    else if (G.picking && !running && !G.n) snprintf(status, sizeof status, "Pick an agent");
+    else if (G.picking && !running && !G.n) snprintf(status, sizeof status, G.after_fn ? "Which agent should read the files?" : "Pick an agent");
     else if (running) {   /* the text never changes width, so Cancel stays under the pointer */
         snprintf(status, sizeof status, "Reading %d file%s\xE2\x80\xA6", G.asked, G.asked == 1 ? "" : "s");
     } else snprintf(status, sizeof status, "%d name%s suggested", G.n, G.n == 1 ? "" : "s");

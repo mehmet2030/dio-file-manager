@@ -44,6 +44,12 @@ class Ab(base.App):
             return x + 80, y + (i - s['first']) * h + h / 2
         return self.cell_xy(i)
 
+    def select_all(self):
+        self.key(ord('A'), (17,))
+
+    def suggest(self):
+        self.key(ord('R'), (17, 16))
+
     def disk(self):
         return sorted(p.name for p in FIX.iterdir())
 
@@ -250,6 +256,27 @@ def inside():
         a.until('Undo did not bring the lines back', lambda: a.ab()['lines'] == 3)
         folder_untouched(a, names)
 
+    def folder_only_selection(a, names):
+        """A selection of folders only reads nothing (it never turns into the whole folder)."""
+        (FIX / 'sub').mkdir()
+        a.until('the new folder did not show', lambda: 'sub' in a.snap()['names'], 10)
+        a.add_by_menu(['sub'], 7)
+        time.sleep(1)
+        assert a.ab()['runs'] == 0 and not a.ab()['running'] and a.ab()['pairs'] == [], a.ab()
+        (FIX / 'sub').rmdir()
+
+    def suggestions_waiting(a, names):
+        """Suggested names waiting for Accept are dropped when About lines starts: the bar shows the run's Cancel, not Accept."""
+        a.select_all(); a.suggest()
+        a.until('suggestions did not arrive', lambda: a.snap()['ghost']['pairs'])
+        gs.set_mode('slow')
+        a.add_by_menu(['IMG_4821.jpg'], 7)
+        a.until('the About run did not start', lambda: a.ab()['running'] and gs.PID.exists())
+        assert a.snap()['ghost']['pairs'] == [], 'the suggestions are still waiting'
+        a.snap('11-bar-after-suggestions')
+        a.click_rect(a.ab()['rects'][2])
+        a.until('cancelled', lambda: a.ab()['result'] == 'cancelled' and not a.ab()['running'])
+
     def list_view(a, names):
         a.first_lines()
         time.sleep(.3)
@@ -320,6 +347,8 @@ def inside():
     check('12-dark-grid', dark_grid, theme='dark')
     check('13-dark-list', dark_list, view='list', theme='dark')
     check('14-broken-answer', failed_agent)
+    check('16-folder-only-selection', folder_only_selection)
+    check('17-suggestions-waiting', suggestions_waiting)
     if os.environ.get('DFM_BUDGET') or (os.environ.get('USE_ONLY') or '').startswith('15'):
         check('15-budgets', budgets)
     (WORK / 'about-results.json').write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding='utf-8')

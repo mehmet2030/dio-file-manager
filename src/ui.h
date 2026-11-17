@@ -181,6 +181,7 @@ bool ui_ghost_f2_tab(void);                 /* the F2 box: a Tab took the sugges
 bool ui_ghost_grab_tab(void);               /* the window procedure asks on each Tab press: true = Ghost names takes it (CUI would turn it into a focus move) */
 void ui_ghost_snapshot(FILE *f);
 void ui_ghost_shutdown(void);
+void ui_ghost_drop(void);                  /* drops suggested names that wait for Accept (nothing was renamed) */
 void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a choice, after() starts (Suggest names when NULL) */
 /* ui_about.c: About lines (one grey line under each name, written by the agent, kept in the app's own file) */
 const char *ui_about_for(const char *name);   /* the line of this file in the folder on screen, or NULL */

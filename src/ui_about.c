@@ -25,7 +25,7 @@ static struct {
     const char *result;                    /* test state: "ok", "failed", "timeout", "cancelled", "none" */
     cui_rect r_go, r_no, r_cancel;
     /* what the folder on screen has: names sorted for a binary search; the text belongs to aboutlines.c */
-    const void *c_list; char c_path[FS_PATH_MAX]; int c_vis, cn, ccap;
+    const void *c_list; char c_path[FS_PATH_MAX]; int c_vis, cn, ccap; unsigned c_gen;   /* c_gen: the navigation number (a quick F5 can reuse the list's address) */
     struct { const char *name, *text; } *c;
 } G;   /* all zero: it stays out of the exe file */
 
@@ -38,8 +38,8 @@ static int cmp_c(const void *a, const void *b) { return _stricmp(((const char *c
 
 static void refresh(void) {
     if (!folder_ready()) { G.cn = 0; G.c_list = NULL; return; }
-    if (!G.stale && G.c_list == A.list && G.c_vis == A.vis_n && !strcmp(G.c_path, A.path)) return;
-    G.stale = false; G.c_list = A.list; G.c_vis = A.vis_n; G.cn = 0;
+    if (!G.stale && G.c_list == A.list && G.c_vis == A.vis_n && G.c_gen == (unsigned)A.nav_gen && !strcmp(G.c_path, A.path)) return;
+    G.stale = false; G.c_list = A.list; G.c_gen = (unsigned)A.nav_gen; G.c_vis = A.vis_n; G.cn = 0;
     snprintf(G.c_path, sizeof G.c_path, "%s", A.path);
     if (al_off()) return;
     for (int i = 0; i < A.vis_n; i++) {
@@ -109,8 +109,8 @@ void ui_about_start(void) {
     if (G.job || !folder_ready()) { G.whole = false; return; }
     if (!G.detected) { agent_detect(); G.detected = true; }
     if (!agent_choice(&a, &m) || !agent_found(a)) { agent_detect(); ui_ghost_pick(ui_about_start); return; }   /* the first use: the picker opens, the run starts after the choice */
-    bool any_sel = false;
-    for (int i = 0; i < A.vis_n && !G.whole; i++) if (A.sel[i] && !(app_item(i)->flags & (FS_DIR | FS_INCOMING))) any_sel = true;
+    bool any_sel = false;   /* a selection of folders only is still a selection: it never turns into the whole folder */
+    for (int i = 0; i < A.vis_n && !G.whole; i++) if (A.sel[i]) any_sel = true;
     G.whole = false;
     G.total = 0;
     for (int i = 0; i < A.vis_n && G.total < AB_MAX; i++) {
@@ -120,7 +120,8 @@ void ui_about_start(void) {
         snprintf(G.name[G.total], sizeof G.name[0], "%s", app_item_name(i));
         G.size[G.total] = e->size; G.mtime[G.total] = e->mtime; G.total++;
     }
-    if (!G.total) { toast_info("Every file here has its line", ""); return; }
+    if (!G.total) { toast_info(any_sel ? "Select files to read" : "Every file here has its line", ""); return; }
+    ui_ghost_drop();   /* suggested names waiting for Accept would share the bar: the run needs it for its Cancel */
     G.offer = false; G.next = G.got = 0; G.result = NULL;
     snprintf(G.dir, sizeof G.dir, "%s", A.path);
     if (!start_batch()) { G.total = 0; toast_bad("Could not start the agent", "Choose another one from the menu."); }
@@ -186,7 +187,7 @@ void ui_about_buttons(void) {   /* inside the row of the bar, after the chip */
     } else {
         if (cui_button(ui, "Tell me what these are", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY)) { G.whole = true; ui_about_start(); }
         G.r_go = cui_last_rect(ui);
-        if (cui_button(ui, "Not now", .size = CUI_SIZE_SM)) ui_about_dismiss();
+        if (cui_icon_button(ui, CUI_ICON_X, .tooltip = "Not now")) ui_about_dismiss();   /* the mock's close mark; Esc does the same */
         G.r_no = cui_last_rect(ui);
     }
 }
