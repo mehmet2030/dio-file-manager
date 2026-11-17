@@ -420,8 +420,8 @@ static bool g_changed, owed;
 static DWORD g_last_event;   /* tick of the last batch of events */
 static DWORD last_build;
 static volatile LONG g_open;   /* the Just Made list is on screen */
-static int last_badge = -1;
-static bool last_missed;
+static int last_badge, shown_badge;   /* the badge number as last computed, and as the window was last woken for it (the window starts with none) */
+static bool last_missed, shown_missed;
 
 static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, uint64_t now) {
     wchar_t full[1100];
@@ -579,8 +579,10 @@ static bool settle(bool recheck) {
     uint64_t now = now_ft();
     uint32_t done = 0;
     EnterCriticalSection(&lk);
-    /* the newest files may still be growing (no write events are watched): at each recheck wake, look at the last few hundred again, for two minutes */
-    for (uint32_t i = Rn, k = 0; recheck && i > 0 && k < 300; i--) {
+    /* the newest files may still be growing (no write events are watched): at each recheck wake, look at the last few hundred again, for two minutes.
+     * Only while the list is on screen (a size is shown only there) and once when it opens (fresh_set_open): with the list closed the badge needs no size, and
+     * a stat costs about 20 us, so a build's few hundred files would be read twice over for nobody. */
+    for (uint32_t i = Rn, k = 0; recheck && g_open && i > 0 && k < 300; i--) {
         rec *r = &R[i - 1];
         if (r->flags & RF_DEAD) continue;
         k++;
@@ -621,18 +623,22 @@ static bool settle(bool recheck) {
         InterlockedIncrement(&g_version);
         last_build = tk;
         int badge = gn > 99 ? 99 : gn;   /* the window needs a wake-up only for what it shows: the open list, the badge, the missed note */
-        if (g_open || badge != last_badge || (g_missed != 0) != last_missed) owed = true;
         last_badge = badge; last_missed = g_missed != 0;
+        owed = g_open || badge != shown_badge || last_missed != shown_missed;   /* a number that went up and came back needs no frame */
     }
     LeaveCriticalSection(&lk);
     if (rebuilt) g_changed = false;
     if (owed) {
         DWORD t = GetTickCount();
-        bool now_ok = g_open ? t - last_notify >= 900 : (t - g_last_event >= 3000 || t - last_notify >= 30000);   /* each wake-up draws a frame (about 8 ms): the open list follows within a second; the badge alone waits for the writing to pause (3 s), at most 30 s */
-        if (now_ok) { last_notify = t; owed = false; if (notify_cb) notify_cb(); }
+        bool now_ok = g_open ? t - last_notify >= 900 : (t - g_last_event >= 8000 || t - last_notify >= 120000);   /* each wake-up draws a frame (15 to 25 ms in the hidden-desktop checks): the open list follows within a second; the badge alone waits until nothing was written for 8 s (a build never lets it), at most 2 minutes */
+        if (now_ok) { last_notify = t; owed = false; shown_badge = last_badge; shown_missed = last_missed; if (notify_cb) notify_cb(); }
     }
     return more || owed || g_changed;
 }
+
+/* With the list closed only the badge is owed, and it needs the files' folders and times, not an early look: settle later and in bigger batches (the stat of a folder's files is one listing). */
+static DWORD quiet_ms(void) { return g_open ? SETTLE_QUIET_MS : 1000; }
+static DWORD max_ms(void) { return g_open ? SETTLE_MAX_MS : 5000; }
 
 static unsigned __stdcall worker(void *unused) {
     (void)unused;
@@ -643,23 +649,25 @@ static unsigned __stdcall worker(void *unused) {
     if (on && on < 1040) attach(only, true, false, false);
     else for (wchar_t *d = drives; dl && *d; d += wcslen(d) + 1) if (GetDriveTypeW(d) == DRIVE_FIXED) plan_drive(d);
     InterlockedExchange(&g_running, Wn > 0);
+    last_notify = GetTickCount();   /* the badge's first frame waits for a pause like the others */
     DWORD first = 0, last = 0, recheck = 0;   /* recheck: the newest files may still be growing; look again after 1, 2, 4, 8, 16 s */
     bool dirty = false;
     for (;;) {
         DWORD wait = INFINITE;
         if (dirty) {
             DWORD t = GetTickCount();
-            long q = SETTLE_QUIET_MS - (long)(t - last), m = SETTLE_MAX_MS - (long)(t - first);
+            long q = (long)quiet_ms() - (long)(t - last), m = (long)max_ms() - (long)(t - first);
             wait = (DWORD)(q < m ? (q > 0 ? q : 0) : (m > 0 ? m : 0));
         }
-        if (!dirty) wait = recheck ? recheck : expiry_wait();   /* idle: only the day-old expiry wakes the worker */
+        if (!dirty) wait = recheck && g_open ? recheck : expiry_wait();   /* idle: only the day-old expiry wakes the worker */
         DWORD n = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
         BOOL ok = GetQueuedCompletionStatus(iocp, &n, &key, &ov, wait);
         if (!ov) {   /* the wait ended with nothing: settle */
             if (key == 1) break;
             if (!ok && GetLastError() != WAIT_TIMEOUT) continue;
             bool was_dirty = dirty;
-            dirty = settle(!was_dirty);
+            if (key == 2) recheck = 1000;   /* the list was just opened: the sizes it is about to show are read again, whatever was pending */
+            dirty = settle(key == 2 || !was_dirty);
             if (!dirty && recheck) { recheck *= 2; if (recheck > 16000) recheck = 0; }
             first = last = GetTickCount();
             continue;
@@ -667,23 +675,26 @@ static unsigned __stdcall worker(void *unused) {
         watch *w = (watch *)key;
         if (!w->h) continue;
         if (!ok) { CloseHandle(w->h); w->h = NULL; continue; }   /* the folder went (deleted, drive gone): its handle ends */
+        DWORD evn = 0;
         if (n == 0) InterlockedExchange(&g_missed, 1);           /* the buffer overflowed: events were lost */
         else {
             uint64_t now = now_ft();
             BYTE *p = w->buf;
             for (;;) {
                 FILE_NOTIFY_INFORMATION *fi = (FILE_NOTIFY_INFORMATION *)p;
-                on_event(w, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now);
+                on_event(w, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now); evn++;
                 if (!fi->NextEntryOffset) break;
                 p += fi->NextEntryOffset;
             }
         }
-        Sleep(20);   /* what changes meanwhile waits in the folder's own buffer: a busy writer then costs one wake-up and one re-arm per 20 ms, not per file (measured: 60 ms of 155 ms for 2,000 files) */
+        /* what changes meanwhile waits in the folder's own buffer: a busy writer then costs one wake-up and one re-arm per 20 ms, not per file (measured: 60 ms of 155 ms for 2,000 files);
+         * a trickle of a few files (a build's compiler output, each file a wake-up of its own) waits 200 ms, so its files come in tens, not one by one */
+        Sleep(evn < 32 ? 200 : 20);
         arm(w);
         DWORD t = GetTickCount();
         if (!dirty) first = t;
         last = t; dirty = true; recheck = 1000; g_last_event = t;
-        if (t - first >= SETTLE_MAX_MS) { dirty = settle(true); first = last = GetTickCount(); }   /* events that keep arriving never let the wait time out: settle at the deadline all the same */
+        if (t - first >= max_ms()) { dirty = settle(true); first = last = GetTickCount(); }   /* events that keep arriving never let the wait time out: settle at the deadline all the same */
     }
     return 0;
 }
@@ -704,7 +715,10 @@ void fresh_start(void *hwnd, void (*notify)(void)) {
     SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL);
 }
 
-void fresh_set_open(bool open) { InterlockedExchange(&g_open, open); }
+void fresh_set_open(bool open) {
+    LONG was = InterlockedExchange(&g_open, open);
+    if (open && !was && iocp) PostQueuedCompletionStatus(iocp, 0, 2, NULL);   /* wakes the worker once: sizes of files that grew since their first look */
+}
 unsigned fresh_version(void) { return (unsigned)g_version; }
 int fresh_group_total(void) { return (int)g_total; }
 bool fresh_missed(void) { return g_missed != 0; }
