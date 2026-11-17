@@ -74,7 +74,7 @@ def main():
     (SB.parent / 'none').mkdir(exist_ok=True)
     exe_dir = WORK / 'exe'; exe_dir.mkdir(exist_ok=True)
     shutil.copyfile(base.EXE, exe_dir / 'dio-file-manager.exe'); base.EXE = exe_dir / 'dio-file-manager.exe'   # the build below rewrites the original
-    BUILD = ROOT.parent / 'build'
+    BUILD = Path(os.environ.get('DFM_BUDGET_BUILD') or ROOT.parent / 'build')   # the build folder the real-build line rebuilds
     os.environ['DFM_TEST_FRESH_ONLY'] = str(SB)
     a, h = start('budget-a', False)
     os.environ['DFM_TEST_FRESH_ONLY'] = str(SB.parent / 'none')
@@ -111,7 +111,7 @@ def main():
     os.environ['DFM_TEST_FRESH_ONLY'] = str(SB.parent / 'none')
     c, hc = start('budget-e', False)
     try:
-        time.sleep(4)
+        time.sleep(15)   # past the window's own start-up work (an idle copy spent 2 ms or 30 ms in the build's window depending on whether it was still starting)
         def real_build():
             t0 = time.monotonic()
             r = subprocess.run(['cmake', '--build', str(BUILD), '--config', 'MinSizeRel', '--clean-first', '-j', '8', '--target', 'dio-file-manager'],

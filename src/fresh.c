@@ -417,6 +417,7 @@ static void scan_new(const wchar_t *dir, int *budget, uint64_t now) {
 }
 
 static bool g_changed, owed;
+static DWORD g_last_event;   /* tick of the last batch of events */
 static DWORD last_build;
 static volatile LONG g_open;   /* the Just Made list is on screen */
 static int last_badge = -1;
@@ -611,7 +612,7 @@ static bool settle(bool recheck) {
     if (expire(now)) g_changed = true;
     if (Rdead > 10000 && Rdead > Rlive) compact();
     DWORD tk = GetTickCount();
-    bool rebuilt = g_changed && tk - last_build >= 1000;   /* the group count for the badge: sorting every record, at most once a second */
+    bool rebuilt = g_changed && tk - last_build >= (Rlive > 300 ? 3000u : 1000u);   /* the group count for the badge: sorting every record, at most once a second (every 3 s with many records: a build of thousands of files) */
     if (rebuilt) {
         int gn = 0;
         grp *g = build_groups(&gn, false, NULL);
@@ -627,7 +628,8 @@ static bool settle(bool recheck) {
     if (rebuilt) g_changed = false;
     if (owed) {
         DWORD t = GetTickCount();
-        if (t - last_notify >= 900) { last_notify = t; owed = false; if (notify_cb) notify_cb(); }
+        bool now_ok = g_open ? t - last_notify >= 900 : (t - g_last_event >= 3000 || t - last_notify >= 30000);   /* each wake-up draws a frame (about 8 ms): the open list follows within a second; the badge alone waits for the writing to pause (3 s), at most 30 s */
+        if (now_ok) { last_notify = t; owed = false; if (notify_cb) notify_cb(); }
     }
     return more || owed || g_changed;
 }
@@ -676,10 +678,11 @@ static unsigned __stdcall worker(void *unused) {
                 p += fi->NextEntryOffset;
             }
         }
+        Sleep(20);   /* what changes meanwhile waits in the folder's own buffer: a busy writer then costs one wake-up and one re-arm per 20 ms, not per file (measured: 60 ms of 155 ms for 2,000 files) */
         arm(w);
         DWORD t = GetTickCount();
         if (!dirty) first = t;
-        last = t; dirty = true; recheck = 1000;
+        last = t; dirty = true; recheck = 1000; g_last_event = t;
     }
     return 0;
 }
