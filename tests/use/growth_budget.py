@@ -8,7 +8,8 @@ The scan walks PATH in place of drive C (a sandbox drive list and DFM_TEST_GROWT
   - growth.txt is at most 512 KB.
 Usage: DFM_BASE_EXE=<exe without the feature> python tests/use/growth_budget.py PATH [PATH ...]   (DFM_EXE, DFM_USE_WORK as in input_smoke.py)
 Use --real-drives to opt into read-only scans of the real fixed drives. DFM_BASE_EXE then selects
-an optional old build with the feature. C: must produce its first chip within 600 s if above the display threshold.
+an optional old build with the feature, which reports snapshot times. C: must produce its first chip
+within 600 s if above the display threshold. With no baseline, the check captures a chip and popover.
 Writes <work>/growth-budget.json.
 """
 import ctypes as C
@@ -21,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 os.environ.setdefault('DFM_USE_WORK', str(ROOT / '.agent-work/use-checks' / Path(__file__).stem))
@@ -143,8 +145,13 @@ def run_real(exe, label, roots, folder):
     file.unlink(missing_ok=True)
     os.environ.pop('DFM_TEST_DRIVES', None)
     os.environ.pop('DFM_TEST_GROWTH_DELAY_MS', None)
-    # --test-state disables automatic drive walks. Only these explicitly named roots are read.
-    os.environ['DFM_TEST_GROWTH_ROOTS'] = ';'.join(f'{letter}={path}' for letter, path in roots.items())
+    os.environ.pop('DFM_TEST_GROWTH_REAL_DRIVES', None)
+    os.environ.pop('DFM_TEST_GROWTH_ROOTS', None)
+    if label == 'old':
+        # The old exe needs explicit roots to run the equivalent drive walks in test mode.
+        os.environ['DFM_TEST_GROWTH_ROOTS'] = ';'.join(f'{letter}={path}' for letter, path in roots.items())
+    else:
+        os.environ['DFM_TEST_GROWTH_REAL_DRIVES'] = '1'
     paint_file = WORK / (label + '.growth-paint')
     paint_file.unlink(missing_ok=True)
     os.environ['DFM_TEST_GROWTH_PAINT_LOG'] = str(paint_file)
@@ -152,9 +159,11 @@ def run_real(exe, label, roots, folder):
     a = base.App(label, folder, 'grid', 'dark', extra=('--size', '1280x800'))
     h = K.OpenProcess(0x1000 | 0x0400, False, a.proc.pid)
     scans, chips, fresh = {}, {}, {}
+    idle = None
     worst = 0.0
     try:
-        while time.monotonic() - a.started <= FIRST_SCAN_SECONDS:
+        cap = FIRST_SCAN_SECONDS if label == 'old' else 900
+        while time.monotonic() - a.started <= cap:
             worst = max(worst, a.msg(0))
             arrived = first_snapshots(file)
             new_scan = arrived.keys() - scans.keys()
@@ -162,14 +171,25 @@ def run_real(exe, label, roots, folder):
                 scans[letter] = time.monotonic() - a.started
                 fresh[letter] = arrived[letter]
                 print(f'{label} {letter}: snapshot at {scans[letter]:.1f}s', flush=True)
-            chips = first_chips(paint_file, start_tick)
-            due_chips = {letter for letter, n in fresh.items() if n >= MIN_NEW_BYTES and paint_file.exists()}
+            painted = first_chips(paint_file, start_tick)
+            for letter in painted.keys() - chips.keys():
+                print(f'{label} {letter}: first chip at {painted[letter]:.3f}s', flush=True)
+            chips = painted
+            due_chips = {letter for letter, n in fresh.items() if n >= MIN_NEW_BYTES and label == 'growth'}
             if roots.keys() <= scans.keys() and due_chips <= chips.keys():
                 break
+            if label == 'growth' and time.monotonic() - a.started > FIRST_SCAN_SECONDS:
+                if 'C' not in chips and fresh.get('C', MIN_NEW_BYTES) >= MIN_NEW_BYTES:
+                    break
             time.sleep(.1)
-        if label == 'growth' and chips:
+        if roots.keys() <= scans.keys():
+            time.sleep(1)
+            c0, w0 = cpu_s(h), time.monotonic()
+            time.sleep(20)
+            idle = 100 * (cpu_s(h) - c0) / (time.monotonic() - w0)
+        if label == 'growth' and chips and not os.environ.get('DFM_BASE_EXE'):
             shown = {d['root']: d for d in a.snap()['growth']['drives']}
-            drive = shown.get('C') or next(iter(shown.values()))
+            drive = shown['C' if 'C' in chips else min(chips, key=chips.get)]
             x, y, w, height = drive['chip']
             a.click(x + w / 2, y + height / 2)
             a.until('growth popover did not open', lambda: a.snap()['growth']['pop'] >= 0)
@@ -179,8 +199,8 @@ def run_real(exe, label, roots, folder):
         ws, peak = mem_mb(h)
         return dict(exe=label, fixed=list(roots), scan_seconds=scans, chip_seconds=chips,
                     new_file_bytes=fresh, cpu_seconds=round(cpu_s(h), 3),
-                    working_set_mb=round(ws, 1), peak_working_set_mb=round(peak, 1),
-                    max_message_ms=round(worst * 1000, 1))
+                    working_set_mb=ws, peak_working_set_mb=peak, idle_cpu_pct=idle,
+                    max_message_ms=worst * 1000)
     finally:
         K.CloseHandle(h)
         a.close()
@@ -200,16 +220,25 @@ def real_inside():
     print(json.dumps(r), flush=True)
     (WORK / 'growth-budget.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
     fails = []
-    new_bytes = r['new_file_bytes'].get('C')
-    chip = r['chip_seconds'].get('C')
-    if new_bytes is None:
-        fails.append('C: snapshot was not saved')
-    if new_bytes is not None and new_bytes < MIN_NEW_BYTES:
-        if chip is not None:
-            fails.append('C: showed a chip below the display threshold')
-        print('C: below the display threshold', flush=True)
-    elif chip is None or chip > FIRST_SCAN_SECONDS:
-        fails.append(f'C: no chip drawn within {FIRST_SCAN_SECONDS} seconds')
+    for letter in roots:
+        new_bytes = r['new_file_bytes'].get(letter)
+        chip = r['chip_seconds'].get(letter)
+        if new_bytes is None:
+            fails.append(f'{letter}: snapshot was not saved before the check ended')
+        elif new_bytes < MIN_NEW_BYTES:
+            if chip is not None:
+                fails.append(f'{letter}: showed a chip below the display threshold')
+            print(f'{letter}: below the display threshold', flush=True)
+        elif letter == 'C' and (chip is None or chip > FIRST_SCAN_SECONDS):
+            fails.append(f'C: no chip drawn within {FIRST_SCAN_SECONDS} seconds')
+        elif chip is None:
+            fails.append(f'{letter}: no chip drawn before the check ended')
+    if r['max_message_ms'] > 50:
+        fails.append(f"message delay {r['max_message_ms']:.1f} ms (budget 50)")
+    if r['idle_cpu_pct'] is None or r['idle_cpu_pct'] >= 0.1:
+        fails.append(f"idle CPU {r['idle_cpu_pct']} % (budget below 0.1)")
+    if len(results) == 2 and r['peak_working_set_mb'] > results[0]['peak_working_set_mb'] + 20:
+        fails.append(f"peak working set {r['peak_working_set_mb']:.1f} MB, main {results[0]['peak_working_set_mb']:.1f} MB")
     for reason in fails:
         print('FAIL ' + reason, flush=True)
     return bool(fails)
@@ -248,7 +277,7 @@ def main():
     if '--real-drives' in sys.argv:
         local = WORK / 'localappdata'
         local.mkdir(exist_ok=True)
-        os.environ['LOCALAPPDATA'] = str(local)
+        os.environ.update(LOCALAPPDATA=str(local), DFM_TEST_REGROOT=rf'Software\DFMTest\{uuid.uuid4().hex}')
     if '--inside' in sys.argv:
         return inside()
     if '--real-drives' not in sys.argv and not os.environ.get('DFM_BASE_EXE'):
