@@ -488,8 +488,9 @@ settings and are never written as files into his folders.
   line, the bar of Ghost names shows "N files" with the button that reads the whole folder, and a close mark ("Not now", also
   Esc). Not now is remembered for that folder (the last one dismissed) until the app closes; leaving the folder hides the offer. Nothing is offered when no
   agent is installed. The first use with no agent chosen opens the picker once.
-- **Showing.** The line is muted text, one line cut with an ellipsis in the grid, the full text across the row in the list. It wraps when the list is narrow. A suggested name
-  that waits for Accept (Agent names) is shown instead of the line; starting About lines drops such waiting suggestions.
+- **Showing.** The line is secondary text, one line cut with an ellipsis in the grid, the full text across the visible row in Details. It wraps in a narrow pane and stays
+  in place as the columns scroll sideways. Only rows that show a description grow. A suggested name that waits for Accept (Agent names) is shown instead of the line;
+  starting About lines drops such waiting suggestions.
 - **Changed files.** A line belongs to the folder, name, size and modified time. A file that changed has no line any more (it is
   simply not found); nothing is cleaned up on disk until the 3,000-entry cap drops the oldest.
 - **Off and clear.** The folder's right-click menu has "About Lines" (a check: on or off, kept in the file as `#off`) and

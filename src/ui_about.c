@@ -26,10 +26,10 @@ static struct {
     int clear_toast;                       /* toast id + 1 */
     const char *result;                    /* test state: "ok", "failed", "timeout", "cancelled", "none" */
     cui_rect r_go, r_no, r_cancel;
-    /* what the folder on screen has: names sorted for a binary search; the text belongs to aboutlines.c */
+    /* Annotated rows in view order; the text belongs to aboutlines.c. */
     const void *c_list; char c_path[FS_PATH_MAX]; int c_vis, cn, ccap; unsigned c_gen;   /* c_gen: the navigation number (a quick F5 can reuse the list's address) */
-    struct { const char *name, *text; } *c;
-    float list_width, list_size, list_height;
+    struct { const char *text; int row; float height, extra_end; } *c;
+    float list_width, list_size;
 } G;   /* all zero: it stays out of the exe file */
 
 static void toast_info(const char *t, const char *d) { cui_toast(A.ui, t, .description = d, .duration = 6); }
@@ -37,7 +37,7 @@ static void toast_bad(const char *t, const char *d) { cui_toast(A.ui, t, .descri
 
 static bool folder_ready(void) { return A.loc == LOC_FOLDER && !A.searching && A.list && fs_list_state(A.list) == FS_DONE; }
 
-static int cmp_c(const void *a, const void *b) { return _stricmp(((const char *const *)a)[0], ((const char *const *)b)[0]); }
+void ui_about_invalidate(void) { G.stale = true; }
 
 static void refresh(void) {
     if (!folder_ready()) { G.cn = 0; G.c_list = NULL; return; }
@@ -56,39 +56,50 @@ static void refresh(void) {
             if (!nb) return;
             G.c = nb; G.ccap = nc;
         }
-        G.c[G.cn].name = app_item_name(i); G.c[G.cn].text = t; G.cn++;
+        G.c[G.cn].row = i; G.c[G.cn].text = t; G.c[G.cn].extra_end = 0; G.cn++;
     }
-    qsort(G.c, (size_t)G.cn, sizeof *G.c, cmp_c);
 }
 
-const char *ui_about_for(const char *name) {
-    refresh();
-    int lo = 0, hi = G.cn - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2, c = _stricmp(name, G.c[mid].name);
-        if (!c) return G.c[mid].text;
-        if (c < 0) hi = mid - 1; else lo = mid + 1;
+static int about_row_at_or_after(int row) {
+    int lo = 0, hi = G.cn;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (G.c[mid].row < row) lo = mid + 1;
+        else hi = mid;
     }
-    return NULL;
+    return lo;
+}
+
+const char *ui_about_for(int row) {
+    refresh();
+    int i = about_row_at_or_after(row);
+    return i < G.cn && G.c[i].row == row ? G.c[i].text : NULL;
 }
 
 bool ui_about_active(void) { refresh(); return G.cn > 0; }
 
-float ui_about_list_height(float width) {
-    if (!ui_about_active()) return 0;
+bool ui_about_list_prepare(float width) {
+    if (!ui_about_active()) return false;
     cui_ctx *ui = A.ui;
     float size = cui__fs(ui, cui_theme_get(ui)->text_body);
-    if (G.list_width != width || G.list_size != size) {
-        int lines = 1;
-        for (int i = 0; i < G.cn; i++) {
+    bool resize = G.list_width != width || G.list_size != size;
+    float extra = 0;
+    for (int i = 0; i < G.cn; i++) {
+        if (resize) {
             const char *text = G.c[i].text;
-            int n = cui__text_wrap(ui, CUI_FONT_BODY, size, text, (int)strlen(text), width + 0.5f, NULL, 0);
-            if (n > lines) lines = n;
+            int lines = cui__text_wrap(ui, CUI_FONT_BODY, size, text, (int)strlen(text), width + 0.5f, NULL, 0);
+            G.c[i].height = ceilf(lines * size * 1.3f) + 4;
         }
-        G.list_width = width; G.list_size = size;
-        G.list_height = ceilf(lines * size * 1.3f) + 4;
+        if (!ui_ghost_for(app_item_name(G.c[i].row))) extra += G.c[i].height;
+        G.c[i].extra_end = extra;
     }
-    return G.list_height;
+    G.list_width = width; G.list_size = size;
+    return extra > 0;
+}
+
+float ui_about_list_extra_before(int row) {
+    int i = about_row_at_or_after(row);
+    return i ? G.c[i - 1].extra_end : 0;
 }
 
 /* ---- the run: files in batches of 30, one agent process after the other ---- */
@@ -237,7 +248,7 @@ void ui_about_snapshot(FILE *f) {
             G.cn, G.offer, G.job != NULL, G.runs, G.opens, al_off(), G.result ? G.result : "");
     for (int i = 0; i < G.cn; i++) {
         fprintf(f, "%s[\"", i ? "," : "");
-        for (const char *s = G.c[i].name; *s; s++) { if (*s == '"' || *s == '\\') fputc('\\', f); if ((unsigned char)*s >= 32) fputc(*s, f); }
+        for (const char *s = app_item_name(G.c[i].row); *s; s++) { if (*s == '"' || *s == '\\') fputc('\\', f); if ((unsigned char)*s >= 32) fputc(*s, f); }
         fprintf(f, "\",\"");
         for (const char *s = G.c[i].text; *s; s++) { if (*s == '"' || *s == '\\') fputc('\\', f); if ((unsigned char)*s >= 32) fputc(*s, f); }
         fprintf(f, "\"]");

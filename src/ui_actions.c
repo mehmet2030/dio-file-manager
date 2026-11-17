@@ -933,16 +933,20 @@ void act_frame(void) {
         A.trash_check_t = -100;
     }
     /* the anchor of the popovers: a hairline just under the row of the selected item */
-    float below = 0;
+    float below = 0, ah = 1;
     cui_rect tr;
     bool in_tree = ui_tree_shown();
     if (in_tree) below = ui_tree_anchor(A.cursor, &tr) ? tr.y + (tr.h < 28.0f ? tr.h : 28.0f) : 40.0f;   /* just under the name of the rectangle */
     else if (A.cursor >= 0) {
-        int row = A.view == VIEW_GRID && A.cols > 0 ? A.cursor / A.cols : A.cursor + 1;
-        float rh = A.cell_h;
-        if (A.zoom == Z_LIST && A.column_rows > 0) below = 16 + (float)(A.cursor % A.column_rows + 1) * rh;
-        else below = (float)(row - A.first_row + (A.view == VIEW_GRID ? 1 : 0)) * rh;
-        if (A.view == VIEW_LIST) below += A.first_rect.y - (46.0f + fsearch_strip_h());
+        if (A.view == VIEW_LIST) {
+            float bottom = ui_list_row_y(A.cursor + 1);
+            below = bottom - ui_list_row_y(A.first_row) + A.first_rect.y - (46.0f + fsearch_strip_h());
+            ah = bottom - ui_list_row_y(A.cursor);   /* anchor to the whole row so the popup can flip above it */
+        } else if (A.zoom == Z_LIST && A.column_rows > 0) below = 16 + (float)(A.cursor % A.column_rows + 1) * A.cell_h;
+        else {
+            int row = A.cols > 0 ? A.cursor / A.cols : A.cursor + 1;
+            below = (float)(row - A.first_row + 1) * A.cell_h;
+        }
         if (below < 0) below = 0;
         if (A.view == VIEW_GRID && below > A.content_h - 150) below = A.content_h - 150;
     }
@@ -953,8 +957,6 @@ void act_frame(void) {
         aw = (A.first_rect.w - 32) / (float)A.cols;
         left = 16 + (float)(A.cursor >= 0 ? A.cursor % A.cols : 0) * aw;
     }
-    /* Anchor to the whole list row so the popup can flip above it near the bottom. */
-    float ah = !in_tree && A.view == VIEW_LIST && A.cursor >= 0 ? A.cell_h : 1.0f;
     float top = ah > 1 && below >= ah ? below - ah : below;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad_top = top, .pad_left = left) {
         cui_canvas(ui, "popanchor", CUI_PX(aw), CUI_PX(ah), paint_none, NULL, 0);

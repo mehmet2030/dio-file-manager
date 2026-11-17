@@ -118,6 +118,8 @@ double app_glide_seconds(void);            /* 0.15; a test can slow it down to t
 cui_rect ui_grid_item_rect(int i, float width);   /* the item's drawn rectangle in document px, for hit tests */
 bool ui_grid_content_at(int i, cui_rect cell, cui_vec2 p);   /* p (document px) is on item i's icon or name text; cell is its rectangle */
 bool ui_list_content_at(int row, float x);                   /* Details: x (window px) is on the row's icon or name text, or its star */
+float ui_list_row_y(int row);                               /* Details: offset below the header, including earlier About lines */
+bool ui_list_prepare_rows(void);                            /* refresh the Details offsets for the current width and rows */
 bool ui_grid_gliding(void);                  /* a glide is running */
 void ui_scroll_get(const char *id, float *y, float *ty, float *view_h);   /* a scroll area's state from the last frame */
 void ui_scroll_jump(const char *id, float y);        /* set offset and target at once, no tween */
@@ -188,8 +190,10 @@ void ui_ghost_shutdown(void);
 void ui_ghost_drop(void);                  /* drops suggested names that wait for Accept (nothing was renamed) */
 void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a choice, after() starts (Suggest names when NULL) */
 /* ui_about.c: About lines (one grey line under each name, written by the agent, kept in the app's own file) */
-const char *ui_about_for(const char *name);   /* the line of this file in the folder on screen, or NULL */
-float ui_about_list_height(float width);     /* wrapped About text plus bottom padding in Details rows */
+const char *ui_about_for(int row);            /* the line of a visible file, or NULL */
+void ui_about_invalidate(void);               /* the listing or its visible order changed */
+bool ui_about_list_prepare(float width);      /* measure extra row space below Details metadata */
+float ui_about_list_extra_before(int row);
 bool ui_about_active(void);                 /* lines are on screen: the grid cells are a line taller */
 void ui_about_menu_start(void);             /* the item menu: the selected files only */
 void ui_about_start(void);                  /* the selected files, or every file of the folder, that have no line yet */

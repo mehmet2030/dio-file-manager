@@ -324,7 +324,7 @@ void ui_columns_reveal(int column) {
 
 /* CUI's data grid scrolls a child state at its id xor 0x5C011: cui_scroll_to on the grid's own id writes into its column widths. */
 void ui_list_scroll_to(const char *id, float y) {
-    cui_scroll_state *st = cui_state(A.ui, cui_make_id(A.ui, id) ^ 0x5C011u, sizeof *st);
+    cui_scroll_state *st = view_scroll(id);
     st->ty = y < 0 ? 0 : y;
 }
 
@@ -355,7 +355,10 @@ void ui_band_cancel(void) {
 }
 
 static cui_rect band_item(int i, float width) {
-    if (A.zoom == Z_DETAILS) return (cui_rect){0, 40 + i * A.cell_h, width, A.cell_h};
+    if (A.zoom == Z_DETAILS) {
+        float top = ui_list_row_y(i);
+        return (cui_rect){0, 40 + top, width, ui_list_row_y(i + 1) - top};
+    }
     if (A.zoom == Z_LIST) return (cui_rect){(i / A.column_rows) * 240.0f, 16 + (i % A.column_rows) * 32.0f, 240, 32};
     return ui_grid_item_rect(i, width);   /* where the item is drawn now, also while it glides */
 }
@@ -374,12 +377,12 @@ static void paint_band(cui_ctx *ui, cui_node *n, void *data) {
 }
 
 void ui_scroll_get(const char *id, float *y, float *ty, float *view_h) {
-    cui_scroll_state *st = cui_state(A.ui, cui_make_id(A.ui, id), sizeof *st);
+    cui_scroll_state *st = view_scroll(id);
     *y = st->y; *ty = st->ty; *view_h = st->view_h;
 }
 
 void ui_scroll_jump(const char *id, float y) {
-    cui_scroll_state *st = cui_state(A.ui, cui_make_id(A.ui, id), sizeof *st);
+    cui_scroll_state *st = view_scroll(id);
     st->y = st->ty = y < 0 ? 0 : y;
 }
 

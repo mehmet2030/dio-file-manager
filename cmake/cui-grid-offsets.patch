@@ -1,0 +1,133 @@
+--- a/cui_grid.c
++++ b/cui_grid.c
+@@ -23,6 +23,7 @@
+     cui_grid_opts o;
+     cui__grid_state *st;
+     float row_h, total_w, extra;
++    float (*row_offset)(int);
+     int first, last;
+     bool hidden[CUI__GRID_COLS];   /* columns hidden by priority in a narrow grid */
+     int last_col;            /* the last shown column, which takes the spare width */
+@@ -72,9 +73,23 @@
+
+ typedef struct { float hover; } cui__grid_head_paint;
+
+-/** Open the grid and return the visible row range for the current row count. */
+-bool cui_data_grid_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_column *cols, int ncols, int nrows,
+-                            int *first, int *last, const cui_grid_opts *o) {
++static float row_offset(const struct cui_grid_build *b, int row) {
++    return b->row_offset ? b->row_offset(row) : row * b->row_h;
++}
++
++static int row_at(const struct cui_grid_build *b, float y) {
++    int lo = 0, hi = b->nrows;
++    while (lo < hi) {
++        int mid = lo + (hi - lo) / 2;
++        if (row_offset(b, mid + 1) <= y) lo = mid + 1;
++        else hi = mid;
++    }
++    return lo;
++}
++
++/* Dio's Details rows can have an About line below the metadata. */
++CUI_API bool dfm_data_grid_begin(cui_ctx *ui, const char *id_str, const cui_grid_column *cols, int ncols, int nrows,
++                                 int *first, int *last, const cui_grid_opts *o, float (*offset)(int)) {
+     cui_grid_opts d;
+     memset(&d, 0, sizeof d);
+     if (!o) o = &d;
+@@ -86,6 +101,7 @@
+     b->sid = b->id ^ 0x5C011u;
+     b->cols = cols; b->ncols = ncols; b->nrows = nrows; b->o = *o;
+     b->row_h = o->row_height > 0 ? o->row_height : 40;
++    b->row_offset = offset;
+     b->row = -1;
+     cui__grid_state *st = cui_state(ui, b->id, sizeof *st);
+     b->st = st;
+@@ -119,12 +135,12 @@
+     b->total_w = total;
+     float view_h = ss->view_h > 0 ? ss->view_h : 400;
+     /* Keep the scroll position in the new row range before choosing which rows to build. */
+-    ss->content_h = CUI__GRID_HEAD + nrows * b->row_h;
++    ss->content_h = CUI__GRID_HEAD + row_offset(b, nrows);
+     float max_y = CUI_MAX(0, ss->content_h - ss->view_h);
+     ss->y = CUI_MIN(ss->y, max_y);
+     ss->ty = CUI_MIN(ss->ty, max_y);
+     if (cursor_set) {
+-        float top = CUI__GRID_HEAD + st->cursor * b->row_h, bottom = top + b->row_h;
++        float top = CUI__GRID_HEAD + row_offset(b, st->cursor), bottom = CUI__GRID_HEAD + row_offset(b, st->cursor + 1);
+         if (top - CUI__GRID_HEAD < ss->ty) ss->ty = top - CUI__GRID_HEAD;
+         if (bottom > ss->ty + view_h) ss->ty = bottom - view_h;
+         ui->animating = true;
+@@ -135,6 +151,7 @@
+     if (b->focused && nrows > 0 && st->edit_row < 0) {
+         int c = st->cursor < 0 ? 0 : st->cursor;
+         int page = (int)(view_h / b->row_h) - 1;
++        if (offset) page = CUI_MAX(1, row_at(b, ss->y + view_h - CUI__GRID_HEAD) - row_at(b, ss->y) - 1);
+         if (cui_key_pressed(ui, CUI_KEY_DOWN)) c++;
+         if (cui_key_pressed(ui, CUI_KEY_UP)) c--;
+         if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) c += page;
+@@ -150,7 +167,7 @@
+             } else st->anchor = c;
+             st->cursor = c;
+             /* keep the cursor row in view (below the sticky header) */
+-            float top = CUI__GRID_HEAD + c * b->row_h, bottom = top + b->row_h;
++            float top = CUI__GRID_HEAD + row_offset(b, c), bottom = CUI__GRID_HEAD + row_offset(b, c + 1);
+             if (top - CUI__GRID_HEAD < ss->ty) ss->ty = top - CUI__GRID_HEAD;
+             if (bottom > ss->ty + view_h) ss->ty = bottom - view_h;
+             ui->animating = true;
+@@ -182,6 +199,10 @@
+     int f = (int)floorf((ss->y - CUI__GRID_HEAD) / b->row_h) - 2;
+     if (f < 0) f = 0;
+     int l = f + (int)ceilf(view_h / b->row_h) + 5;
++    if (offset) {
++        f = CUI_MAX(0, row_at(b, ss->y) - 2);
++        l = row_at(b, ss->y + view_h - CUI__GRID_HEAD) + 3;
++    }
+     if (l > nrows) l = nrows;
+     if (f > l) f = l;
+     b->first = f; b->last = l;
+@@ -284,10 +305,15 @@
+     cui__close(ui);   /* header */
+     cui__close(ui);   /* holder */
+     cui__leaf(ui, 0, CUI_PX(total), CUI_PX(CUI__GRID_HEAD));   /* the header's place */
+-    if (f > 0) cui__leaf(ui, 0, CUI_PX(total), CUI_PX(f * b->row_h));
++    if (f > 0) cui__leaf(ui, 0, CUI_PX(total), CUI_PX(row_offset(b, f)));
+     if (b->focused) cui__focus_ring(ui, outer, ui->focus_visible ? 1.0f : 0.0f);
+     ui->building.grid = b;
+     return true;
++}
++
++bool cui_data_grid_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_column *cols, int ncols, int nrows,
++                            int *first, int *last, const cui_grid_opts *o) {
++    return dfm_data_grid_begin(ui, id_str, cols, ncols, nrows, first, last, o, NULL);
+ }
+
+ static void cui__grid_close_row(cui_ctx *ui, struct cui_grid_build *b) {
+@@ -335,7 +361,8 @@
+     int n = cui__node_new(ui, rid);
+     cui_node *rn = &ui->nodes[n];
+     rn->dir = CUI_ROW; rn->align = CUI_ALIGN_CENTER;
+-    rn->h = CUI_PX(b->row_h); rn->w = CUI_PX(b->total_w);
++    float height = row_offset(b, row + 1) - row_offset(b, row);
++    rn->h = CUI_PX(height); rn->w = CUI_PX(b->total_w);
+     cui_color bg = cui__rgba(0, 0, 0, 0);
+     if (b->o.striped && (row & 1)) bg = cui_alpha(CUI_C(ui, FOREGROUND), 0.02f);
+     bg = cui_mix(bg, CUI_C(ui, HOVER), *hv);
+@@ -350,7 +377,7 @@
+     cui__open(ui, n);
+     if (b->focused && st->cursor == row && ui->focus_visible) {
+         /* keyboard cursor: an accent bar on the left edge */
+-        int bar = cui__absolute(ui, 0, 0, 0, 2, b->row_h);
++        int bar = cui__absolute(ui, 0, 0, 0, 2, height);
+         ui->nodes[bar].bg = cui__emphasis(ui);
+     }
+     cui_push_id_int(ui, row);
+@@ -473,7 +500,7 @@
+     struct cui_grid_build *b = ui->building.grid;
+     if (!b) return;
+     cui__grid_close_row(ui, b);
+-    if (b->last < b->nrows) cui__leaf(ui, 0, CUI_PX(b->total_w), CUI_PX((b->nrows - b->last) * b->row_h));
++    if (b->last < b->nrows) cui__leaf(ui, 0, CUI_PX(b->total_w), CUI_PX(row_offset(b, b->nrows) - row_offset(b, b->last)));
+     if (b->nrows == 0) {
+         int e = cui__node_new(ui, 0);
+         ui->nodes[e].w = CUI_FILL; ui->nodes[e].pad[0] = ui->nodes[e].pad[2] = 36;
