@@ -187,10 +187,26 @@ static void why_checks(void) {
     CreateDirectoryA(sub, NULL);
     write_text("cache-x\\readme.txt", "Made by the sample tool.\n");
     agent_build_why_prompt(sandbox, "cache-x", true, pr, 60000);
-    CHECK(strstr(pr, "the folder \"cache-x\"") && strstr(pr, "readme.txt (") && strstr(pr, "Next to it:") && strstr(pr, "tmp7731.txt"), "a folder's prompt lists what is inside and next to it");
-    CHECK(strstr(pr, "only read") && strstr(pr, "made_by"), "the prompt says read only and gives the answer form");
+    CHECK(strstr(pr, "the folder \"cache-x\"") && strstr(pr, "readme.txt (") && strstr(pr, "Other entries in the containing folder") && strstr(pr, "tmp7731.txt"), "a folder's prompt lists what is inside and next to it");
+    CHECK(strstr(pr, "Never run commands") && strstr(pr, "Do not try to list folders") && strstr(pr, "made_by"), "the prompt uses the app's listing and allows individual file reads only");
     agent_build_why_prompt(sandbox, "tmp7731.txt", false, pr, 60000);
     CHECK(strstr(pr, "the file \"tmp7731.txt\"") && strstr(pr, "The file starts with: ") && strstr(pr, "Size: "), "a text file's prompt has its start and size");
+    const char *neighbors = strstr(pr, "Other entries in the containing folder (listed by Dio File Manager):\n");
+    CHECK(neighbors && strstr(neighbors, "cache-x/ (modified ") && !strstr(neighbors, "tmp7731.txt"), "a file's prompt has the app's sibling metadata, excluding the file itself");
+    snprintf(sub, sizeof sub, "%s\\why-single", sandbox);
+    CreateDirectoryA(sub, NULL);
+    write_text("why-single\\build.log", "Build completed.\n");
+    agent_build_why_prompt(sub, "build.log", false, pr, 60000);
+    CHECK(strstr(pr, "  (no entries)\n"), "a folder without siblings is reported as empty");
+    for (int i = 0; i < 31; i++) {
+        char neighbor[48]; snprintf(neighbor, sizeof neighbor, "cache-x\\neighbor-%02d.txt", i);
+        write_text(neighbor, "x");
+    }
+    snprintf(sub, sizeof sub, "%s\\cache-x", sandbox);
+    agent_build_why_prompt(sub, "readme.txt", false, pr, 60000);
+    int listed = 0;
+    for (const char *p = pr; (p = strstr(p, "  neighbor-")) != NULL; p++) listed++;
+    CHECK(strstr(pr, "(1 bytes, modified ") && strstr(pr, "(more entries omitted)") && listed <= 30, "the sibling list includes file sizes and stops at 30 entries");
     free(pr);
     CHECK(agent_parse_why("```json\n{\"made_by\":\"The sample tool.\",\"used\":\"Nothing uses it.\",\"trash\":\"safe\"}\n```", made, sizeof made, used, sizeof used, &v) && v == 0 && !strcmp(made, "The sample tool.") && !strcmp(used, "Nothing uses it."), "fenced answer, safe");
     CHECK(agent_parse_why("Sure: {\"made_by\":\"a\",\"used\":\"b\",\"trash\":\"KEEP\"}", made, sizeof made, used, sizeof used, &v) && v == 2, "chatter before, keep in capitals");
