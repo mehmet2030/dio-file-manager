@@ -58,16 +58,23 @@ class Ab(base.App):
             self.click(*self.row_xy(n))
             self.key(VK_RET)
 
-    def add_by_menu(self, names, downs):
-        """Select `names` (Ctrl click), right click the last one, walk the item menu with Down (disabled rows are skipped).
-        Disabled rows count: Open, Open With, Cut, Copy, Rename, Suggest names, Add About Lines = 7 presses, one file or several."""
+    def open_item_menu(self, names):
         for i, n in enumerate(names):
             x, y = self.row_xy(n)
             self.click(x, y, (17,) if i else ())
-        self.rclick(*self.row_xy(names[-1]))
+        item = self.row_xy(names[-1])
+        self.rclick(*item)
         self.until('the item menu did not open', lambda: self.snap()['ctx'], 3)
+        return item
+
+    def highlight_menu_row(self, downs):
         for _ in range(downs):
             self.key(VK_DOWN)
+
+    def add_by_menu(self, names, downs):
+        """Select the files, then use Down to highlight Add About Lines (seven presses)."""
+        self.open_item_menu(names)
+        self.highlight_menu_row(downs)
         self.key(VK_RET)
 
     def lines_ready(self, n, seconds=20):
@@ -325,10 +332,21 @@ def inside():
     def budgets(a, names):
         import psutil
         out = {}
-        rss0 = psutil.Process(a.proc.pid).memory_info().rss
-        a.first_lines()
+        process = psutil.Process(a.proc.pid)
+        # Warm the ordinary menu and screenshot machinery without calling the agent.
+        item = a.open_item_menu(THREE)
+        a.highlight_menu_row(7)
+        a.key(VK_ESC)
+        time.sleep(10)
+        rss0 = process.memory_info().rss
+        a.rclick(*item)
+        a.highlight_menu_row(7)
+        a.key(VK_RET)
+        # Taking a test screenshot here would fault renderer pages into the working set.
+        a.until('About lines were not saved', LINES.is_file, 20)
         time.sleep(10)   # the "lines added" notice fades in 6 s: idle starts after it
-        out['working_set_growth_mb'] = round((psutil.Process(a.proc.pid).memory_info().rss - rss0) / 1048576, 2)
+        out['working_set_growth_mb'] = round((process.memory_info().rss - rss0) / 1048576, 2)
+        assert len(LINES.read_bytes().splitlines()) == 3, 'the agent did not save three About lines'
         out['lines_file_bytes'] = LINES.stat().st_size
         out['idle_with_lines'] = cpu_mean(a.proc.pid, 'idle CPU with lines on screen')
         gs.set_mode('slow')
