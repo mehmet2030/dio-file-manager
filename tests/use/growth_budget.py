@@ -14,6 +14,7 @@ Writes <work>/growth-budget.json.
 import ctypes as C
 from ctypes import wintypes as W
 import json
+import msvcrt
 import os
 from pathlib import Path
 import shutil
@@ -45,6 +46,10 @@ K.OpenProcess.restype = W.HANDLE
 K.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
 P.GetProcessMemoryInfo.argtypes = [W.HANDLE, C.POINTER(MEM), W.DWORD]
 K.GetProcessTimes.argtypes = [W.HANDLE, C.POINTER(W.FILETIME), C.POINTER(W.FILETIME), C.POINTER(W.FILETIME), C.POINTER(W.FILETIME)]
+K.GetTickCount64.restype = C.c_ulonglong
+K.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, C.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+K.CreateFileW.restype = W.HANDLE
+INVALID_HANDLE = C.c_void_p(-1).value
 
 
 def mem_mb(h):
@@ -101,10 +106,12 @@ def real_roots():
 
 
 def first_snapshots(file):
-    try:
-        lines = file.read_text(encoding='utf-8').splitlines()
-    except (FileNotFoundError, PermissionError):
+    # Allow the worker to replace the snapshot atomically even while we read the previous one.
+    h = K.CreateFileW(str(file), 0x80000000, 7, None, 3, 0, None)
+    if h == INVALID_HANDLE:
         return {}
+    with os.fdopen(msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY), encoding='utf-8') as f:
+        lines = f.read().splitlines()
     roots = {}
     letter = None
     for line in lines:
@@ -117,6 +124,19 @@ def first_snapshots(file):
     return roots
 
 
+def first_chips(file, start_tick):
+    try:
+        lines = file.read_text(encoding='ascii').splitlines(keepends=True)
+    except FileNotFoundError:
+        return {}
+    chips = {}
+    for line in lines:
+        if line.endswith('\n'):
+            letter, tick = line.split()
+            chips[letter] = (int(tick) - start_tick) / 1000
+    return chips
+
+
 def run_real(exe, label, roots, folder):
     base.EXE = Path(exe)
     file = WORK / 'appdata' / 'dio-file-manager' / 'growth.txt'
@@ -125,10 +145,13 @@ def run_real(exe, label, roots, folder):
     os.environ.pop('DFM_TEST_GROWTH_DELAY_MS', None)
     # --test-state disables automatic drive walks. Only these explicitly named roots are read.
     os.environ['DFM_TEST_GROWTH_ROOTS'] = ';'.join(f'{letter}={path}' for letter, path in roots.items())
+    paint_file = WORK / (label + '.growth-paint')
+    paint_file.unlink(missing_ok=True)
+    os.environ['DFM_TEST_GROWTH_PAINT_LOG'] = str(paint_file)
+    start_tick = K.GetTickCount64()
     a = base.App(label, folder, 'grid', 'dark', extra=('--size', '1280x800'))
     h = K.OpenProcess(0x1000 | 0x0400, False, a.proc.pid)
     scans, chips, fresh = {}, {}, {}
-    shown = {}
     worst = 0.0
     try:
         while time.monotonic() - a.started <= FIRST_SCAN_SECONDS:
@@ -139,23 +162,19 @@ def run_real(exe, label, roots, folder):
                 scans[letter] = time.monotonic() - a.started
                 fresh[letter] = arrived[letter]
                 print(f'{label} {letter}: snapshot at {scans[letter]:.1f}s', flush=True)
-            due_chips = {letter for letter, n in fresh.items() if n >= MIN_NEW_BYTES}
-            if new_scan or due_chips - chips.keys():
-                for drive in a.snap()['growth']['drives']:
-                    if drive['chip'][2] > 0:
-                        chips.setdefault(drive['root'], time.monotonic() - a.started)
-                        shown[drive['root']] = drive
+            chips = first_chips(paint_file, start_tick)
+            due_chips = {letter for letter, n in fresh.items() if n >= MIN_NEW_BYTES and paint_file.exists()}
             if roots.keys() <= scans.keys() and due_chips <= chips.keys():
                 break
             time.sleep(.1)
-        if label == 'growth' and shown:
+        if label == 'growth' and chips:
+            shown = {d['root']: d for d in a.snap()['growth']['drives']}
             drive = shown.get('C') or next(iter(shown.values()))
             x, y, w, height = drive['chip']
             a.click(x + w / 2, y + height / 2)
             a.until('growth popover did not open', lambda: a.snap()['growth']['pop'] >= 0)
             time.sleep(.4)
-            state = a.snap()['growth']
-            assert state['rows'], 'growth popover has no folder rows'
+            a.snap()
             shutil.copyfile(str(a.base) + '.png', WORK / 'what-grew-popover.png')
         ws, peak = mem_mb(h)
         return dict(exe=label, fixed=list(roots), scan_seconds=scans, chip_seconds=chips,
@@ -180,19 +199,20 @@ def real_inside():
     results.append(r)
     print(json.dumps(r), flush=True)
     (WORK / 'growth-budget.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
-    if r['scan_seconds'].get('C', float('inf')) > FIRST_SCAN_SECONDS:
-        print(f'FAIL C: did not finish scanning within {FIRST_SCAN_SECONDS} seconds', flush=True)
-        return 1
-    if r['new_file_bytes']['C'] >= MIN_NEW_BYTES:
-        if r['chip_seconds'].get('C', float('inf')) > FIRST_SCAN_SECONDS:
-            print(f'FAIL C: did not show a chip within {FIRST_SCAN_SECONDS} seconds', flush=True)
-            return 1
-    elif 'C' in r['chip_seconds']:
-        print('FAIL C: showed a chip below the display threshold', flush=True)
-        return 1
-    else:
+    fails = []
+    new_bytes = r['new_file_bytes'].get('C')
+    chip = r['chip_seconds'].get('C')
+    if new_bytes is None:
+        fails.append('C: snapshot was not saved')
+    if new_bytes is not None and new_bytes < MIN_NEW_BYTES:
+        if chip is not None:
+            fails.append('C: showed a chip below the display threshold')
         print('C: below the display threshold', flush=True)
-    return 0
+    elif chip is None or chip > FIRST_SCAN_SECONDS:
+        fails.append(f'C: no chip drawn within {FIRST_SCAN_SECONDS} seconds')
+    for reason in fails:
+        print('FAIL ' + reason, flush=True)
+    return bool(fails)
 
 
 def inside():

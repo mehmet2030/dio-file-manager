@@ -305,6 +305,7 @@ void ui_growth_draw(const fs_drive *d, float pane_w);   /* in the drive's stack 
 void ui_growth_close(void);
 bool ui_growth_open(void);                         /* the popover is open: it has Enter, Tab and Esc */
 void ui_growth_snapshot(FILE *f);
+void ui_growth_test_log(const char *path);
 
 /* ui_thumbs.c */
 typedef struct ui_thumb { cui_texture tex; int w, h; } ui_thumb;

@@ -1037,6 +1037,7 @@ int main(void) {
     if (test_mode) {   /* a check never walks the owner's drives: only the folders it names */
         const char *gr = getenv("DFM_TEST_GROWTH_ROOTS");
         growth_test_roots(gr ? gr : "");
+        ui_growth_test_log(getenv("DFM_TEST_GROWTH_PAINT_LOG"));
         if (getenv("DFM_TEST_GROWTH_DELAY_MS")) growth_test_delay((unsigned)atoi(getenv("DFM_TEST_GROWTH_DELAY_MS")));
     }
     growth_start(sizes_notify, fs_drives);

@@ -3,12 +3,13 @@
  * snapshot yet (growth.c decides). The numbers come from growth.c once a frame (a lock and a few additions); the rows only while the popover is open. */
 #include "ui.h"
 #include "growth.h"
+#include <windows.h>
 #include <string.h>
 #include <time.h>
 
 #define CHIP_H 20.0f
 
-typedef struct { bool on, net; char text[24]; float w; int64_t bytes; } chipinfo;
+typedef struct { bool on, net; char text[24]; float w; int64_t bytes; int slot; } chipinfo;
 static struct {
     chipinfo c[26];
     cui_rect chip[26], seg[26];   /* drawn last frame, for the test state */
@@ -19,6 +20,13 @@ static struct {
     int rows_n;
     char pop_since[64];
 } S = { .pop = -1 };
+
+static FILE *paint_log;
+static uint32_t logged_chips;
+
+void ui_growth_test_log(const char *path) {
+    if (path) paint_log = fopen(path, "w");
+}
 
 static int slot(const fs_drive *d) { int k = d->root[0] - 'A'; return k >= 0 && k < 26 ? k : 25; }
 
@@ -31,6 +39,11 @@ static void day_text(int64_t t, char *out, size_t cap) {
 
 static void paint_chip(cui_ctx *ui, cui_rect r, void *user) {
     const chipinfo *c = user;
+    if (paint_log && !(logged_chips & (1u << c->slot))) {
+        fprintf(paint_log, "%c %llu\n", 'A' + c->slot, (unsigned long long)GetTickCount64());
+        fflush(paint_log);
+        logged_chips |= 1u << c->slot;
+    }
     cui_color ink = ui_icon_ink(ui, cui_color_of(ui, CUI_COLOR_ACCENT), 4.5f);
     cui_text_metrics m = cui_measure_text(ui, CUI_FONT_MEDIUM, 12, c->text, (int)strlen(c->text));
     cui_draw_text(ui, CUI_FONT_MEDIUM, 12, (cui_vec2){ r.x + (r.w - m.width) / 2, r.y + (r.h - m.line_height) / 2 }, ink, c->text, (int)strlen(c->text));
@@ -54,6 +67,7 @@ float ui_growth_prepare(const fs_drive *d) {
     fs_format_size(sz, sizeof sz, (uint64_t)v.bytes);
     snprintf(c->text, sizeof c->text, "+%s", sz);
     c->on = true; c->net = v.net; c->bytes = v.bytes;
+    c->slot = slot(d);
     c->w = cui_measure_text(A.ui, CUI_FONT_MEDIUM, 12, c->text, (int)strlen(c->text)).width + 12;
     return c->w;
 }
