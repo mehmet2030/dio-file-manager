@@ -457,6 +457,39 @@ Ollama); it ships none and asks for no key.
   goes: a finished job wakes the window by a posted message, there is no timer). The big state sits in zero-filled memory so it is not in the exe
   file; the feature added 29.7 KB to the exe (agent.c and ui_ghost.c code, 21 KB of it).
 
+## About lines
+
+Row 5 of the list (issue #5). The agent reads the files of a folder and writes one short line about each; the line shows grey
+under the name (grid, compact) or after it (list). It uses the same installed agent, the same bar and the same chip as Agent
+names, so the choice is made once ("یه بار، هر جا خواستم عوض کنم"). Omid decided that the lines stay in the app's own
+settings and are never written as files into his folders.
+
+- **Asking.** Select files and use "Add About Lines" in the item menu (the selection only; a selection of folders only reads
+  nothing and says "Select files to read"; when every file has its line the toast says "Every file here has its line"). The agent may only read, with the
+  same flags as Agent names. The prompt asks for one line of at most 100 characters that says what the file is and what it is for,
+  without repeating the name, in the language of the file's own content (a Persian text gets a Persian line). Files go in
+  batches of 30, at most 120 files a run; a file that already has a line is not sent again.
+- **The offer.** After the third file opened in one folder, and only when an agent is installed and some file there has no
+  line, the bar of Ghost names shows "N files" with the button that reads the whole folder, and a close mark ("Not now", also
+  Esc). Not now is remembered for that folder (the last one dismissed) until the app closes; leaving the folder hides the offer. Nothing is offered when no
+  agent is installed. The first use with no agent chosen opens the picker once.
+- **Showing.** The line is muted text, one line cut with an ellipsis in the grid, the full line in the list. A suggested name
+  that waits for Accept (Agent names) is shown instead of the line; starting About lines drops such waiting suggestions.
+- **Changed files.** A line belongs to the folder, name, size and modified time. A file that changed has no line any more (it is
+  simply not found); nothing is cleaned up on disk until the 3,000-entry cap drops the oldest.
+- **Off and clear.** The folder's right-click menu has "About Lines" (a check: on or off, kept in the file as `#off`) and
+  "Clear About Lines of This Folder", with an "About lines of this folder cleared · Undo" toast (12 s; Undo brings the lines back). They show only where lines exist, or to turn
+  them on again. The View options popup holds 420 px and a seventh row sat out of sight, so they are not there.
+- **Safe lines.** Every answer is cleaned: the first line only, control characters and direction marks dropped, 160 bytes at
+  most. A broken or empty answer shows "No lines this time" and changes nothing; a finished run says "N lines added · Kept in the app's settings, not in the folder." Cancel kills the agent's process tree; a run stops after
+  3 minutes.
+- **Not built.** Search over the lines (the mock has it), and a hint when no agent is installed.
+- **Cost.** Nothing runs at start. Exe: +10,240 bytes over main at 55ea19b (budget 20,000; the whole exe stays under 819,200).
+  The lines file at 3,000 entries is 208,400 bytes (budget under 1 MB). Checks that fail over the budget (check 15 of
+  `tests/use/about_smoke.py`): idle CPU with lines on screen, the mean of five 30 s windows under 0.1 % of one core and no
+  window over 0.25 % (a single window on this busy PC can spike to 0.2 % also for the stock exe, so the mean is the fair test);
+  the longest window message delay under 50 ms while a run goes; working set growth under 2 MB.
+
 ## Colours (Halo, from `tokens.json`)
 
 | Role | Light | Dark | CUI token |
