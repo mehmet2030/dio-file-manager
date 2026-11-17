@@ -188,8 +188,16 @@ def inside():
         assert d['text'] == '+270.0 MB', f'{n}: chip {d}'
         assert growth_of(a.snap(), 'C') is None, f'{n}: the slower drive showed first'
         c = wait_chip(a, 'C', 30)
+        assert c['partial'] and c['text'].endswith(' so far'), f'{n}: no clearly partial first chip: {c}'
+        partial = c['bytes']
+        shot(a, n + '-partial')
+        s = open_popover(a)
+        assert 'scan in progress' in s['growth']['since'], f'{n}: partial popover {s["growth"]}'
+        a.key(27)
+        a.until('partial chip was not replaced', lambda: not growth_of(a.snap(), 'C')['partial'], 30)
+        c = growth_of(a.snap(), 'C')
         assert c['text'].endswith('MB') and not c['net'], f'{n}: chip {c}'
-        assert 600 <= float(c['text'][1:].split()[0]) <= 700, f'{n}: {c["text"]}'
+        assert c['bytes'] == 670 * MB and partial <= c['bytes'], f'{n}: double counted or lost bytes: {partial}, {c}'
         file = WORK / 'appdata' / 'dio-file-manager' / 'growth.txt'
         def saved():
             try:
@@ -209,11 +217,12 @@ def inside():
         check(f'net-{theme}', net, net_fixture(), theme)
         check(f'dayone-{theme}', dayone, dayone_fixture(), theme)
     check('quiet', quiet, quiet_fixture())
-    for i in range(80):
-        (scanroot / str(i)).mkdir()
+    for i in range(140):
+        (scanroot / f'z-{i}').mkdir()
     os.environ['DFM_TEST_FSZ_DELAY_MS'] = '50'
     fast = scanroot / 'big' / 'nested'
-    check('scan', scan, None, roots=f'C={scanroot};D={fast}', delay=400)
+    for theme in ('light', 'dark'):
+        check(f'scan-{theme}', scan, None, theme, roots=f'C={scanroot};D={fast}', delay=400)
     for r in results:
         print(r)
     return 0 if all(r['result'] == 'passed' for r in results) else 1

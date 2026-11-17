@@ -21,6 +21,7 @@ static struct {
     CRITICAL_SECTION cs;
     bool inited;
     gsnap s[SNAP_TOTAL_MAX]; int n;
+    struct { uint64_t fresh; int64_t time; } partial[26];
     volatile LONG version, stop;
     HANDLE thread, ev;
     growth_notify_fn notify;
@@ -103,12 +104,17 @@ static bool make_view(char letter, int64_t now, growth_view *v, bool rows) {
     EnterCriticalSection(&G.cs);
     const gsnap *N = newest(letter), *B = N ? week_start(letter, now) : NULL;
     if (N == B) B = NULL;
+    if (!N && letter >= 'A' && letter <= 'Z') {
+        v->partial = true; v->bytes = (int64_t)G.partial[letter - 'A'].fresh;
+        v->time = G.partial[letter - 'A'].time;
+        ok = v->bytes >= GROWTH_TOTAL_MIN;
+    }
     if (N) {
         v->net = B != NULL; v->time = N->time; v->base = B ? B->time : 0;
         v->bytes = B ? (int64_t)N->used - (int64_t)B->used : (int64_t)N->f[0].fresh;
         ok = v->bytes >= GROWTH_TOTAL_MIN;
     }
-    if (ok && rows) {
+    if (ok && rows && N) {
         int m = 0;
         const uint64_t fb = B ? floor_of(B) : 0, fn = B ? floor_of(N) : 0;
         node *nd = malloc((size_t)(N->n + (B ? B->n : 0) + 1) * sizeof *nd);
@@ -219,7 +225,20 @@ static bool load_locked(const char *file) {
 
 /* ---- the walk ---- */
 
-typedef struct { gfolder *r; int n, cap; BYTE *buf; wchar_t *scratch, *path; size_t root_len; uint64_t since; } scan_t;
+typedef struct { gfolder *r; int n, cap; BYTE *buf; wchar_t *scratch, *path; size_t root_len; uint64_t since, fresh; ULONGLONG published; char letter; bool partial; } scan_t;
+
+static void progress(scan_t *c) {
+    ULONGLONG now = GetTickCount64();
+    if (!c->partial || now - c->published < 3000 || c->fresh < GROWTH_TOTAL_MIN || G.stop) return;
+    c->published = now;
+    EnterCriticalSection(&G.cs);
+    bool changed = G.partial[c->letter - 'A'].fresh != c->fresh;
+    G.partial[c->letter - 'A'].fresh = c->fresh;
+    G.partial[c->letter - 'A'].time = (int64_t)(c->since / 10000000ull) - 11644473600ll + 7 * GROWTH_DAY;
+    if (changed) InterlockedIncrement(&G.version);
+    LeaveCriticalSection(&G.cs);
+    if (changed && G.notify) G.notify();
+}
 
 static void prune(scan_t *c) {   /* the largest kept: a folder is never smaller than what is inside it, so parents stay with their children */
     qsort(c->r, (size_t)c->n, sizeof *c->r, bigger);
@@ -263,6 +282,8 @@ static void walk(scan_t *c, size_t pl, int depth, uint64_t *size, uint64_t *fres
     free(names);
     *size = sum; *fresh = fsum;
     if (depth) record(c, pl, sum, fsum, false);
+    c->fresh += fr;   /* Each completed directory's own files once; parent totals would count children twice. */
+    progress(c);
 }
 
 static bool scan_drive(const fs_drive *d, const wchar_t *root_w) {
@@ -271,6 +292,8 @@ static bool scan_drive(const fs_drive *d, const wchar_t *root_w) {
     bool ok = false;
     if (c.buf && c.scratch && c.path) {
         c.since = (uint64_t)(growth_now() - 7 * GROWTH_DAY + 11644473600ll) * 10000000ull;
+        c.letter = d->root[0]; c.published = GetTickCount64();
+        EnterCriticalSection(&G.cs); c.partial = newest(c.letter) == NULL; LeaveCriticalSection(&G.cs);
         size_t pl = wcslen(root_w);
         memcpy(c.path, root_w, (pl + 1) * sizeof(wchar_t));
         if (pl > 3 && c.path[pl - 1] == L'\\') c.path[--pl] = 0;   /* a folder given for a test: no trailing backslash */
@@ -284,6 +307,7 @@ static bool scan_drive(const fs_drive *d, const wchar_t *root_w) {
             gsnap sn = { d->root[0], growth_now(), d->total - d->free, d->total, c.n, c.r };
             if (c.n && !c.r[0].path[0]) {
                 EnterCriticalSection(&G.cs);
+                memset(&G.partial[c.letter - 'A'], 0, sizeof G.partial[0]);
                 add_snap(&sn);
                 LeaveCriticalSection(&G.cs);
                 c.r = NULL; c.n = 0; ok = true;
@@ -387,7 +411,7 @@ void growth_stop(void) {
 
 /* ---- checks only ---- */
 static void test_init(void) { if (!G.inited) { InitializeCriticalSection(&G.cs); G.inited = true; } }
-void growth_test_reset(void) { test_init(); while (G.n) drop_at(0); }
+void growth_test_reset(void) { test_init(); while (G.n) drop_at(0); memset(G.partial, 0, sizeof G.partial); }
 bool growth_test_add(char letter, int64_t time, uint64_t used, uint64_t total, int n, const char *const *paths, const uint64_t *sizes, const uint64_t *fresh) {
     test_init();
     gsnap s = { letter, time, used, total, n, calloc((size_t)(n ? n : 1), sizeof(gfolder)) };

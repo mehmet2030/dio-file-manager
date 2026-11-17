@@ -1013,7 +1013,7 @@ int main(void) {
     OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
     bool shot = o.shot[0] != 0;
     g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
-                                            .hidden = true, .continuous = shot });   /* shown below, after the caption is gone */
+                                            .hidden = true, .continuous = shot, .no_vsync = true });   /* clock-paced frames keep display waits off the window thread */
     if (!g_app) return 1;
     test_mode = o.test_state[0] != 0;
     if (test_mode) {   /* checks never start another app on the owner's desktop; they read what would open */

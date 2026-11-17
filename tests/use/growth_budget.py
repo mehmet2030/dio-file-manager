@@ -126,7 +126,7 @@ def first_snapshots(file):
     return roots
 
 
-def first_chips(file, start_tick):
+def first_chips(file, start_tick, final=False):
     try:
         lines = file.read_text(encoding='ascii').splitlines(keepends=True)
     except FileNotFoundError:
@@ -134,8 +134,11 @@ def first_chips(file, start_tick):
     chips = {}
     for line in lines:
         if line.endswith('\n'):
-            letter, tick = line.split()
-            chips[letter] = (int(tick) - start_tick) / 1000
+            fields = line.split()
+            if final and (len(fields) < 3 or fields[2] != 'final'):
+                continue
+            letter, tick = fields[:2]
+            chips.setdefault(letter, (int(tick) - start_tick) / 1000)
     return chips
 
 
@@ -158,13 +161,13 @@ def run_real(exe, label, roots, folder):
     start_tick = K.GetTickCount64()
     a = base.App(label, folder, 'grid', 'dark', extra=('--size', '1280x800'))
     h = K.OpenProcess(0x1000 | 0x0400, False, a.proc.pid)
-    scans, chips, fresh = {}, {}, {}
+    scans, chips, finals, fresh = {}, {}, {}, {}
     idle = None
     worst = 0.0
     timeouts = 0
     reply = C.c_size_t()
     try:
-        cap = FIRST_SCAN_SECONDS if label == 'old' else 900
+        cap = 2400
         while time.monotonic() - a.started <= cap:
             before = time.monotonic()
             C.set_last_error(0)
@@ -183,8 +186,9 @@ def run_real(exe, label, roots, folder):
             for letter in painted.keys() - chips.keys():
                 print(f'{label} {letter}: first chip at {painted[letter]:.3f}s', flush=True)
             chips = painted
+            finals = first_chips(paint_file, start_tick, final=True)
             due_chips = {letter for letter, n in fresh.items() if n >= MIN_NEW_BYTES and label == 'growth'}
-            if roots.keys() <= scans.keys() and due_chips <= chips.keys():
+            if roots.keys() <= scans.keys() and due_chips <= finals.keys():
                 break
             if label == 'growth' and time.monotonic() - a.started > FIRST_SCAN_SECONDS:
                 if 'C' not in chips and fresh.get('C', MIN_NEW_BYTES) >= MIN_NEW_BYTES:
@@ -195,6 +199,15 @@ def run_real(exe, label, roots, folder):
             c0, w0 = cpu_s(h), time.monotonic()
             time.sleep(20)
             idle = 100 * (cpu_s(h) - c0) / (time.monotonic() - w0)
+            cpu_log = WORK / f'{label}.idle-cpu.log'
+            with cpu_log.open('w', encoding='utf-8') as out:
+                check = subprocess.run([sys.executable, r'C:\Users\Omid\.agents\tools\cpu_budget.py',
+                                        '--pid', str(a.proc.pid), '--max', '0.1'],
+                                       stdout=out, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+            print(cpu_log.read_text(encoding='utf-8'), flush=True)
+            out_cpu = check.returncode
+        else:
+            out_cpu = None
         if label == 'growth' and chips and '--capture' in sys.argv:
             shown = {d['root']: d for d in a.snap()['growth']['drives']}
             drive = shown['C' if 'C' in chips else min(chips, key=chips.get)]
@@ -205,10 +218,10 @@ def run_real(exe, label, roots, folder):
             a.snap()
             shutil.copyfile(str(a.base) + '.png', WORK / 'what-grew-popover.png')
         ws, peak = mem_mb(h)
-        return dict(exe=label, fixed=list(roots), scan_seconds=scans, chip_seconds=chips,
+        return dict(exe=label, fixed=list(roots), scan_seconds=scans, chip_seconds=chips, final_chip_seconds=finals,
                     new_file_bytes=fresh, cpu_seconds=round(cpu_s(h), 3),
                     working_set_mb=ws, peak_working_set_mb=peak, idle_cpu_pct=idle,
-                    max_message_ms=worst * 1000, message_timeouts=timeouts)
+                    max_message_ms=worst * 1000, message_timeouts=timeouts, idle_cpu_check_exit=out_cpu)
     finally:
         K.CloseHandle(h)
         # A slow window must still return the results of the capped scan.
@@ -252,6 +265,8 @@ def real_inside():
         fails.append(f"message delay {r['max_message_ms']:.1f} ms (budget 50)")
     if r['idle_cpu_pct'] is None or r['idle_cpu_pct'] >= 0.1:
         fails.append(f"idle CPU {r['idle_cpu_pct']} % (budget below 0.1)")
+    if r['idle_cpu_check_exit'] != 0:
+        fails.append('not all five idle CPU windows passed')
     if len(results) == 2 and r['peak_working_set_mb'] > results[0]['peak_working_set_mb'] + 20:
         fails.append(f"peak working set {r['peak_working_set_mb']:.1f} MB, main {results[0]['peak_working_set_mb']:.1f} MB")
     for reason in fails:
@@ -309,7 +324,7 @@ def main():
     with (WORK / 'growth-budget.log').open('wb') as out, (WORK / 'growth-budget.err').open('wb') as err:
         run = popen([sys.executable, str(Path(__file__).resolve()), '--inside', *sys.argv[1:]], ROOT, dict(os.environ, DFM_EXE=str(base.EXE)), b'', out, err)
         try:
-            return run.wait(timeout=3000)
+            return run.wait(timeout=5400)
         finally:
             run.close()
 

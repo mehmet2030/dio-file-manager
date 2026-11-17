@@ -155,6 +155,7 @@ int main(void) {
     CHECK(growth_test_walk(root, &n, &rs, &rf), "walked");
     CHECK(rs == (300 + 10 + 270 + 100 + 5) * MB, "root size %llu MB", (unsigned long long)(rs / MB));
     CHECK(rf == rs, "every file is new (%llu MB)", (unsigned long long)(rf / MB));
+    CHECK(growth_total('T', growth_now(), &v) && !v.partial && v.bytes == (int64_t)rf, "finished walk replaces partial data with its exact fresh total");
     CHECK(n == 3, "kept: the root, big (580 MB) and big\\nested (270 MB), not small (100 MB): %d", n);
     snprintf(cmd, sizeof cmd, "cmd.exe /c rmdir /s /q \"%s\"", root); run_hidden(cmd);
     fsz_stop();

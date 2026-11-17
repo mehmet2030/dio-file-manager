@@ -4,12 +4,13 @@
 #include "ui.h"
 #include "growth.h"
 #include <windows.h>
+#include <process.h>
 #include <string.h>
 #include <time.h>
 
 #define CHIP_H 20.0f
 
-typedef struct { bool on, net; char text[24]; float w; int64_t bytes; int slot; } chipinfo;
+typedef struct { bool on, net, partial; char text[40]; float w; int64_t bytes; int slot; } chipinfo;
 static struct {
     chipinfo c[26];
     cui_rect chip[26], seg[26];   /* drawn last frame, for the test state */
@@ -22,10 +23,30 @@ static struct {
 } S = { .pop = -1 };
 
 static FILE *paint_log;
-static uint32_t logged_chips;
+static HANDLE paint_event;
+static volatile LONG64 paint_ticks[52];
+
+static unsigned __stdcall write_paints(void *unused) {
+    bool written[52] = { false };
+    (void)unused;
+    while (WaitForSingleObject(paint_event, INFINITE) == WAIT_OBJECT_0) {
+        for (int i = 0; i < 52; i++) {
+            LONG64 tick = InterlockedCompareExchange64(&paint_ticks[i], 0, 0);
+            if (!tick || written[i]) continue;
+            fprintf(paint_log, "%c %llu %s\n", 'A' + i % 26, (unsigned long long)tick, i < 26 ? "first" : "final");
+            written[i] = true;
+        }
+        fflush(paint_log);
+    }
+    return 0;
+}
 
 void ui_growth_test_log(const char *path) {
-    if (path) paint_log = fopen(path, "w");
+    if (!path || !(paint_log = fopen(path, "w"))) return;
+    paint_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HANDLE thread = paint_event ? (HANDLE)_beginthreadex(NULL, 0, write_paints, NULL, 0, NULL) : NULL;
+    if (thread) CloseHandle(thread);
+    else { if (paint_event) CloseHandle(paint_event); paint_event = NULL; fclose(paint_log); paint_log = NULL; }
 }
 
 static int slot(const fs_drive *d) { int k = d->root[0] - 'A'; return k >= 0 && k < 26 ? k : 25; }
@@ -39,10 +60,11 @@ static void day_text(int64_t t, char *out, size_t cap) {
 
 static void paint_chip(cui_ctx *ui, cui_rect r, void *user) {
     const chipinfo *c = user;
-    if (paint_log && !(logged_chips & (1u << c->slot))) {
-        fprintf(paint_log, "%c %llu\n", 'A' + c->slot, (unsigned long long)GetTickCount64());
-        fflush(paint_log);
-        logged_chips |= 1u << c->slot;
+    if (paint_event) {
+        LONG64 tick = (LONG64)GetTickCount64();
+        bool changed = InterlockedCompareExchange64(&paint_ticks[c->slot], tick, 0) == 0;
+        if (!c->partial) changed |= InterlockedCompareExchange64(&paint_ticks[c->slot + 26], tick, 0) == 0;
+        if (changed) SetEvent(paint_event);   /* The window thread never writes a diagnostic file. */
     }
     cui_color ink = ui_icon_ink(ui, cui_color_of(ui, CUI_COLOR_ACCENT), 4.5f);
     cui_text_metrics m = cui_measure_text(ui, CUI_FONT_MEDIUM, 12, c->text, (int)strlen(c->text));
@@ -65,8 +87,8 @@ float ui_growth_prepare(const fs_drive *d) {
     memset(c, 0, sizeof *c);
     if (d->type != 3 /* DRIVE_FIXED */ || !d->total || d->root[0] < 'A' || d->root[0] > 'Z' || !growth_total(d->root[0], growth_now(), &v)) return 0;
     fs_format_size(sz, sizeof sz, (uint64_t)v.bytes);
-    snprintf(c->text, sizeof c->text, "+%s", sz);
-    c->on = true; c->net = v.net; c->bytes = v.bytes;
+    snprintf(c->text, sizeof c->text, "+%s%s", sz, v.partial ? " so far" : "");
+    c->on = true; c->net = v.net; c->partial = v.partial; c->bytes = v.bytes;
     c->slot = slot(d);
     c->w = cui_measure_text(A.ui, CUI_FONT_MEDIUM, 12, c->text, (int)strlen(c->text)).width + 12;
     return c->w;
@@ -91,7 +113,7 @@ static void popover(const fs_drive *d, int L) {
     snprintf(big, sizeof big, "+%s", sz);
     day_text(v->base, base, sizeof base);
     if (v->net) snprintf(S.pop_since, sizeof S.pop_since, "since %s", base);
-    else snprintf(S.pop_since, sizeof S.pop_since, "new files, last 7 days");
+    else snprintf(S.pop_since, sizeof S.pop_since, "new files, last 7 days%s", v->partial ? " \xE2\x80\x94 scan in progress" : "");
     S.rows_n = 0;
     int pick = -1;   /* a click closes the popover after its scopes have ended */
     cui_popover_open(ui, "growth");
@@ -163,7 +185,7 @@ void ui_growth_draw(const fs_drive *d, float pane_w) {
             char tip[96], sz[24], day[24];
             fs_format_size(sz, sizeof sz, (uint64_t)c->bytes);
             if (c->net) { growth_view v; growth_total(d->root[0], growth_now(), &v); day_text(v.base, day, sizeof day); snprintf(tip, sizeof tip, "%s more than on %s", sz, day); }
-            else snprintf(tip, sizeof tip, "%s of new files in the last 7 days", sz);
+            else snprintf(tip, sizeof tip, "%s of new files in the last 7 days%s", sz, c->partial ? " so far; scan in progress" : "");
             cui_tooltip(ui, tip);
         }
     }
@@ -175,7 +197,7 @@ void ui_growth_draw(const fs_drive *d, float pane_w) {
             char tip[96], sz[24], day[24];
             fs_format_size(sz, sizeof sz, (uint64_t)c->bytes);
             if (c->net) { growth_view v; growth_total(d->root[0], growth_now(), &v); day_text(v.base, day, sizeof day); snprintf(tip, sizeof tip, "%s more than on %s", sz, day); }
-            else snprintf(tip, sizeof tip, "%s of new files in the last 7 days", sz);
+            else snprintf(tip, sizeof tip, "%s of new files in the last 7 days%s", sz, c->partial ? " so far; scan in progress" : "");
             cui_tooltip(ui, tip);
         }
     }
@@ -200,6 +222,7 @@ void ui_growth_snapshot(FILE *f) {
     for (int i = 0; i < 26; i++) if (S.c[i].on) {
         fprintf(f, "%s{\"root\":\"%c\",\"text\":", comma ? "," : "", 'A' + i); comma = true;
         json_str(f, S.c[i].text);
+        fprintf(f, ",\"partial\":%d", S.c[i].partial);
         fprintf(f, ",\"net\":%d,\"bytes\":%lld,\"chip\":[%.2f,%.2f,%.2f,%.2f],\"seg\":[%.2f,%.2f,%.2f,%.2f]}", S.c[i].net, (long long)S.c[i].bytes,
                 S.chip[i].x, S.chip[i].y, S.chip[i].w, S.chip[i].h, S.seg[i].x, S.seg[i].y, S.seg[i].w, S.seg[i].h);
     }

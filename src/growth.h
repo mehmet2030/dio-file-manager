@@ -30,6 +30,7 @@ typedef void (*growth_notify_fn)(void);
 typedef struct growth_row { char path[400]; int64_t bytes; } growth_row;       /* path below the drive root, "" for the root's own files */
 typedef struct growth_view {
     bool net;                 /* true: size now less the size at `base`; false: bytes of new files in the 7 days before `time` */
+    bool partial;             /* first walk: only completed directory listings, never saved as a snapshot */
     int64_t bytes;            /* the drive's total */
     int64_t base, time;       /* unix seconds: the compared snapshot (net), the newest snapshot */
     int n;                    /* rows, largest first */
