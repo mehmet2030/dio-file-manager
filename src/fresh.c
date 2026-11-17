@@ -683,7 +683,7 @@ static unsigned __stdcall worker(void *unused) {
         DWORD t = GetTickCount();
         if (!dirty) first = t;
         last = t; dirty = true; recheck = 1000; g_last_event = t;
-        if (t - first >= SETTLE_MAX_MS) { dirty = settle(false); first = last = GetTickCount(); }   /* events that keep arriving never let the wait time out: settle at the deadline all the same */
+        if (t - first >= SETTLE_MAX_MS) { dirty = settle(true); first = last = GetTickCount(); }   /* events that keep arriving never let the wait time out: settle at the deadline all the same */
     }
     return 0;
 }
