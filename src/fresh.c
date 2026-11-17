@@ -9,17 +9,18 @@
 
 /* ---- records: one per new file, in a hash table by path ---- */
 
-enum { RF_PENDING = 1, RF_DEAD = 2, RF_NEW = 4 };   /* RF_NEW: not stat'd yet, so not in a group; RF_PENDING: to be stat'd (again) */
-typedef struct rec { char *path; uint64_t size, t; uint32_t flen, hnext; uint8_t flags; } rec;   /* flen: bytes of the folder part; hnext: chain, index + 1 */
+enum { RF_PENDING = 1, RF_DEAD = 2, RF_NEW = 4, RF_MOVED = 8 };   /* RF_NEW: not stat'd yet, so not in a group; RF_PENDING: to be stat'd (again); RF_MOVED: arrived by a rename or a move in, so it counts only if the file itself was created recently */
+typedef struct rec { char *path; uint64_t size, t, id; uint32_t flen, hnext; uint8_t flags; } rec;   /* flen: bytes of the folder part; hnext: chain, index + 1; id: the file's creation and write times at the last stat, to know it is still the file that was tracked */
 
 enum { MAX_REC = 60000, HASH_N = 1 << 17, SETTLE_QUIET_MS = 300, SETTLE_MAX_MS = 2000, BURST_GAP_S = 600, MERGE_GAP_S = 30, MAX_GROUPS_MERGE = 4000, SETTLE_BATCH = 2048 };
 #define FT_SEC 10000000ULL
 #define KEEP_FT (24ULL * 3600 * FT_SEC)
+#define YOUNG_FT ((uint64_t)BURST_GAP_S * FT_SEC)   /* a renamed or moved-in file counts as new only when it was created within this long */
 
 static CRITICAL_SECTION lk;
 static bool lk_ready;
 static rec *R;
-static uint32_t Rn, Rcap, Rdead, Rlive;
+static uint32_t Rn, Rcap, Rdead, Rlive, g_epoch;   /* g_epoch: counts compactions, which move the records */
 static uint32_t *bucket;
 static uint32_t *pend; static uint32_t pend_n, pend_cap;
 static volatile LONG g_version, g_total, g_missed, g_running, g_refresh;
@@ -40,12 +41,13 @@ static void push_pend(uint32_t i) {
 }
 
 /* lock held. A file arrived (or came back): a new record, pending until its stat. */
-static void rec_add(const char *path, uint64_t t, uint64_t size, bool pending) {
+static void rec_add(const char *path, uint64_t t, uint64_t size, bool pending, bool moved) {
     int f = find_rec(path);
     if (f >= 0) {
         rec *r = &R[f];
         if (r->flags & RF_DEAD) { r->flags = pending ? RF_NEW : 0; Rdead--; Rlive++; }
         r->t = t; r->size = size;
+        if (pending && moved) r->flags |= RF_MOVED;
         if (pending && !(r->flags & RF_PENDING)) { r->flags |= RF_PENDING; push_pend((uint32_t)f); }
         return;
     }
@@ -54,7 +56,7 @@ static void rec_add(const char *path, uint64_t t, uint64_t size, bool pending) {
     char *p = _strdup(path);
     if (!p) return;
     rec *r = &R[Rn];
-    r->path = p; r->size = size; r->t = t; r->flags = pending ? (RF_PENDING | RF_NEW) : 0;
+    r->path = p; r->size = size; r->t = t; r->id = 0; r->flags = pending ? (RF_PENDING | RF_NEW | (moved ? RF_MOVED : 0)) : 0;
     const char *sl = strrchr(p, '\\');
     r->flen = sl ? (uint32_t)(sl - p) : 0;
     uint32_t h = hash_of(p);
@@ -81,7 +83,7 @@ static void compact(void) {
         if (R[w].flags & RF_PENDING) push_pend(w);
         w++;
     }
-    Rn = w; Rdead = 0;
+    Rn = w; Rdead = 0; g_epoch++;
 }
 
 /* ---- noise ---- */
@@ -323,7 +325,10 @@ static void scan_new(const wchar_t *dir, int *budget, uint64_t now);
 
 static bool attach(const wchar_t *dir, bool recursive, bool top, bool dirs_only) {
     if (watched(dir) || Wn >= 400) return false;
-    HANDLE h = CreateFileW(dir, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+    wchar_t at[1040];   /* "E:" names the drive's current folder: open "E:\" */
+    wcsncpy_s(at, 1040, dir, _TRUNCATE);
+    if (wcslen(at) == 2 && at[1] == L':') wcscat_s(at, 1040, L"\\");
+    HANDLE h = CreateFileW(at, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
     if (h == INVALID_HANDLE_VALUE) return false;
     watch *w = calloc(1, sizeof *w);
@@ -407,7 +412,7 @@ static void scan_new(const wchar_t *dir, int *budget, uint64_t now) {
         --*budget;
         if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) scan_new(c, budget, now); continue; }
         char u8[FS_PATH_MAX];
-        if (fs_w_to_u8(c, u8, sizeof u8) > 0) rec_add(u8, now, 0, true);
+        if (fs_w_to_u8(c, u8, sizeof u8) > 0) rec_add(u8, now, 0, true, true);
     } while (FindNextFileW(h, &f));
     FindClose(h);
 }
@@ -442,7 +447,7 @@ static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
     if (fresh_path_excluded(full)) return;
     if (w->top) {   /* a new folder next to the ones that have a handle */
         DWORD a = GetFileAttributesW(full);
-        if (w->dirs_only && !(a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))) return;   /* a profile's own top: only its new folders count */
+        if (w->dirs_only && (a == INVALID_FILE_ATTRIBUTES || (!(a & FILE_ATTRIBUTE_DIRECTORY) && (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))))) return;   /* a profile's own top: its new folders and files count, not the system's hidden ones (ntuser.dat logs) */
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
             if (!(a & FILE_ATTRIBUTE_REPARSE_POINT) && attach(full, true, false, false)) {
                 int budget = 4000;
@@ -455,26 +460,36 @@ static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
     }
     if (fs_w_to_u8(full, u8, sizeof u8) <= 0) return;
     EnterCriticalSection(&lk);
-    rec_add(u8, now, 0, true);
+    rec_add(u8, now, 0, true, action == FILE_ACTION_RENAMED_NEW_NAME);
     LeaveCriticalSection(&lk);
 }
 
 /* Stat what is pending, in one call: a run of files from one folder is read with one directory listing (one open for the lot, not one per file),
- * a short run or a file the listing did not show gets its own stat. st: 0 gone or not a file, 1 a file with its size. */
+ * a short run or a file the listing did not show gets its own stat. ok: 0 gone or not a file, 1 a file; then its size, creation time
+ * and an id made of the creation and write times (a file that was replaced or written to since has another one). */
 typedef struct nm { const wchar_t *w; uint32_t j; } nm;
 static int cmp_nm(const void *a, const void *b) { return _wcsicmp(((const nm *)a)->w, ((const nm *)b)->w); }
 
-static void stat_one(const char *path, uint64_t *sz, uint8_t *st) {
+typedef struct finfo { uint64_t size, ct, id; uint8_t ok; } finfo;
+static uint64_t ft64(FILETIME f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; }
+static void finfo_set(finfo *o, DWORD attr, DWORD hi, DWORD lo, FILETIME created, FILETIME written) {
+    o->ok = 0; o->size = 0; o->ct = 0; o->id = 0;
+    if (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return;
+    o->ok = 1; o->size = ((uint64_t)hi << 32) | lo; o->ct = ft64(created);
+    o->id = (o->ct ^ (ft64(written) * 0x9E3779B97F4A7C15ULL)) | 1;
+}
+
+static void stat_one(const char *path, finfo *o) {
     wchar_t w[FS_WPATH_MAX];
     WIN32_FILE_ATTRIBUTE_DATA d;
-    *st = 0; *sz = 0;
-    if (fs_u8_to_w_long(path, w, FS_WPATH_MAX) && GetFileAttributesExW(w, GetFileExInfoStandard, &d) &&
-        !(d.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) { *st = 1; *sz = ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow; }
+    memset(o, 0, sizeof *o);
+    if (fs_u8_to_w_long(path, w, FS_WPATH_MAX) && GetFileAttributesExW(w, GetFileExInfoStandard, &d))
+        finfo_set(o, d.dwFileAttributes, d.nFileSizeHigh, d.nFileSizeLow, d.ftCreationTime, d.ftLastWriteTime);
 }
 
 static size_t folder_len(const char *p) { const char *sl = strrchr(p, '\\'); return sl ? (size_t)(sl - p) : 0; }
 
-static void stat_paths(const char **paths, uint32_t k, uint64_t *sz, uint8_t *st) {
+static void stat_paths(const char **paths, uint32_t k, finfo *fi) {
     for (uint32_t j = 0; j < k;) {
         size_t fl = folder_len(paths[j]);
         uint32_t m = j + 1;
@@ -492,7 +507,7 @@ static void stat_paths(const char **paths, uint32_t k, uint64_t *sz, uint8_t *st
                 for (uint32_t q = 0; q < cnt; q++) {
                     wchar_t *dst = wn + (size_t)q * 260;
                     if (MultiByteToWideChar(CP_UTF8, 0, paths[j + q] + fl + 1, -1, dst, 260) > 0) { set[ns].w = dst; set[ns].j = j + q; ns++; }
-                    st[j + q] = 0; sz[j + q] = 0;
+                    memset(&fi[j + q], 0, sizeof fi[j + q]);
                 }
                 qsort(set, ns, sizeof *set, cmp_nm);
                 if (fs_u8_to_w_long(fb, wf, FS_WPATH_MAX) > 0) {
@@ -506,18 +521,36 @@ static void stat_paths(const char **paths, uint32_t k, uint64_t *sz, uint8_t *st
                             nm *hit = bsearch(&key, set, ns, sizeof *set, cmp_nm);
                             if (!hit) continue;
                             seen[hit->j - j] = 1;
-                            if (!(f.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) { st[hit->j] = 1; sz[hit->j] = ((uint64_t)f.nFileSizeHigh << 32) | f.nFileSizeLow; }
+                            finfo_set(&fi[hit->j], f.dwFileAttributes, f.nFileSizeHigh, f.nFileSizeLow, f.ftCreationTime, f.ftLastWriteTime);
                         } while (FindNextFileW(h, &f));
                         FindClose(h);
                     }
                 }
-                for (uint32_t q = 0; listed && q < cnt; q++) if (!seen[q]) stat_one(paths[j + q], &sz[j + q], &st[j + q]);   /* not in the listing: gone, or named by another case */
+                for (uint32_t q = 0; listed && q < cnt; q++) if (!seen[q]) stat_one(paths[j + q], &fi[j + q]);   /* not in the listing: gone, or named by another case */
             }
             free(set); free(wn); free(seen);
         }
-        if (!listed) for (uint32_t q = j; q < m; q++) stat_one(paths[q], &sz[q], &st[q]);
+        if (!listed) for (uint32_t q = j; q < m; q++) stat_one(paths[q], &fi[q]);
         j = m;
     }
+}
+
+/* lock held: a record a day old is gone. */
+static bool expire(uint64_t now) {
+    bool any = false;
+    for (uint32_t i = 0; i < Rn; i++) if (!(R[i].flags & RF_DEAD) && R[i].t + KEEP_FT < now) { rec_kill((int)i); any = true; }
+    return any;
+}
+
+/* ms until the oldest record turns a day old (at most an hour, so a clock change is caught), INFINITE with no records. */
+static DWORD expiry_wait(void) {
+    uint64_t oldest = ~0ULL, now = now_ft();
+    EnterCriticalSection(&lk);
+    for (uint32_t i = 0; i < Rn; i++) if (!(R[i].flags & RF_DEAD) && R[i].t < oldest) oldest = R[i].t;
+    LeaveCriticalSection(&lk);
+    if (oldest == ~0ULL) return INFINITE;
+    uint64_t due = oldest + KEEP_FT, ms = due > now ? (due - now) / 10000 + 1000 : 1000;
+    return ms > 3600000 ? 3600000 : (DWORD)ms;
 }
 
 /* Stat what is pending: a file that is gone or is a folder leaves; the rest gets its size. Up to a bounded number per call. */
@@ -541,13 +574,14 @@ static bool settle(bool recheck) {
         while (pend_n && k < SETTLE_BATCH) { uint32_t i = pend[--pend_n]; if (i < Rn && (R[i].flags & RF_PENDING) && !(R[i].flags & RF_DEAD)) { take[k] = i; paths[k] = R[i].path; k++; } }
         LeaveCriticalSection(&lk);
         if (!k) break;
-        uint64_t sz[SETTLE_BATCH]; uint8_t st[SETTLE_BATCH];   /* 0 gone, 1 file */
-        stat_paths(paths, k, sz, st);
+        finfo fi[SETTLE_BATCH];
+        stat_paths(paths, k, fi);
         EnterCriticalSection(&lk);
         for (uint32_t j = 0; j < k; j++) {
             rec *r = &R[take[j]];
             if (r->flags & RF_DEAD) continue;
-            if (st[j]) { if ((r->flags & RF_NEW) || r->size != sz[j]) g_changed = true; r->flags &= ~(RF_PENDING | RF_NEW); r->size = sz[j]; }
+            if (fi[j].ok && (r->flags & RF_MOVED) && fi[j].ct + YOUNG_FT < now) { rec_kill((int)take[j]); g_changed = true; }   /* an old file renamed or moved in is not a new file */
+            else if (fi[j].ok) { if ((r->flags & RF_NEW) || r->size != fi[j].size) g_changed = true; r->flags &= ~(RF_PENDING | RF_NEW | RF_MOVED); r->size = fi[j].size; r->id = fi[j].id; }
             else { rec_kill((int)take[j]); g_changed = true; }
         }
         LeaveCriticalSection(&lk);
@@ -555,8 +589,7 @@ static bool settle(bool recheck) {
     }
     EnterCriticalSection(&lk);
     more = pend_n > 0;
-    /* a day old: gone */
-    for (uint32_t i = 0; i < Rn; i++) if (!(R[i].flags & RF_DEAD) && R[i].t + KEEP_FT < now) { rec_kill((int)i); g_changed = true; }
+    if (expire(now)) g_changed = true;
     if (Rdead > 10000 && Rdead > Rlive) compact();
     DWORD tk = GetTickCount();
     bool rebuilt = g_changed && tk - last_build >= 1000;   /* the group count for the badge: sorting every record, at most once a second */
@@ -598,7 +631,7 @@ static unsigned __stdcall worker(void *unused) {
             long q = SETTLE_QUIET_MS - (long)(t - last), m = SETTLE_MAX_MS - (long)(t - first);
             wait = (DWORD)(q < m ? (q > 0 ? q : 0) : (m > 0 ? m : 0));
         }
-        if (!dirty && recheck) wait = recheck;
+        if (!dirty) wait = recheck ? recheck : expiry_wait();   /* idle: only the day-old expiry wakes the worker */
         DWORD n = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
         BOOL ok = GetQueuedCompletionStatus(iocp, &n, &key, &ov, wait);
         if (!ov) {   /* the wait ended with nothing: settle */
@@ -658,6 +691,17 @@ bool fresh_take_refresh(void) { return InterlockedExchange(&g_refresh, 0) != 0; 
 
 /* ---- what the window reads ---- */
 
+/* What the window was last shown: each group's folder and start, and its files as they were then (record, size, id). Delete resolves from this,
+ * so a group that merged with a sibling meanwhile still trashes what the row listed, and a file replaced or written to since is skipped. */
+typedef struct snap_m { uint32_t i; uint64_t size, id; } snap_m;
+typedef struct snap_g { char *folder; uint64_t start; snap_m *m; uint32_t mn; } snap_g;
+static snap_g *snap; static int snap_n; static uint32_t snap_epoch;
+
+static void snap_free(void) {   /* lock held */
+    for (int i = 0; i < snap_n; i++) { free(snap[i].folder); free(snap[i].m); }
+    free(snap); snap = NULL; snap_n = 0;
+}
+
 int fresh_groups(fresh_group **out) {
     *out = NULL;
     if (!lk_ready) return 0;
@@ -690,13 +734,23 @@ int fresh_groups(fresh_group **out) {
     free(tmp);
     if (dropped) InterlockedIncrement(&g_version);
     EnterCriticalSection(&lk);
+    expire(now_ft());
     int gn = 0;
-    grp *g = build_groups(&gn, false, NULL);
+    grp *g = build_groups(&gn, true, NULL);
     fresh_group *o = calloc((size_t)gn + 1, sizeof *o);
+    snap_free();
+    snap = calloc((size_t)gn + 1, sizeof *snap); snap_n = snap ? gn : 0; snap_epoch = g_epoch;
     for (int i = 0; i < gn && o; i++) {
         uint32_t l = g[i].flen < sizeof o[i].folder - 1 ? g[i].flen : (uint32_t)sizeof o[i].folder - 1;
         memcpy(o[i].folder, g[i].folder, l);
         o[i].start = g[i].start; o[i].end = g[i].end; o[i].count = g[i].count; o[i].bytes = g[i].bytes;
+        if (!snap) continue;
+        snap[i].folder = malloc((size_t)g[i].flen + 1);
+        snap[i].m = malloc((g[i].mn + 1) * sizeof *snap[i].m);
+        if (!snap[i].folder || !snap[i].m) continue;
+        memcpy(snap[i].folder, g[i].folder, g[i].flen); snap[i].folder[g[i].flen] = 0;
+        snap[i].start = g[i].start; snap[i].mn = g[i].mn;
+        for (uint32_t k = 0; k < g[i].mn; k++) { rec *r = &R[g[i].mem[k]]; snap[i].m[k] = (snap_m){ g[i].mem[k], r->size, r->id }; }
     }
     free_groups(g, gn);
     LeaveCriticalSection(&lk);
@@ -708,20 +762,28 @@ int fresh_group_files(const char *folder, uint64_t start, char ***paths) {
     *paths = NULL;
     if (!lk_ready) return 0;
     size_t fl = strlen(folder);
+    char **cand = NULL; snap_m *want = NULL;
+    uint32_t cn = 0;
     EnterCriticalSection(&lk);
-    int gn = 0;
-    grp *g = build_groups(&gn, true, NULL);
-    int n = 0;
-    char **out = NULL;
-    for (int i = 0; i < gn; i++) {
-        if (g[i].start != start || g[i].flen != fl || ci_cmp(g[i].folder, g[i].flen, folder, (uint32_t)fl)) continue;
-        out = calloc(g[i].mn + 1, sizeof *out);
-        for (uint32_t k = 0; out && k < g[i].mn; k++) out[n++] = _strdup(R[g[i].mem[k]].path);
+    for (int i = 0; i < snap_n && snap_epoch == g_epoch; i++) {
+        if (snap[i].start != start || !snap[i].folder || !snap[i].m || strlen(snap[i].folder) != fl || ci_cmp(snap[i].folder, (uint32_t)fl, folder, (uint32_t)fl)) continue;
+        cand = calloc(snap[i].mn + 1, sizeof *cand); want = malloc((snap[i].mn + 1) * sizeof *want);
+        for (uint32_t k = 0; cand && want && k < snap[i].mn; k++) {
+            uint32_t ri = snap[i].m[k].i;
+            if (ri < Rn && !(R[ri].flags & RF_DEAD)) { cand[cn] = _strdup(R[ri].path); want[cn] = snap[i].m[k]; if (cand[cn]) cn++; }
+        }
         break;
     }
-    free_groups(g, gn);
     LeaveCriticalSection(&lk);
-    *paths = out;
+    /* right before the caller recycles them: each must still be the file that was tracked (a file replaced by another, written to since, or turned into a folder stays) */
+    int n = 0;
+    for (uint32_t k = 0; k < cn; k++) {
+        finfo fi;
+        stat_one(cand[k], &fi);
+        if (fi.ok && fi.size == want[k].size && fi.id == want[k].id) cand[n++] = cand[k]; else free(cand[k]);
+    }
+    free(want);
+    *paths = cand;
     return n;
 }
 
@@ -733,6 +795,6 @@ void fresh_test_feed(const char *path, uint64_t t, uint64_t size) {
     if (!lk_ready) { InitializeCriticalSection(&lk); lk_ready = true; }
     if (!bucket) bucket = calloc(HASH_N, sizeof *bucket);
     EnterCriticalSection(&lk);
-    rec_add(path, t, size, false);
+    rec_add(path, t, size, false, false);
     LeaveCriticalSection(&lk);
 }

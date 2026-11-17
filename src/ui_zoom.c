@@ -166,6 +166,10 @@ void app_set_zoomv(float v, bool animate) {
 }
 
 void ui_zoom_tick(void) {
+    /* Just Made shows its columns (the folder, where it is, how many files) whatever the saved zoom is; the saved zoom is not touched and comes back on leaving */
+    static bool forced;
+    if (A.loc == LOC_FRESH) { A.zoom = Z_DETAILS; A.view = VIEW_LIST; forced = true; }
+    else if (forced) { forced = false; A.zoom = stop_of(A.zv); A.view = A.zoom == Z_DETAILS ? VIEW_LIST : VIEW_GRID; }
     if (!glide.on) return;
     double t = (cui_time(A.ui) - glide.t0) / app_glide_seconds();
     if (t >= 1) { glide.on = false; set_value(glide.to); return; }

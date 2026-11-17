@@ -29,12 +29,49 @@ static void feed(const char *folder, int n, uint64_t t_s) {
 static void reset(void) {
     for (uint32_t i = 0; i < Rn; i++) free(R[i].path);
     memset(bucket, 0, HASH_N * sizeof *bucket);
-    Rn = Rdead = Rlive = 0; pend_n = 0;
+    Rn = Rdead = Rlive = 0; pend_n = 0; g_epoch++;
+    EnterCriticalSection(&lk); snap_free(); LeaveCriticalSection(&lk);
 }
 static int count_of(grp *g, int n, const char *folder) {
     for (int i = 0; i < n; i++) if (g[i].flen == strlen(folder) && !ci_cmp(g[i].folder, g[i].flen, folder, (uint32_t)strlen(folder))) return (int)g[i].count;
     return -1;
 }
+/* real files in a folder of the test's own */
+static wchar_t tdir[MAX_PATH];
+static void wpath(const wchar_t *name, wchar_t *out) { swprintf(out, MAX_PATH + 40, L"%ls\\%ls", tdir, name); }
+static void wfile(const wchar_t *name, int bytes) {
+    wchar_t w[MAX_PATH + 40]; wpath(name, w);
+    HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    char buf[256]; memset(buf, 'x', sizeof buf); DWORD n;
+    if (h != INVALID_HANDLE_VALUE) { WriteFile(h, buf, (DWORD)bytes, &n, NULL); CloseHandle(h); }
+}
+static void wappend(const wchar_t *name, int bytes) {
+    wchar_t w[MAX_PATH + 40]; wpath(name, w);
+    HANDLE h = CreateFileW(w, FILE_APPEND_DATA, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    char buf[16]; memset(buf, 'y', sizeof buf); DWORD n;
+    if (h != INVALID_HANDLE_VALUE) { WriteFile(h, buf, (DWORD)bytes, &n, NULL); CloseHandle(h); }
+}
+static void wdel(const wchar_t *name) { wchar_t w[MAX_PATH + 40]; wpath(name, w); DeleteFileW(w); }
+static void wmkdir(const wchar_t *name) { wchar_t w[MAX_PATH + 40]; wpath(name, w); CreateDirectoryW(w, NULL); }
+static void wrename(const wchar_t *a, const wchar_t *b) { wchar_t x[MAX_PATH + 40], y[MAX_PATH + 40]; wpath(a, x); wpath(b, y); MoveFileW(x, y); }
+static void wold(const wchar_t *name) {   /* created ten days ago */
+    wchar_t w[MAX_PATH + 40]; wpath(name, w);
+    HANDLE h = CreateFileW(w, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    uint64_t t = now_ft() - 10ULL * 24 * 3600 * S;
+    FILETIME f = { (DWORD)t, (DWORD)(t >> 32) };
+    if (h != INVALID_HANDLE_VALUE) { SetFileTime(h, &f, NULL, NULL); CloseHandle(h); }
+}
+static void clean(void) {
+    static const wchar_t *const all[] = { L"a.txt", L"b.txt", L"c.txt", L"d.txt", L"e.txt", L"e2.txt", L"old.txt" };
+    for (int i = 0; i < 7; i++) { wchar_t w[MAX_PATH + 40]; wpath(all[i], w); DeleteFileW(w); RemoveDirectoryW(w); }
+}
+static void ev(DWORD action, const wchar_t *name) {   /* what the watcher reads from the folder */
+    watch w; memset(&w, 0, sizeof w);
+    wcscpy_s(w.root, 1040, tdir);
+    on_event(&w, action, name, wcslen(name), now_ft());
+}
+static bool ends_with(const char *s, const char *tail) { size_t a = strlen(s), b = strlen(tail); return a >= b && !strcmp(s + a - b, tail); }
+
 #define WITH_GROUPS(g, n) int n = 0; grp *g = build_groups(&n, false, NULL)
 
 int main(void) {
@@ -98,6 +135,51 @@ int main(void) {
     CHECK(!fresh_path_excluded(L"E:\\Temp\\a.log") && !fresh_path_excluded(L"E:\\w\\proj\\temp\\a.log"), "a folder named Temp elsewhere shows");
     CHECK(fresh_path_excluded(L"\\\\?\\C:\\Program Files\\x\\y.dll") && !fresh_path_excluded(L"E:\\Program Files stuff\\y.dll"), "Program Files only at the top");
     CHECK(fresh_path_excluded(L"E:\\w\\x\\file.txt.dfm-copy-1234567890"), "this program's copy temp file");
+
+    /* ---- real files: what a group delete may recycle (the tracked file itself, unchanged); a renamed or moved-in old file is not new; a day-old record leaves ---- */
+    GetCurrentDirectoryW(MAX_PATH, tdir);
+    wcscat_s(tdir, MAX_PATH, L"\\fresh_t");
+    CreateDirectoryW(tdir, NULL);
+    clean();
+    {   /* S1: files replaced, written to or turned into a folder after the list was shown stay; the file renamed away stays too */
+        reset();
+        static const wchar_t *const nm5[5] = { L"a.txt", L"b.txt", L"c.txt", L"d.txt", L"e.txt" };
+        for (int i = 0; i < 5; i++) { wfile(nm5[i], 100); ev(FILE_ACTION_ADDED, nm5[i]); }
+        settle(false);
+        fresh_group *g = NULL; int gn = fresh_groups(&g);
+        CHECK(gn == 1 && g[0].count == 5, "five files in one group, got %d groups, first %u", gn, gn ? g[0].count : 0);
+        Sleep(60);
+        wdel(L"b.txt"); wfile(L"b.txt", 37); ev(FILE_ACTION_REMOVED, L"b.txt"); ev(FILE_ACTION_ADDED, L"b.txt"); settle(false);   /* replaced, and the watcher already saw it */
+        wappend(L"c.txt", 1);                                                                                                     /* written to, no event */
+        wdel(L"d.txt"); wmkdir(L"d.txt");                                                                                         /* a folder where the file was */
+        wrename(L"e.txt", L"e2.txt"); ev(FILE_ACTION_RENAMED_OLD_NAME, L"e.txt"); ev(FILE_ACTION_RENAMED_NEW_NAME, L"e2.txt"); settle(false);
+        char **p = NULL; int n = gn ? fresh_group_files(g[0].folder, g[0].start, &p) : 0;
+        CHECK(n == 1 && p && ends_with(p[0], "\\a.txt"), "only the unchanged file may go, got %d (%s)", n, n && p ? p[0] : "-");
+        fresh_free_paths(p, n);
+        free(g);
+        clean();
+    }
+    {   /* S2: an old file renamed or moved in is not a new file; a new one renamed in is */
+        reset();
+        wfile(L"old.txt", 10); wfile(L"a.txt", 10);
+        wold(L"old.txt");
+        ev(FILE_ACTION_RENAMED_NEW_NAME, L"old.txt"); ev(FILE_ACTION_RENAMED_NEW_NAME, L"a.txt"); settle(false);
+        fresh_group *g = NULL; int gn = fresh_groups(&g);
+        CHECK(gn == 1 && g[0].count == 1, "only the new file counts, got %d groups, first %u", gn, gn ? g[0].count : 0);
+        free(g);
+        clean();
+    }
+    {   /* S6: a record a day old is not listed, though nothing happened since */
+        reset();
+        wchar_t w[MAX_PATH + 40]; char u[600];
+        swprintf(w, MAX_PATH + 40, L"%ls\\gone.txt", tdir); fs_w_to_u8(w, u, sizeof u);
+        fresh_test_feed(u, now_ft() - KEEP_FT - 5 * S, 1);
+        fresh_group *g = NULL; int gn = fresh_groups(&g);
+        CHECK(gn == 0, "a day-old file leaves, got %d groups", gn);
+        free(g);
+    }
+    reset();
+    RemoveDirectoryW(tdir);
 
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;

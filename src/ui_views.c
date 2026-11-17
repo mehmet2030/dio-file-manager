@@ -76,7 +76,9 @@ void view_location_text(int vis, char *out, size_t cap) {
     if (hl && _strnicmp(d, A.places[0], hl) == 0 && (d[hl] == 0 || d[hl] == '\\')) snprintf(out, cap, "Home%s", d + hl);
     else snprintf(out, cap, "%s", d);
     if (A.loc == LOC_FRESH && strlen(out) > 36) {   /* the end of the path tells the worktrees apart: keep it, cut the front */
-        const char *t = out + strlen(out) - 35, *b = strchr(t, '\\');
+        const char *t = out + strlen(out) - 35;
+        while ((*t & 0xC0) == 0x80) t++;   /* never start inside a multi-byte letter (Persian names) */
+        const char *b = strchr(t, '\\');
         char k[FS_PATH_MAX];
         snprintf(k, sizeof k, "\xE2\x80\xA6%s", b ? b : t);
         snprintf(out, cap, "%s", k);
@@ -173,10 +175,10 @@ void ui_fresh_bar(void) {
     bool loaded = A.list && fs_list_state(A.list) == FS_DONE;
     cui_row(ui, .width = CUI_FILL, .pad_x = 16, .pad_y = 8, .gap = 8, .align = CUI_ALIGN_CENTER) {
         char t[160] = "";
-        if (loaded) snprintf(t, sizeof t, A.vis_n == 1 ? "1 group of new files, the last 24 hours" : "%d groups of new files, the last 24 hours", A.vis_n);
+        if (loaded) snprintf(t, sizeof t, A.vis_n == 1 ? "1 group, last 24 hours" : "%d groups, last 24 hours", A.vis_n);
         if (fresh_missed()) snprintf(t + strlen(t), sizeof t - strlen(t), loaded ? ". Some changes were missed." : "Some changes were missed.");
         cui_text(ui, t, .color = CUI_COLOR_TEXT_SECONDARY, .width = CUI_FILL);
-        if (cui_button(ui, "Move to Trash", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_DANGER, .disabled = A.sel_n == 0)) act_trash_groups();
+        if (cui_button(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .size = CUI_SIZE_SM, .variant = CUI_BUTTON_DANGER, .disabled = A.sel_n == 0)) act_trash_groups();
     }
     cui_separator(ui);
 }
