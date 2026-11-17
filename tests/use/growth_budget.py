@@ -9,7 +9,7 @@ The scan walks PATH in place of drive C (a sandbox drive list and DFM_TEST_GROWT
 Usage: DFM_BASE_EXE=<exe without the feature> python tests/use/growth_budget.py PATH [PATH ...]   (DFM_EXE, DFM_USE_WORK as in input_smoke.py)
 Use --real-drives to opt into read-only scans of the real fixed drives. DFM_BASE_EXE then selects
 an optional old build with the feature, which reports snapshot times. C: must produce its first chip
-within 600 s if above the display threshold. With no baseline, the check captures a chip and popover.
+within 600 s if above the display threshold. Add --capture to save a chip and popover after measuring.
 Writes <work>/growth-budget.json.
 """
 import ctypes as C
@@ -161,10 +161,18 @@ def run_real(exe, label, roots, folder):
     scans, chips, fresh = {}, {}, {}
     idle = None
     worst = 0.0
+    timeouts = 0
+    reply = C.c_size_t()
     try:
         cap = FIRST_SCAN_SECONDS if label == 'old' else 900
         while time.monotonic() - a.started <= cap:
-            worst = max(worst, a.msg(0))
+            before = time.monotonic()
+            C.set_last_error(0)
+            if not base.U.SendMessageTimeoutW(a.hwnd, 0, 0, 0, 2, 500, C.byref(reply)):
+                if C.get_last_error() != 1460:
+                    raise C.WinError(C.get_last_error())
+                timeouts += 1
+            worst = max(worst, time.monotonic() - before)
             arrived = first_snapshots(file)
             new_scan = arrived.keys() - scans.keys()
             for letter in sorted(new_scan):
@@ -187,7 +195,7 @@ def run_real(exe, label, roots, folder):
             c0, w0 = cpu_s(h), time.monotonic()
             time.sleep(20)
             idle = 100 * (cpu_s(h) - c0) / (time.monotonic() - w0)
-        if label == 'growth' and chips and not os.environ.get('DFM_BASE_EXE'):
+        if label == 'growth' and chips and '--capture' in sys.argv:
             shown = {d['root']: d for d in a.snap()['growth']['drives']}
             drive = shown['C' if 'C' in chips else min(chips, key=chips.get)]
             x, y, w, height = drive['chip']
@@ -200,10 +208,17 @@ def run_real(exe, label, roots, folder):
         return dict(exe=label, fixed=list(roots), scan_seconds=scans, chip_seconds=chips,
                     new_file_bytes=fresh, cpu_seconds=round(cpu_s(h), 3),
                     working_set_mb=ws, peak_working_set_mb=peak, idle_cpu_pct=idle,
-                    max_message_ms=worst * 1000)
+                    max_message_ms=worst * 1000, message_timeouts=timeouts)
     finally:
         K.CloseHandle(h)
-        a.close()
+        # A slow window must still return the results of the capped scan.
+        base.U.AttachThreadInput(a.our_tid, a.tid, False)
+        base.U.PostMessageW(a.hwnd, 0x10, 0, 0)
+        try:
+            a.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            a.proc.kill()
+            a.proc.wait()
 
 
 def real_inside():
@@ -233,7 +248,7 @@ def real_inside():
             fails.append(f'C: no chip drawn within {FIRST_SCAN_SECONDS} seconds')
         elif chip is None:
             fails.append(f'{letter}: no chip drawn before the check ended')
-    if r['max_message_ms'] > 50:
+    if r['max_message_ms'] > 50 or r['message_timeouts']:
         fails.append(f"message delay {r['max_message_ms']:.1f} ms (budget 50)")
     if r['idle_cpu_pct'] is None or r['idle_cpu_pct'] >= 0.1:
         fails.append(f"idle CPU {r['idle_cpu_pct']} % (budget below 0.1)")
