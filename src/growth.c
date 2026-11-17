@@ -1,6 +1,7 @@
 /* What grew: see growth.h. */
 #include <windows.h>
 #include <process.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -128,19 +129,37 @@ unsigned growth_version(void) { return (unsigned)InterlockedCompareExchange(&G.v
 
 /* ---- the file ---- */
 
-static bool save_locked(const char *file) {
+typedef struct { char *b; size_t n, cap; } sbuf;
+static bool sput(sbuf *o, const char *fmt, ...) {
+    char t[1200]; va_list ap; va_start(ap, fmt); int n = vsnprintf(t, sizeof t, fmt, ap); va_end(ap);
+    if (n < 0 || n >= (int)sizeof t) return false;
+    if (o->n + (size_t)n + 1 > o->cap) { size_t c = o->cap ? o->cap * 2 : 65536; while (c < o->n + (size_t)n + 1) c *= 2; char *nb = realloc(o->b, c); if (!nb) return false; o->b = nb; o->cap = c; }
+    memcpy(o->b + o->n, t, (size_t)n + 1); o->n += (size_t)n; return true;
+}
+
+static sbuf serialize_locked(void) {   /* the file's text, made in memory: the lock is held only for this, never for the disk */
+    sbuf o = { 0 }; bool ok = sput(&o, "dfm-growth 1\n");
+    for (int i = 0; i < G.n && ok; i++) {
+        ok = sput(&o, "S %c %lld %llu %llu\n", G.s[i].letter, (long long)G.s[i].time, (unsigned long long)G.s[i].used, (unsigned long long)G.s[i].total);
+        for (int k = 0; k < G.s[i].n && ok; k++) ok = sput(&o, "F %llu %llu %s\n", (unsigned long long)G.s[i].f[k].size, (unsigned long long)G.s[i].f[k].fresh, G.s[i].f[k].path);
+    }
+    if (!ok) { free(o.b); o.b = NULL; o.n = 0; }
+    return o;
+}
+
+static bool write_text(const char *file, sbuf *o) {
     wchar_t a[MAX_PATH], b[MAX_PATH + 8];
-    if (!MultiByteToWideChar(CP_UTF8, 0, file, -1, a, MAX_PATH)) return false;
+    if (!o->b || !MultiByteToWideChar(CP_UTF8, 0, file, -1, a, MAX_PATH)) return false;
     swprintf(b, MAX_PATH + 8, L"%ls.tmp", a);
     FILE *f = _wfopen(b, L"wb");
     if (!f) return false;
-    bool ok = fprintf(f, "dfm-growth 1\n") > 0;
-    for (int i = 0; i < G.n && ok; i++) {
-        ok = fprintf(f, "S %c %lld %llu %llu\n", G.s[i].letter, (long long)G.s[i].time, (unsigned long long)G.s[i].used, (unsigned long long)G.s[i].total) > 0;
-        for (int k = 0; k < G.s[i].n && ok; k++) ok = fprintf(f, "F %llu %llu %s\n", (unsigned long long)G.s[i].f[k].size, (unsigned long long)G.s[i].f[k].fresh, G.s[i].f[k].path) > 0;
-    }
+    bool ok = fwrite(o->b, 1, o->n, f) == o->n;
     if (fclose(f)) ok = false;
     return ok && MoveFileExW(b, a, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+}
+
+static bool save_locked(const char *file) {   /* checks only: the scan writes after it has left the lock */
+    sbuf o = serialize_locked(); bool ok = write_text(file, &o); free(o.b); return ok;
 }
 
 static void finish_snap(gsnap *cur) {
@@ -243,8 +262,10 @@ static bool scan_drive(const fs_drive *d, const wchar_t *root_w) {
             if (c.n && !c.r[0].path[0]) {
                 EnterCriticalSection(&G.cs);
                 add_snap(&sn);
-                if (G.file[0]) save_locked(G.file);
+                sbuf o = G.file[0] ? serialize_locked() : (sbuf){ 0 };
                 LeaveCriticalSection(&G.cs);
+                if (o.b) write_text(G.file, &o);
+                free(o.b);
                 c.r = NULL; c.n = 0; ok = true;
             }
         }
