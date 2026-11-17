@@ -197,10 +197,12 @@ def inside():
     def timeout(a, names):
         set_mode('slow')
         a.select_all(); a.suggest()
-        a.until('running', lambda: a.gh()['running'])
-        a.until('timed out', lambda: a.gh()['result'] == 'timeout', 15)
-        time.sleep(1)
-        assert not alive(int(PID.read_text())), 'the agent is still running'
+        import psutil
+        a.until('running', lambda: a.gh()['running'] and PID.exists())
+        # No window messages during the wait. The deadline must wake the window itself.
+        agent = psutil.Process(int(PID.read_text()))
+        agent.wait(timeout=8)
+        a.until('timed out', lambda: a.gh()['result'] == 'timeout', 5)
 
     def cancel(a, names):
         set_mode('slow')

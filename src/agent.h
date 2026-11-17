@@ -31,8 +31,9 @@ typedef struct agent_job agent_job;
 /* workdir: the folder the agent may read. timeout_ms: the whole run. NULL sets nothing; the caller reports. */
 agent_job *agent_start(const char *prompt, const char *workdir, unsigned timeout_ms);
 int agent_poll(agent_job *j, const char **text, double *seconds);   /* text: the output once it is not running */
+float agent_wake_seconds(const agent_job *j);   /* until the timeout, or -1 when completion will wake the window */
 void agent_cancel(agent_job *j);
-void agent_set_notify(void *window);        /* the window to wake (HWND) when a job ends, so the UI need not poll often */
+void agent_set_notify(void *window);        /* the window to wake (HWND) when a job ends, so the UI can sleep until the timeout */
 void agent_free(agent_job *j);               /* cancels, kills the process and joins the thread */
 
 /* Names. */

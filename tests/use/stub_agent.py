@@ -36,7 +36,9 @@ out = []
 about = 'About lines for the files' in prompt   # About lines: one line per file, in the same answer shape
 for i, (name, snip) in enumerate(files):
     if about:
-        out.append({'old': name, 'new': ('خلاصه گزارش فروش' if re.search(r'[؀-ۿ]', snip) else 'Notes about ' + name)})
+        line = ('Inspection notes with warehouse measurements, safety signs and access routes for the next visit.'
+                if mode == 'long-about' else 'خلاصه گزارش فروش' if re.search(r'[؀-ۿ]', snip) else 'Notes about ' + name)
+        out.append({'old': name, 'new': line})
         continue
 
     stem, dot, ext = name.rpartition('.')

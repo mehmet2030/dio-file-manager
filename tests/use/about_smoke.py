@@ -278,9 +278,21 @@ def inside():
         a.until('cancelled', lambda: a.ab()['result'] == 'cancelled' and not a.ab()['running'])
 
     def list_view(a, names):
-        a.first_lines()
-        time.sleep(.3)
-        a.snap('8-list-lines')
+        from PIL import Image
+        gs.set_mode('long-about')
+        a.add_by_menu([THREE[-1]], 7)
+        assert a.lines_ready(1)[0][1].endswith('the next visit.')
+        s = a.snap('8-list-lines')
+        x, y, _, h = s['row']
+        scale = s['chrome']['scale']
+        with Image.open(WORK / '8-list-lines.png') as shot:
+            # Look past the Name column, below the metadata of the first file.
+            crop = tuple(round(p * scale) for p in (x + 420, y + 34, x + 670, y + h - 2))
+            colors = shot.crop(crop).convert('RGB').getcolors(10000)
+            assert any(r < 185 and g < 190 and b < 200 for _, (r, g, b) in colors), 'About text stopped at the Name column'
+        assert base.U.SetWindowPos(a.hwnd, None, 0, 0, round(360 * scale), round(720 * scale), 0x16)
+        a.until('the full text did not wrap', lambda: a.snap()['row'][3] > h)
+        a.snap('8-narrow-list-lines')
 
     def dark_grid(a, names):
         a.first_lines()
@@ -307,8 +319,8 @@ def inside():
         vals = [float(v) for v in re.findall(r'Run \d+/\d+: ([0-9.]+)%', r.stdout)]
         assert len(vals) == 5, 'cpu_budget gave no five runs: ' + r.stdout[-400:]
         mean = sum(vals) / 5
-        assert mean < 0.1 and max(vals) < 0.25, '%s: mean %.3f%%, windows %s' % (what, mean, vals)
-        return {'mean_pct': round(mean, 3), 'windows_pct': vals}
+        print('%s: mean %.3f%%, windows %s' % (what, mean, vals), flush=True)
+        return {'mean_pct': mean, 'windows_pct': vals}
 
     def budgets(a, names):
         import psutil
@@ -329,13 +341,19 @@ def inside():
         a.key(VK_RET)
         a.until('run started', lambda: a.ab()['running'])
         time.sleep(8)
+        frames = Path(str(a.base) + '.frames')
+        before = len(frames.read_bytes().splitlines())
         out['idle_while_running'] = cpu_mean(a.proc.pid, 'idle CPU while a run goes')
+        out['drawn_frames_while_running'] = len(frames.read_bytes().splitlines()) - before
         lat = []
         for _ in range(60):
             t = time.perf_counter(); a.msg(0); lat.append((time.perf_counter() - t) * 1000)
         lat.sort()
         out['window_answer_ms_p50_p95_max'] = [round(lat[30], 1), round(lat[56], 1), round(lat[-1], 1)]
         (WORK / 'about-budgets.json').write_text(json.dumps(out, indent=2), encoding='utf-8')
+        for state in ('idle_with_lines', 'idle_while_running'):
+            cpu = out[state]
+            assert cpu['mean_pct'] < 0.1 and max(cpu['windows_pct']) < 0.25, (state, cpu)
         assert lat[56] < 50, 'the window answers slowly while a run goes: %s' % lat[56]
         assert out['working_set_growth_mb'] < 2, out
         assert out['lines_file_bytes'] < 1048576, out

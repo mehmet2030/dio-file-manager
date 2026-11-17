@@ -146,6 +146,7 @@ static bool start_run(const char *dir, const char *const *names, int n, bool sin
     G.runs++;
     if (single) { drop_job(&G.f2job); G.f2job = j; }
     else { stop_run(); G.job = j; G.t_run = 0; }
+    cui_request_redraw(A.ui);
     return true;
 }
 
@@ -438,12 +439,17 @@ static void take_batch_result(int st, const char *text) {
     cui_request_redraw(A.ui);
 }
 
+void ui_agent_deadline(const struct agent_job *job) {
+    float delay = agent_wake_seconds(job);
+    if (delay >= 0.0f) cui_request_wakeup(A.ui, delay);
+}
+
 static void poll_jobs(void) {
     if (G.job) {
         const char *text; double sec;
         int st = agent_poll(G.job, &text, &sec);
         G.t_run = sec;
-        if (st == AGENT_RUNNING) cui_request_wakeup(A.ui, 5.0f);
+        if (st == AGENT_RUNNING) ui_agent_deadline(G.job);
         else {
             if (strcmp(G.dir, A.path)) { clear_ghosts(); G.last_result = "left"; }   /* the folder was left: the answer is of no use */
             else take_batch_result(st, text);
@@ -459,7 +465,7 @@ static void poll_jobs(void) {
     if (G.f2job) {
         const char *text; double sec;
         int st = agent_poll(G.f2job, &text, &sec);
-        if (st == AGENT_RUNNING) cui_request_wakeup(A.ui, 5.0f);
+        if (st == AGENT_RUNNING) ui_agent_deadline(G.f2job);
         else {
             agent_pair p[2];
             char nn[300];

@@ -1,12 +1,14 @@
-/* About lines: the agent reads the files of a folder and writes one line about each; the lines show grey under (grid) or after
-   (list) each name, never inside the user's folders (they live in aboutlines.c's file under AppData, keyed to name, size and
+/* About lines: the agent reads the files of a folder and writes one line about each; the lines show grey under (grid) or beneath the Details columns for
+   each file, never inside the user's folders (they live in aboutlines.c's file under AppData, keyed to name, size and
    modified time). The agent only reads (agent.c). The offer and the run share the bar of Ghost names (ui_ghost.c): same
    agent choice, same chip to change it. */
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ui.h"
+#include "cui_internal.h"
 #include "agent.h"
 #include "aboutlines.h"
 
@@ -27,6 +29,7 @@ static struct {
     /* what the folder on screen has: names sorted for a binary search; the text belongs to aboutlines.c */
     const void *c_list; char c_path[FS_PATH_MAX]; int c_vis, cn, ccap; unsigned c_gen;   /* c_gen: the navigation number (a quick F5 can reuse the list's address) */
     struct { const char *name, *text; } *c;
+    float list_width, list_size, list_height;
 } G;   /* all zero: it stays out of the exe file */
 
 static void toast_info(const char *t, const char *d) { cui_toast(A.ui, t, .description = d, .duration = 6); }
@@ -39,7 +42,7 @@ static int cmp_c(const void *a, const void *b) { return _stricmp(((const char *c
 static void refresh(void) {
     if (!folder_ready()) { G.cn = 0; G.c_list = NULL; return; }
     if (!G.stale && G.c_list == A.list && G.c_vis == A.vis_n && G.c_gen == (unsigned)A.nav_gen && !strcmp(G.c_path, A.path)) return;
-    G.stale = false; G.c_list = A.list; G.c_gen = (unsigned)A.nav_gen; G.c_vis = A.vis_n; G.cn = 0;
+    G.stale = false; G.c_list = A.list; G.c_gen = (unsigned)A.nav_gen; G.c_vis = A.vis_n; G.cn = 0; G.list_width = 0;
     snprintf(G.c_path, sizeof G.c_path, "%s", A.path);
     if (al_off()) return;
     for (int i = 0; i < A.vis_n; i++) {
@@ -71,6 +74,23 @@ const char *ui_about_for(const char *name) {
 
 bool ui_about_active(void) { refresh(); return G.cn > 0; }
 
+float ui_about_list_height(float width) {
+    if (!ui_about_active()) return 0;
+    cui_ctx *ui = A.ui;
+    float size = cui__fs(ui, cui_theme_get(ui)->text_body);
+    if (G.list_width != width || G.list_size != size) {
+        int lines = 1;
+        for (int i = 0; i < G.cn; i++) {
+            const char *text = G.c[i].text;
+            int n = cui__text_wrap(ui, CUI_FONT_BODY, size, text, (int)strlen(text), width + 0.5f, NULL, 0);
+            if (n > lines) lines = n;
+        }
+        G.list_width = width; G.list_size = size;
+        G.list_height = ceilf(lines * size * 1.3f) + 4;
+    }
+    return G.list_height;
+}
+
 /* ---- the run: files in batches of 30, one agent process after the other ---- */
 
 static bool start_batch(void) {
@@ -92,6 +112,7 @@ static bool start_batch(void) {
     free(prompt);
     if (!G.job) return false;
     G.batch_n = n; G.runs++;
+    cui_request_redraw(A.ui);
     return true;
 }
 
@@ -131,9 +152,9 @@ void ui_about_poll(void) {
     if (strcmp(G.seen, A.path) || A.loc != LOC_FOLDER) { snprintf(G.seen, sizeof G.seen, "%s", A.path); G.opens = 0; G.offer = false; }
     if (G.clear_toast && cui_toast_action_clicked(A.ui, G.clear_toast - 1)) { G.clear_toast = 0; al_restore_dir(G.clear_dir); G.stale = true; }
     if (!G.job) return;
-    const char *text; double sec;
-    int st = agent_poll(G.job, &text, &sec);
-    if (st == AGENT_RUNNING) { cui_request_wakeup(A.ui, 5.0f); return; }
+    const char *text;
+    int st = agent_poll(G.job, &text, NULL);
+    if (st == AGENT_RUNNING) { ui_agent_deadline(G.job); return; }
     if (st == AGENT_DONE) {
         agent_pair *p = malloc(sizeof *p * AB_BATCH);
         int np = p ? agent_parse_names(text, p, AB_BATCH) : 0;

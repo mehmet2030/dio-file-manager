@@ -166,6 +166,8 @@ void act_frame(void);                       /* inside the content stack: popover
 void act_list_ready(void);
 void act_rename_edit(const char *old_name, const char *suggestion);   /* the rename box opens on a suggested name (a click on a grey name) */
 /* ui_ghost.c: agent names */
+struct agent_job;
+void ui_agent_deadline(const struct agent_job *job);
 void ui_ghost_frame(void);                  /* inside the content stack: the bar, the picker, runs, accept, undo */
 void ui_ghost_keys(void);                   /* Ctrl+Shift+R, Tab, Esc, Ctrl+Z */
 void ui_ghost_why(void);                    /* Why is this here? for the one selected item (the "?" key, the item menu, the offer) */
@@ -187,6 +189,7 @@ void ui_ghost_drop(void);                  /* drops suggested names that wait fo
 void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a choice, after() starts (Suggest names when NULL) */
 /* ui_about.c: About lines (one grey line under each name, written by the agent, kept in the app's own file) */
 const char *ui_about_for(const char *name);   /* the line of this file in the folder on screen, or NULL */
+float ui_about_list_height(float width);     /* wrapped About text plus bottom padding in Details rows */
 bool ui_about_active(void);                 /* lines are on screen: the grid cells are a line taller */
 void ui_about_menu_start(void);             /* the item menu: the selected files only */
 void ui_about_start(void);                  /* the selected files, or every file of the folder, that have no line yet */

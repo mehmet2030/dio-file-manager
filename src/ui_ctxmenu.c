@@ -355,7 +355,7 @@ void ui_band_cancel(void) {
 }
 
 static cui_rect band_item(int i, float width) {
-    if (A.zoom == Z_DETAILS) return (cui_rect){0, 40 + i * 36.0f, width, 36};
+    if (A.zoom == Z_DETAILS) return (cui_rect){0, 40 + i * A.cell_h, width, A.cell_h};
     if (A.zoom == Z_LIST) return (cui_rect){(i / A.column_rows) * 240.0f, 16 + (i % A.column_rows) * 32.0f, 240, 32};
     return ui_grid_item_rect(i, width);   /* where the item is drawn now, also while it glides */
 }

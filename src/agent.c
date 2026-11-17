@@ -359,13 +359,19 @@ agent_job *agent_start(const char *prompt, const char *workdir, unsigned timeout
 
 int agent_poll(agent_job *j, const char **text, double *seconds) {
     LONG s = j->state;
-    if (s == AGENT_RUNNING && j->timeout_ms && GetTickCount() - j->t0 > j->timeout_ms && !j->timeout) {
+    if (s == AGENT_RUNNING && j->timeout_ms && GetTickCount() - j->t0 >= j->timeout_ms && !j->timeout) {
         InterlockedExchange(&j->timeout, 1);
         if (j->jobobj) TerminateJobObject(j->jobobj, 1);
     }
     if (seconds) *seconds = ((s == AGENT_RUNNING ? GetTickCount() : j->t1) - j->t0) / 1000.0;
     if (text) *text = s == AGENT_RUNNING ? "" : (j->out ? j->out : "");
     return (int)s;
+}
+
+float agent_wake_seconds(const agent_job *j) {
+    if (!j->timeout_ms || j->timeout || j->cancel) return -1.0f;
+    DWORD elapsed = GetTickCount() - j->t0;
+    return elapsed < j->timeout_ms ? (j->timeout_ms - elapsed) / 1000.0f : 0.0f;
 }
 
 void agent_cancel(agent_job *j) {
