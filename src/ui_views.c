@@ -199,10 +199,11 @@ void views_frame(void) {
         if (A.loc == LOC_TRASH) app_reload();
     }
     if (views_task_busy()) cui_request_wakeup(ui, 0.05f);
-    if (cui_time(ui) - A.trash_check_t > 2.0) {
+    /* The external Trash badge can wait 30 s; our own Trash jobs invalidate it above. */
+    if (cui_time(ui) - A.trash_check_t > 30.0) {
         A.trash_n = (int)views_trash_count();
         A.trash_check_t = cui_time(ui);
-        cui_request_wakeup(ui, 2.5f);
+        cui_request_wakeup(ui, 30.5f);
     }
     if (views_trash_count_poll(&A.trash_n)) cui_request_wakeup(ui, 0.05f);
     if (V.delete_open) {
