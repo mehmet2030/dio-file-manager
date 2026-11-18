@@ -325,7 +325,7 @@ bool ctxmenu_submenu_begin(cui_ctx *ui, const char *label) {
     if (cui_key_pressed(ui, CUI_KEY_LEFT)) { cui__popup_set(ui, child, false); ui->kpressed[CUI_KEY_LEFT] = 0; }
     cui_popup *p = cui__popup_get(ui, parent, false);
     if (!p || !p->open) cui__popup_set(ui, child, false);
-    return cui__popup_begin(ui, child, row, CUI_PLACE_RIGHT_START, 248, 8, 0, true);
+    return cui__popup_begin(ui, child, row, CUI_PLACE_RIGHT_START, 0, 8, 0, true);
 }
 
 bool ctxmenu_is_open(cui_ctx *ui) {
