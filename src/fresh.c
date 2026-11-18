@@ -162,17 +162,24 @@ static int cmp_rec(const void *pa, const void *pb) {
     return a->t < b->t ? -1 : a->t > b->t;
 }
 
-static void gadd_mem(grp *g, uint32_t idx) {
-    if (g->mn == g->mcap) { g->mcap = g->mcap ? g->mcap * 2 : 16; g->mem = realloc(g->mem, g->mcap * sizeof *g->mem); }
+static bool gadd_mem(grp *g, uint32_t idx) {
+    if (g->mn == g->mcap) {
+        uint32_t cap = g->mcap ? g->mcap * 2 : 16;
+        uint32_t *p = realloc(g->mem, cap * sizeof *p);
+        if (!p) return false;
+        g->mem = p; g->mcap = cap;
+    }
     g->mem[g->mn++] = idx;
+    return true;
 }
 
-static void gmerge(grp *into, grp *from, bool mem) {
+static bool gmerge(grp *into, grp *from, bool mem) {
+    if (mem) for (uint32_t i = 0; i < from->mn; i++) if (!gadd_mem(into, from->mem[i])) return false;
     if (from->start < into->start) into->start = from->start;
     if (from->end > into->end) into->end = from->end;
     into->bytes += from->bytes; into->count += from->count;
-    if (mem) for (uint32_t i = 0; i < from->mn; i++) gadd_mem(into, from->mem[i]);
-    free(from->mem); from->mem = NULL; from->mn = 0;
+    free(from->mem); from->mem = NULL; from->mn = from->mcap = from->count = 0;
+    return true;
 }
 
 static uint32_t parent_len(const char *f, uint32_t fl) {   /* the length of the folder above, 0 at a drive's top */
@@ -213,6 +220,7 @@ static grp *build_groups(int *out_n, bool mem, uint32_t **order_out) {
     qsort(ord, n, sizeof *ord, cmp_rec);
     grp *g = calloc(n + 1, sizeof *g);
     int gn = 0;
+    if (!g) { free(ord); return NULL; }
     for (uint32_t i = 0; i < n; i++) {
         rec *r = &R[ord[i]];
         grp *c = gn ? &g[gn - 1] : NULL;
@@ -223,17 +231,19 @@ static grp *build_groups(int *out_n, bool mem, uint32_t **order_out) {
         }
         if (r->t > c->end) c->end = r->t;
         c->count++; c->bytes += r->size;
-        if (mem) gadd_mem(c, ord[i]);
+        if (mem && !gadd_mem(c, ord[i])) goto fail;
     }
     /* siblings that filled at the same time become one group in their parent folder (repeated, so it climbs) */
     for (int pass = 0; pass < 12 && gn > 1 && gn <= MAX_GROUPS_MERGE; pass++) {
         bool changed = false;
         uint32_t *idx = malloc((size_t)gn * sizeof *idx);
+        if (!idx) goto fail;
         for (int i = 0; i < gn; i++) idx[i] = (uint32_t)i;
         cmp_base = g;
         qsort(idx, (size_t)gn, sizeof *idx, cmp_sib);
         for (int i = 0; i < gn;) {
             grp *a = &g[idx[i]];
+            if (!a->count) { i++; continue; }   /* a parent may already have absorbed this indexed group */
             uint32_t pl = parent_len(a->folder, a->flen);
             int j = i;
             while (j < gn && parent_len(g[idx[j]].folder, g[idx[j]].flen) == pl && ci_cmp(g[idx[j]].folder, pl, a->folder, pl) == 0) j++;
@@ -242,17 +252,26 @@ static grp *build_groups(int *out_n, bool mem, uint32_t **order_out) {
                 int k = i;
                 while (k < j) {
                     grp *base = &g[idx[k]];
+                    if (!base->count) { k++; continue; }
                     uint64_t end = base->end;
-                    int m = k + 1;
-                    while (m < j && g[idx[m]].start <= end + (uint64_t)MERGE_GAP_S * FT_SEC) { if (g[idx[m]].end > end) end = g[idx[m]].end; m++; }
-                    if (m - k >= 2) {
+                    int m = k + 1, live = 1;
+                    while (m < j) {
+                        grp *o = &g[idx[m]];
+                        if (o->count) {
+                            if (o->start > end + (uint64_t)MERGE_GAP_S * FT_SEC) break;
+                            if (o->end > end) end = o->end;
+                            live++;
+                        }
+                        m++;
+                    }
+                    if (live >= 2) {
                         base->flen = pl;   /* the parent folder (same string, shorter) */
-                        for (int q = k + 1; q < m; q++) gmerge(base, &g[idx[q]], mem), g[idx[q]].count = 0;
+                        for (int q = k + 1; q < m; q++) if (g[idx[q]].count && !gmerge(base, &g[idx[q]], mem)) { free(idx); goto fail; }
                         for (int q = 0; q < gn; q++) {   /* the parent's own group, when its times meet */
                             grp *o = &g[q];
                             if (o != base && o->count && o->flen >= pl && (o->flen == pl || o->folder[pl] == '\\') && ci_cmp(o->folder, pl, base->folder, pl) == 0 &&
                                 o->start <= base->end + (uint64_t)MERGE_GAP_S * FT_SEC && base->start <= o->end + (uint64_t)MERGE_GAP_S * FT_SEC) {
-                                gmerge(base, o, mem); o->count = 0;
+                                if (!gmerge(base, o, mem)) { free(idx); goto fail; }
                             }
                         }
                         changed = true;
@@ -275,7 +294,7 @@ static grp *build_groups(int *out_n, bool mem, uint32_t **order_out) {
                 if (ci_cmp(c->folder, c->flen, o->folder, c->flen) || is_profile(c->folder, c->flen)) continue;
                 best = c;
             }
-            if (best) { gmerge(best, o, mem); o->count = 0; changed = true; }
+            if (best) { if (!gmerge(best, o, mem)) goto fail; changed = true; }
         }
         int w = 0;
         for (int i = 0; i < gn; i++) if (g[i].count) { if (w != i) g[w] = g[i]; w++; } else free(g[i].mem);
@@ -286,6 +305,10 @@ static grp *build_groups(int *out_n, bool mem, uint32_t **order_out) {
     *out_n = gn;
     if (order_out) *order_out = ord; else free(ord);
     return g;
+fail:
+    for (int i = 0; i < gn; i++) free(g[i].mem);
+    free(g); free(ord);
+    return NULL;
 }
 
 static void free_groups(grp *g, int n) { for (int i = 0; i < n; i++) free(g[i].mem); free(g); }

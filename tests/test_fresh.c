@@ -2,7 +2,15 @@
  * an unzipped folder with a subfolder is one group, a quiet gap splits a group, sibling folders filled together join their
  * parent (and keep climbing) but never a drive root or the profile folder, the noise rules hide the system's own folders and
  * only the system's temp folders (a project's `tmp` shows), and a Persian folder name groups like any other. */
+#include <stdlib.h>
+static int fail_member_alloc;
+static void *member_realloc(void *p, size_t n) {
+    if (fail_member_alloc && !--fail_member_alloc) return NULL;
+    return realloc(p, n);
+}
+#define realloc member_realloc
 #include "../src/fresh.c"
+#undef realloc
 
 int fs_w_to_u8(const wchar_t *w, char *s, int cap) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, s, cap, NULL, NULL);
@@ -74,12 +82,70 @@ static bool ends_with(const char *s, const char *tail) { size_t a = strlen(s), b
 
 #define WITH_GROUPS(g, n) int n = 0; grp *g = build_groups(&n, false, NULL)
 
+static void storage_checks(void) {
+    grp into = { 0 }, from = { 0 };
+    gadd_mem(&into, 1); gadd_mem(&from, 2);
+    gmerge(&into, &from, true);
+    CHECK(!from.mem && !from.mn && !from.mcap, "merged source storage must be empty");
+    __try {
+        gadd_mem(&from, 3);
+        CHECK(from.mn == 1 && from.mem[0] == 3, "reuse a merged source");
+    } __except(EXCEPTION_EXECUTE_HANDLER) { CHECK(false, "reuse raised %08lx", GetExceptionCode()); }
+    free(into.mem); free(from.mem);
+
+    /* A parent absorbs descendants still present later in the same sibling index. */
+    feed("E:\\merge\\a", 1, 1000); feed("E:\\merge\\b", 1, 1000);
+    feed("E:\\merge\\deep\\a", 1, 1050); feed("E:\\merge\\deep\\b", 1, 1020);
+    __try {
+        int n = 0; grp *g = build_groups(&n, true, NULL);
+        CHECK(n == 1 && g[0].count == 4 && g[0].mn == 4, "each of four members belongs once");
+        if (n == 1 && g[0].mn == 4) {
+            unsigned seen = 0;
+            for (uint32_t i = 0; i < 4; i++) seen |= 1u << g[0].mem[i];
+            CHECK(seen == 15, "all four record indices survived");
+        }
+        free_groups(g, n);
+    } __except(EXCEPTION_EXECUTE_HANDLER) { CHECK(false, "sibling index raised %08lx", GetExceptionCode()); }
+    reset();
+
+    grp growing = { 0 };
+    for (uint32_t i = 0; i < 16; i++) gadd_mem(&growing, i);
+    uint32_t *original = growing.mem;
+    fail_member_alloc = 1;
+    __try {
+        gadd_mem(&growing, 16);
+        CHECK(growing.mem == original && growing.mn == 16 && growing.mcap == 16,
+              "failed growth preserves the old buffer and length");
+    } __except(EXCEPTION_EXECUTE_HANDLER) { CHECK(false, "allocation failure raised %08lx", GetExceptionCode()); }
+    free(original);
+
+    feed("E:\\allocation", 1, 1000);
+    fail_member_alloc = 1;
+    __try {
+        int n = 99; grp *g = build_groups(&n, true, NULL);
+        CHECK(!g && n == 0, "failed member allocation returns no partial groups");
+        free_groups(g, n);
+    } __except(EXCEPTION_EXECUTE_HANDLER) { CHECK(false, "group allocation raised %08lx", GetExceptionCode()); }
+    reset();
+
+    feed("E:\\mergealloc\\a", 16, 1000); feed("E:\\mergealloc\\b", 16, 1000);
+    fail_member_alloc = 3;   /* both groups exist; growing the merge destination fails */
+    __try {
+        int n = 99; grp *g = build_groups(&n, true, NULL);
+        CHECK(!g && n == 0, "failed merge allocation returns no partial groups");
+        free_groups(g, n);
+    } __except(EXCEPTION_EXECUTE_HANDLER) { CHECK(false, "merge allocation raised %08lx", GetExceptionCode()); }
+    reset();
+}
+
 int main(void) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     _wputenv_s(L"TEMP", L"C:\\Users\\Omid\\AppData\\Local\\Temp");
     _wputenv_s(L"TMP", L"E:\\scratch\\tmp");
     load_temp();
     wcscpy_s(g_profile, 260, L"C:\\Users\\Omid");
     fresh_test_feed("E:\\warm\\up.txt", 1, 1); reset();   /* the table exists now */
+    storage_checks();
 
     /* an unzipped folder with a subfolder: one group of 31, not 30 and 1 */
     feed("E:\\dl\\pack", 30, 1000); feed("E:\\dl\\pack\\sub", 1, 1002);
