@@ -2,7 +2,7 @@
 The stand-in (stub_agent.py) answers "About lines for the files ..." prompts with "Notes about <name>" (a Persian line for a Persian text).
 Fixture and helpers come from ghost_smoke.py. Lines live in the sandbox APPDATA (dio-file-manager/aboutlines.txt), never in the folder.
 Run from the repo:  python tests/use/about_smoke.py   (DFM_EXE, DFM_USE_WORK as in input_smoke.py; USE_ONLY=<prefix> runs one check;
-DFM_BUDGET=1 adds the budget check, about 3 minutes)"""
+DFM_BUDGET=1 adds the Grid and wrapped Details budget checks)"""
 import json
 import os
 from pathlib import Path
@@ -41,7 +41,7 @@ class Ab(base.App):
         i = s['names'].index(name)
         x, y, w, h = s['row']
         if self.view == 'list':
-            return x + 80, y + (i - s['first']) * h + h / 2
+            return x + 80, y + sum(s['details_rows'][:i - s['first']]) + 18
         return self.cell_xy(i)
 
     def select_all(self):
@@ -58,16 +58,26 @@ class Ab(base.App):
             self.click(*self.row_xy(n))
             self.key(VK_RET)
 
-    def add_by_menu(self, names, downs):
-        """Select `names` (Ctrl click), right click the last one, walk the item menu with Down (disabled rows are skipped).
-        Disabled rows count: Open, Open With, Cut, Copy, Rename, Suggest names, Add About Lines = 7 presses, one file or several."""
+    def select_names(self, names):
         for i, n in enumerate(names):
             x, y = self.row_xy(n)
             self.click(x, y, (17,) if i else ())
-        self.rclick(*self.row_xy(names[-1]))
+
+    def open_item_menu(self, names):
+        self.select_names(names)
+        item = self.row_xy(names[-1])
+        self.rclick(*item)
         self.until('the item menu did not open', lambda: self.snap()['ctx'], 3)
+        return item
+
+    def highlight_menu_row(self, downs):
         for _ in range(downs):
             self.key(VK_DOWN)
+
+    def add_by_menu(self, names, downs):
+        """Select the files, then use Down to highlight Add About Lines (seven presses)."""
+        self.open_item_menu(names)
+        self.highlight_menu_row(downs)
         self.key(VK_RET)
 
     def lines_ready(self, n, seconds=20):
@@ -278,9 +288,39 @@ def inside():
         a.until('cancelled', lambda: a.ab()['result'] == 'cancelled' and not a.ab()['running'])
 
     def list_view(a, names):
-        a.first_lines()
-        time.sleep(.3)
-        a.snap('8-list-lines')
+        from PIL import Image, ImageChops
+        gs.set_mode('long-about')
+        a.add_by_menu([THREE[-1]], 7)
+        assert a.lines_ready(1)[0][1].endswith('the next visit.')
+        s = a.snap('8-list-lines')
+        x, y, _, _ = s['row']
+        i = s['names'].index(THREE[-1]) - s['first']
+        y += sum(s['details_rows'][:i])
+        h = s['details_rows'][i]
+        scale = s['chrome']['scale']
+        with Image.open(WORK / '8-list-lines.png') as shot:
+            # Look past the Name column, below the metadata of the first file.
+            crop = tuple(round(p * scale) for p in (x + 420, y + 36, x + 670, y + h - 2))
+            colors = shot.crop(crop).convert('RGB').getcolors(10000)
+            assert any(r < 185 and g < 190 and b < 200 for _, (r, g, b) in colors), 'About text stopped at the Name column'
+        assert base.U.SetWindowPos(a.hwnd, None, 0, 0, round(360 * scale), round(720 * scale), 0x16)
+        a.until('the full text did not wrap', lambda: a.snap()['details_rows'][i] > h)
+        narrow = a.snap('8-narrow-list-lines')
+        assert all(height == 36 for j, height in enumerate(narrow['details_rows']) if j != i)
+        x, y, _, _ = narrow['row']
+        y += sum(narrow['details_rows'][:i])
+        a.msg(0x200, 0, a.point(x + 80, y + 18))
+        for _ in range(4):
+            a.msg(0x20E, 120 << 16)
+            time.sleep(.04)
+        a.until('Details did not scroll right', lambda: a.snap()['row'][0] < x - 45)
+        a.snap('8-narrow-list-lines-scrolled')
+        ink = tuple(round(p * scale) for p in (x + 35, y + 36, x + 145, y + 55))
+        with Image.open(WORK / '8-narrow-list-lines.png') as before, Image.open(WORK / '8-narrow-list-lines-scrolled.png') as after:
+            assert ImageChops.difference(before.crop(ink).convert('RGB'), after.crop(ink).convert('RGB')).getbbox() is None, 'the description moved with the columns'
+        next_name = narrow['names'][i + narrow['first'] + 1]
+        a.click(x + 80, y + narrow['details_rows'][i] + 18)
+        assert a.snap()['selection'] == [next_name], 'the plain row below the wrapped text was not selectable'
 
     def dark_grid(a, names):
         a.first_lines()
@@ -307,16 +347,43 @@ def inside():
         vals = [float(v) for v in re.findall(r'Run \d+/\d+: ([0-9.]+)%', r.stdout)]
         assert len(vals) == 5, 'cpu_budget gave no five runs: ' + r.stdout[-400:]
         mean = sum(vals) / 5
-        assert mean < 0.1 and max(vals) < 0.25, '%s: mean %.3f%%, windows %s' % (what, mean, vals)
-        return {'mean_pct': round(mean, 3), 'windows_pct': vals}
+        print('%s: mean %.3f%%, windows %s' % (what, mean, vals), flush=True)
+        return {'mean_pct': mean, 'windows_pct': vals}
+
+    def working_set_growth(a):
+        import psutil
+        process = psutil.Process(a.proc.pid)
+        # Warm the ordinary menu and screenshot machinery without calling the agent.
+        item = a.open_item_menu(THREE)
+        a.highlight_menu_row(7)
+        a.key(VK_ESC)
+        if a.view == 'list':
+            a.select_names(THREE)  # Escape also clears the focused Details grid's selection.
+            assert set(a.snap()['selection']) == set(THREE)
+        time.sleep(10)
+        rss0 = process.memory_info().rss
+        a.rclick(*item)
+        a.highlight_menu_row(7)
+        a.key(VK_RET)
+        # Taking a test screenshot here would fault renderer pages into the working set.
+        a.until('About lines were not saved', LINES.is_file, 20)
+        time.sleep(10)   # the "lines added" notice fades in 6 s: idle starts after it
+        growth = round((process.memory_info().rss - rss0) / 1048576, 2)
+        assert len(LINES.read_bytes().splitlines()) == 3, 'the agent did not save three About lines'
+        return growth
+
+    def details_memory(a, names):
+        gs.set_mode('long-about')
+        scale = a.snap()['chrome']['scale']
+        assert base.U.SetWindowPos(a.hwnd, None, 0, 0, round(360 * scale), round(720 * scale), 0x16)
+        a.until('Details did not resize', lambda: a.snap()['content_w'] < 400)
+        growth = working_set_growth(a)
+        print(f'Wrapped Details working-set growth: {growth:.2f} MiB', flush=True)
+        assert growth < 2, growth
+        assert max(a.snap()['details_rows']) > 60, 'the About text did not wrap'
 
     def budgets(a, names):
-        import psutil
-        out = {}
-        rss0 = psutil.Process(a.proc.pid).memory_info().rss
-        a.first_lines()
-        time.sleep(10)   # the "lines added" notice fades in 6 s: idle starts after it
-        out['working_set_growth_mb'] = round((psutil.Process(a.proc.pid).memory_info().rss - rss0) / 1048576, 2)
+        out = {'working_set_growth_mb': working_set_growth(a)}
         out['lines_file_bytes'] = LINES.stat().st_size
         out['idle_with_lines'] = cpu_mean(a.proc.pid, 'idle CPU with lines on screen')
         gs.set_mode('slow')
@@ -329,13 +396,19 @@ def inside():
         a.key(VK_RET)
         a.until('run started', lambda: a.ab()['running'])
         time.sleep(8)
+        frames = Path(str(a.base) + '.frames')
+        before = len(frames.read_bytes().splitlines())
         out['idle_while_running'] = cpu_mean(a.proc.pid, 'idle CPU while a run goes')
+        out['drawn_frames_while_running'] = len(frames.read_bytes().splitlines()) - before
         lat = []
         for _ in range(60):
             t = time.perf_counter(); a.msg(0); lat.append((time.perf_counter() - t) * 1000)
         lat.sort()
         out['window_answer_ms_p50_p95_max'] = [round(lat[30], 1), round(lat[56], 1), round(lat[-1], 1)]
         (WORK / 'about-budgets.json').write_text(json.dumps(out, indent=2), encoding='utf-8')
+        for state in ('idle_with_lines', 'idle_while_running'):
+            cpu = out[state]
+            assert cpu['mean_pct'] < 0.1 and max(cpu['windows_pct']) < 0.25, (state, cpu)
         assert lat[56] < 50, 'the window answers slowly while a run goes: %s' % lat[56]
         assert out['working_set_growth_mb'] < 2, out
         assert out['lines_file_bytes'] < 1048576, out
@@ -358,6 +431,8 @@ def inside():
     check('17-suggestions-waiting', suggestions_waiting)
     if os.environ.get('DFM_BUDGET') or (os.environ.get('USE_ONLY') or '').startswith('15'):
         check('15-budgets', budgets)
+    if os.environ.get('DFM_BUDGET') or (os.environ.get('USE_ONLY') or '').startswith('18'):
+        check('18-details-memory', details_memory, view='list')
     (WORK / 'about-results.json').write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding='utf-8')
     return int(any(r['result'] != 'passed' for r in results))
 

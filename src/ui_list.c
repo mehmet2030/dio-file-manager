@@ -5,8 +5,14 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
+#include "cui_internal.h"
 
 enum { C_NAME, C_LOC, C_SIZE, C_TIME, C_TYPE, C_STAR };
+enum { DETAILS_ROW_H = 36 };
+
+/* The standard CUI grid with optional document offsets from cui-grid-offsets.patch. */
+CUI_API bool dfm_data_grid_begin(cui_ctx *ui, const char *id, const cui_grid_column *cols, int ncols, int nrows,
+                                 int *first, int *last, const cui_grid_opts *o, float (*offset)(int));
 
 typedef struct colset { cui_grid_column cols[6]; int kind[6]; int n; } colset;
 
@@ -124,9 +130,18 @@ static void fresh_location(cui_ctx *ui, int row, bool hovered, const char *path)
     ui_location_tooltip(ui, 0x7C300000u + (cui_id)row, cut && hot ? path : NULL, cell);
 }
 
+static float about_width(void) { return fmaxf(1.0f, A.content_w - 52.0f); }
+
+bool ui_list_prepare_rows(void) { return ui_about_list_prepare(about_width()); }
+
+float ui_list_row_y(int row) { return DETAILS_ROW_H * (float)row + ui_about_list_extra_before(row); }
+
 void ui_list_view(void) {
     cui_ctx *ui = A.ui;
-    A.cols = 1; A.cell_h = 36;
+    float old_y = ui_list_row_y(A.first_row);
+    bool about_rows = ui_list_prepare_rows();
+    float about_w = about_width();
+    A.cols = 1; A.cell_h = DETAILS_ROW_H;
     colset cs;
     columns_for(&cs);
     const char *id = ui_list_id();
@@ -144,14 +159,25 @@ void ui_list_view(void) {
     star_hot_prev = star_hot_now; star_hot_now = false;
     bool reset = A.reset_scroll;   /* a new listing starts at the top: the rows built last are not the ones in view */
     if (reset) { ui_list_scroll_to("list", 0); A.reset_scroll = false; }
+    else {
+        float delta = ui_list_row_y(A.first_row) - old_y;
+        if (delta) {
+            float y, ty, view_h;
+            ui_scroll_get("list", &y, &ty, &view_h);
+            ui_scroll_jump("list", y + delta);
+        }
+    }
     if (A.reveal1) {   /* an item chosen by a program: in view, centred when it is off screen */
         int idx = A.reveal1 - 1;
         A.reveal1 = 0;
         float view_h = A.content_h > 50 ? A.content_h : 400;
-        if (reset || idx < A.first_row || idx >= A.last_row - 1) ui_list_scroll_to("list", (float)idx * 36.0f - (view_h - 40.0f - 36.0f) / 2);
+        if (reset || idx < A.first_row || idx >= A.last_row - 1)
+            ui_list_scroll_to("list", (ui_list_row_y(idx) + ui_list_row_y(idx + 1) - view_h + 40.0f) / 2);
     }
-    if (cui_data_grid_begin(ui, id, cs.cols, cs.n, A.vis_n, &first, &last, .row_height = 36, .selected = A.sel,
-                            .hide_checkboxes = true, .sort = &sort, .cursor = &A.cursor, .anchor = &A.anchor)) {
+    cui_grid_opts options = { .row_height = DETAILS_ROW_H, .selected = A.sel, .hide_checkboxes = true,
+                              .sort = &sort, .cursor = &A.cursor, .anchor = &A.anchor };
+    if (dfm_data_grid_begin(ui, id, cs.cols, cs.n, A.vis_n, &first, &last, &options, about_rows ? ui_list_row_y : NULL)) {
+        float scroll_x = ui->nodes[ui->nodes[cui__current(ui)].parent].scroll_x;
         A.first_row = first; A.last_row = last;
         A.hover = -1;   /* this frame's rows set it; a hover left from an earlier frame would send a background drop into that folder */
         ui_band_begin();
@@ -172,6 +198,17 @@ void ui_list_view(void) {
             cui_rect row_r = ctxmenu_row_rect(ui);
             if (r == first) A.first_rect = row_r;
             if (row_hot && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT)) { if (!A.sel[r]) app_select_only(r); A.cursor = r; A.ctx_item = true; }
+            const char *name = app_item_name(r);
+            const char *gh = ui_ghost_for(name), *ab = gh ? NULL : ui_about_for(r);
+            if (ab) {
+                float about_h = ui_about_list_extra_before(r + 1) - ui_about_list_extra_before(r);
+                ui->nodes[cui__current(ui)].pad[2] = about_h;
+                /* The description spans the visible row below its aligned metadata. */
+                int n = cui__absolute(ui, 0, 36 + scroll_x, DETAILS_ROW_H, about_w, about_h);
+                cui__open(ui, n);
+                cui_text(ui, ab, .width = CUI_FILL, .line_height = 1.3f, .color = CUI_COLOR_TEXT_SECONDARY);
+                cui__close(ui);
+            }
             for (int c = 0; c < cs.n; c++) {
                 char buf[FS_PATH_MAX];
                 switch (cs.kind[c]) {
@@ -181,20 +218,18 @@ void ui_list_view(void) {
                     ui_set_dim(e->flags & FS_INCOMING);
                     cui_icon(ui, ui_kind_icon(e->kind), 16, ui_dimmed(ui, ui_icon_ink(ui, ui_kind_color(e->kind), 4.5f)));
                     {
-                        const char *gh = ui_ghost_for(app_item_name(r)), *ab = gh ? NULL : ui_about_for(app_item_name(r));
-                        if (!gh && !ab) cui_text(ui, app_item_name(r), .nowrap = true, .width = CUI_FILL, .color = ui_dimmed(ui, CUI_COLOR_FOREGROUND));
+                        if (!gh) cui_text(ui, name, .nowrap = true, .width = CUI_FILL, .color = ui_dimmed(ui, CUI_COLOR_FOREGROUND));
                         else {   /* the grey suggestion follows the name; a click on it edits it */
-                            cui_text(ui, app_item_name(r), .nowrap = true, .color = ui_dimmed(ui, CUI_COLOR_FOREGROUND));
-                            cui_text(ui, gh ? gh : ab, .nowrap = true, .width = CUI_FILL, .color = ab ? cui_color_of(ui, CUI_COLOR_TEXT_MUTED) : cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f));
-                            if (gh) ui_ghost_hit(gh, cui_last_rect(ui));
+                            cui_text(ui, name, .nowrap = true, .color = ui_dimmed(ui, CUI_COLOR_FOREGROUND));
+                            cui_text(ui, gh, .nowrap = true, .width = CUI_FILL, .color = cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f));
+                            ui_ghost_hit(gh, cui_last_rect(ui));
                         }
                     }
                     ui_set_dim(false);
                     cui_box_end(ui);
                     {   /* last frame's layout: the icon and the name text are the part of the row that is not blank */
                         cui_rect nr = cui_get_rect(ui, name_id);
-                        const char *nm = app_item_name(r);
-                        float full = 16 + 8 + ui_body_text_w(nm);
+                        float full = 16 + 8 + ui_body_text_w(name);
                         if (nr.w > 0) {
                             int s = r % SPAN_N;
                             name_span[s].row = r + 1; name_span[s].x0 = nr.x; name_span[s].x1 = nr.x + (full < nr.w ? full : nr.w);

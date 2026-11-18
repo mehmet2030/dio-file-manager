@@ -15,6 +15,15 @@ if pid_file:
     open(pid_file + '.prompt', 'wb').write(prompt.encode('utf-8'))
 mode_file = os.environ.get('DFM_STUB_MODE')
 mode = open(mode_file).read().strip() if mode_file and os.path.exists(mode_file) else 'ok'
+if prompt.startswith('The owner of this PC found'):   # Why is this here: modes why-safe (also ok), why-careful, why-keep, broken, slow
+    if mode == 'slow':
+        time.sleep(600)
+    if mode == 'broken':
+        sys.stdout.write('{"made_by":"The sample')
+        sys.exit(0)
+    verdict = 'keep' if mode == 'why-keep' else 'careful' if mode == 'why-careful' else 'safe'
+    sys.stdout.write(json.dumps({'made_by': 'Made by the Sample build tool.', 'used': 'Nothing in this folder uses it any more.', 'trash': verdict}))
+    sys.exit(0)
 files = []   # (name, snippet)
 for m in re.finditer(r'^\d+\. (.+)\n(?:   the file starts with: (.*)\n)?', prompt, re.M):
     files.append((m.group(1), m.group(2) or ''))
@@ -27,7 +36,9 @@ out = []
 about = 'About lines for the files' in prompt   # About lines: one line per file, in the same answer shape
 for i, (name, snip) in enumerate(files):
     if about:
-        out.append({'old': name, 'new': ('خلاصه گزارش فروش' if re.search(r'[؀-ۿ]', snip) else 'Notes about ' + name)})
+        line = ('Inspection notes with warehouse measurements, safety signs and access routes for the next visit.'
+                if mode == 'long-about' else 'خلاصه گزارش فروش' if re.search(r'[؀-ۿ]', snip) else 'Notes about ' + name)
+        out.append({'old': name, 'new': line})
         continue
 
     stem, dot, ext = name.rpartition('.')

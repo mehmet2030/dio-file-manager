@@ -446,7 +446,7 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     ui_set_dim(e->flags & FS_INCOMING);
     const char *gh = ui_ghost_for(full);
     bool about = false;
-    if (!gh) { gh = ui_about_for(full); about = gh != NULL; }
+    if (!gh) { gh = ui_about_for(i); about = gh != NULL; }
     cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ r.x + icon + 20, cy - (gh ? 15 : 7) }, ui_dimmed(ui, CUI_COLOR_FOREGROUND), name, -1);
     if (gh) ghost_line(ui, gh, r.x + icon + 20, cy + 2, width, false, about);
     ui_set_dim(false);
@@ -508,7 +508,7 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
         }
         const char *gh = ui_ghost_for(name);
         bool about = false;
-        if (!gh) { gh = ui_about_for(name); about = gh != NULL; }
+        if (!gh) { gh = ui_about_for(i); about = gh != NULL; }
         if (gh) ghost_line(ui, gh, cx, ty + nl.n * LINE_H, cw - 10, true, about);
         if (lfx) ui_pop_alpha();
     } while (0);

@@ -185,6 +185,7 @@ void app_select_all(void) {
 
 void app_rebuild_view(void) {
     ui_band_cancel();
+    ui_about_invalidate();
     A.vis_n = 0;
     if (A.list && fs_list_state(A.list) == FS_DONE) {
         if (A.list->count > A.vis_cap) {
@@ -430,6 +431,7 @@ void app_resort_keep(void) {
     const char *cur = A.cursor >= 0 && A.cursor < A.vis_n ? app_item_name(A.cursor) : NULL;
     const char *anc = A.anchor >= 0 && A.anchor < A.vis_n ? app_item_name(A.anchor) : NULL;
     int old_first = A.first_row;
+    float old_top_y = ui_list_row_y(old_first);
     const char *top = old_first >= 0 && old_first < A.vis_n ? app_item_name(old_first) : NULL;   /* names live in the listing's pool: they stay put while it is sorted */
     float y = 0, ty = 0, vh = 0;
     ui_scroll_get("list", &y, &ty, &vh);
@@ -452,7 +454,10 @@ void app_resort_keep(void) {
     if (A.cursor < 0) A.cursor = first;
     if (n) app_count_selection();
     free(keep);
-    if (top_idx >= 0 && top_idx != old_first) { float ny = y + (float)(top_idx - old_first) * A.cell_h; ui_scroll_jump("list", ny < 0 ? 0 : ny); }
+    if (A.view == VIEW_LIST && top_idx >= 0) {
+        ui_list_prepare_rows();
+        ui_scroll_jump("list", y + ui_list_row_y(top_idx) - old_top_y);
+    }
 }
 
 void app_up(void) {
@@ -864,6 +869,11 @@ static void test_snapshot(const char *base) {
     }
     fprintf(f, "],\"names\":[");
     for (int i = 0; i < A.vis_n && i < 300; i++) { if (i) fputc(',', f); json_text(f, app_item_name(i)); }
+    fprintf(f, "],\"details_rows\":[");
+    if (A.view == VIEW_LIST) for (int i = A.first_row; i < A.last_row && i < A.vis_n; i++) {
+        if (i != A.first_row) fputc(',', f);
+        fprintf(f, "%.2f", ui_list_row_y(i + 1) - ui_list_row_y(i));
+    }
     fprintf(f, "],\"labels\":[");
     for (int i = 0; i < A.vis_n && i < 40; i++) {
         char ln[3][UI_NAME_BYTES];

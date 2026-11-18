@@ -468,14 +468,15 @@ Ollama); it ships none and asks for no key.
 - **F2.** On a file with a machine-made name (IMG_4821.jpg, Screenshot 2026-11-17 093012.png, a8f3c2e1.pdf, Untitled,
   download (3).pdf) F2 also asks the agent for one name and shows it as a grey line under the field with "Tab"; Tab fills it.
   A normal name (report-final.docx) never asks. F2 never opens the picker.
-- **Cost.** Nothing runs at start. Idle CPU is unchanged (0.0 to 0.1 % of one core with suggestions on screen and while a run
-  goes: a finished job wakes the window by a posted message, there is no timer). The big state sits in zero-filled memory so it is not in the exe
+- **Cost.** Nothing runs at start. CPU stays at 0.0 to 0.1 % of one core with suggestions on screen and while a run
+  goes. The window wakes at the timeout or when the job posts completion. The big state sits in zero-filled memory so it is
+  not in the exe
   file; the feature added 29.7 KB to the exe (agent.c and ui_ghost.c code, 21 KB of it).
 
 ## About lines
 
 Row 5 of the list (issue #5). The agent reads the files of a folder and writes one short line about each; the line shows grey
-under the name (grid, compact) or after it (list). It uses the same installed agent, the same bar and the same chip as Agent
+under the name (grid, compact) or below the file details (list). It uses the same installed agent, the same bar and the same chip as Agent
 names, so the choice is made once ("یه بار، هر جا خواستم عوض کنم"). Omid decided that the lines stay in the app's own
 settings and are never written as files into his folders.
 
@@ -488,8 +489,9 @@ settings and are never written as files into his folders.
   line, the bar of Ghost names shows "N files" with the button that reads the whole folder, and a close mark ("Not now", also
   Esc). Not now is remembered for that folder (the last one dismissed) until the app closes; leaving the folder hides the offer. Nothing is offered when no
   agent is installed. The first use with no agent chosen opens the picker once.
-- **Showing.** The line is muted text, one line cut with an ellipsis in the grid, the full line in the list. A suggested name
-  that waits for Accept (Agent names) is shown instead of the line; starting About lines drops such waiting suggestions.
+- **Showing.** The line is secondary text, one line cut with an ellipsis in the grid, the full text across the visible row in Details. It wraps in a narrow pane and stays
+  in place as the columns scroll sideways. Only rows that show a description grow. A suggested name that waits for Accept (Agent names) is shown instead of the line;
+  starting About lines drops such waiting suggestions.
 - **Changed files.** A line belongs to the folder, name, size and modified time. A file that changed has no line any more (it is
   simply not found); nothing is cleaned up on disk until the 3,000-entry cap drops the oldest.
 - **Off and clear.** The folder's right-click menu has "About Lines" (a check: on or off, kept in the file as `#off`) and
@@ -504,6 +506,18 @@ settings and are never written as files into his folders.
   `tests/use/about_smoke.py`): idle CPU with lines on screen, the mean of five 30 s windows under 0.1 % of one core and no
   window over 0.25 % (a single window on this busy PC can spike to 0.2 % also for the stock exe, so the mean is the fair test);
   the longest window message delay under 50 ms while a run goes; working set growth under 2 MB.
+  The shared Reading bar stays visible while the window sleeps until timeout or completion. Replacing the five-second
+  redraws reduced mean run CPU from 0.250 % to 0.062 % of one core in back-to-back runs on the same fixture
+  (58 drawn frames during the sample on 1602bc0 and zero with deadline-based wakeups).
+
+## Why is this here
+
+Omid (2026-11-17): «این ایدهٔ جالبیه واسه وقتی که فضای دیسک کم باشه». Select one file or folder you do not know; the agent chosen for Ghost names (the same single choice, the same chip and picker) says what made it, whether anything still uses it, and whether it is safe to trash.
+
+- **Asking.** The `?` key, "Why is this here?" in the item menu, or the offer: after the selection rests on one item for 4 seconds the bar shows "Why is this here?" with the chip and "Don't offer" (turns the offer off for good; kept as `why_offer=0` in `agent.txt`; the key and menu still work). The offer is also there in the disk tree (Ctrl+3), where the selection is the same.
+- **The prompt** carries what the app reads itself (date, size, the first 40 entries inside a folder, the first 30 next to the item, the start of a text file) and tells the agent to read only; the agent never deletes, moves or changes anything.
+- **The answer** is a card in the place of the bar: the verdict first and largest (Safe to trash green, Check first amber, Keep it red), then "Made by" and "Still used", one sentence each. "Move to Trash" is there for the first two (the app's own Trash move with its Undo toast) and Done. An unknown verdict reads as Check first, never Safe. A new selection or Esc closes the card and stops a run.
+- **Budgets** (checks in `tests/use/why_smoke.py`): exe growth at most 20,000 bytes and the exe under 819,200; idle CPU under 0.1 % of one core with the offer, a run and the card; the window answers in under 50 ms while a run goes; working set growth at most 10 MB.
 
 ## Colours (Halo, from `tokens.json`)
 

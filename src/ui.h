@@ -118,6 +118,8 @@ double app_glide_seconds(void);            /* 0.15; a test can slow it down to t
 cui_rect ui_grid_item_rect(int i, float width);   /* the item's drawn rectangle in document px, for hit tests */
 bool ui_grid_content_at(int i, cui_rect cell, cui_vec2 p);   /* p (document px) is on item i's icon or name text; cell is its rectangle */
 bool ui_list_content_at(int row, float x);                   /* Details: x (window px) is on the row's icon or name text, or its star */
+float ui_list_row_y(int row);                               /* Details: offset below the header, including earlier About lines */
+bool ui_list_prepare_rows(void);                            /* refresh the Details offsets for the current width and rows */
 bool ui_grid_gliding(void);                  /* a glide is running */
 void ui_scroll_get(const char *id, float *y, float *ty, float *view_h);   /* a scroll area's state from the last frame */
 void ui_scroll_jump(const char *id, float y);        /* set offset and target at once, no tween */
@@ -167,8 +169,11 @@ void act_frame(void);                       /* inside the content stack: popover
 void act_list_ready(void);
 void act_rename_edit(const char *old_name, const char *suggestion);   /* the rename box opens on a suggested name (a click on a grey name) */
 /* ui_ghost.c: agent names */
+struct agent_job;
+void ui_agent_deadline(const struct agent_job *job);
 void ui_ghost_frame(void);                  /* inside the content stack: the bar, the picker, runs, accept, undo */
 void ui_ghost_keys(void);                   /* Ctrl+Shift+R, Tab, Esc, Ctrl+Z */
+void ui_ghost_why(void);                    /* Why is this here? for the one selected item (the "?" key, the item menu, the offer) */
 void ui_ghost_suggest(void);                /* Suggest names for the selection (opens the picker the first time) */
 bool ui_ghost_active(void);                 /* suggestions are on screen (the grid cells are a line taller) */
 const char *ui_ghost_for(const char *name); /* the grey name under this one, or NULL */
@@ -181,11 +186,15 @@ bool ui_ghost_took_undo(void);            /* this frame's Ctrl+Z went to the ren
 bool ui_ghost_f2_tab(void);                 /* the F2 box: a Tab took the suggestion */
 bool ui_ghost_grab_tab(void);               /* the window procedure asks on each Tab press: true = Ghost names takes it (CUI would turn it into a focus move) */
 void ui_ghost_snapshot(FILE *f);
+void act_trash_selection(void);            /* ui_actions.c: Move to Trash for the selection, as the Delete key does */
 void ui_ghost_shutdown(void);
 void ui_ghost_drop(void);                  /* drops suggested names that wait for Accept (nothing was renamed) */
 void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a choice, after() starts (Suggest names when NULL) */
 /* ui_about.c: About lines (one grey line under each name, written by the agent, kept in the app's own file) */
-const char *ui_about_for(const char *name);   /* the line of this file in the folder on screen, or NULL */
+const char *ui_about_for(int row);            /* the line of a visible file, or NULL */
+void ui_about_invalidate(void);               /* the listing or its visible order changed */
+bool ui_about_list_prepare(float width);      /* measure extra row space below Details metadata */
+float ui_about_list_extra_before(int row);
 bool ui_about_active(void);                 /* lines are on screen: the grid cells are a line taller */
 void ui_about_menu_start(void);             /* the item menu: the selected files only */
 void ui_about_start(void);                  /* the selected files, or every file of the folder, that have no line yet */
