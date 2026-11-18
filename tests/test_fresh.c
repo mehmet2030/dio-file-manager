@@ -226,6 +226,29 @@ int main(void) {
         CHECK(Rlive == 2, "a file named build is not a build folder");
         wdel(L"build"); wdel(L"a.txt"); wdel(L"CMakeLists.txt"); reset();
     }
+    {   /* subscriptions, not just filtered records: output generates no completion; its ordinary neighbour does */
+        wfile(L"CMakeLists.txt", 1); wmkdir(L"build"); wmkdir(L"ordinary");
+        bool pruned = false;
+        watch_plan *p = make_plan(tdir, &pruned);
+        CHECK(pruned && p && !p->recursive && p->next && p->next->recursive && !p->next->next,
+              "only the parent and ordinary subtree are watched");
+        free_plan(p);
+        iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+        plan_recursive(tdir, NULL);
+        wfile(L"build\\hidden.obj", 1);
+        DWORD bytes = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
+        BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 400);
+        CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "build file causes no watcher wake-up");
+        wfile(L"ordinary\\shown.txt", 1);
+        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
+        CHECK(ok && ov && bytes, "ordinary file still wakes its subscription");
+        for (int i = 0; i < Wn; i++) CloseHandle(W[i]->h);
+        while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
+        for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
+        free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
+        wdel(L"build\\hidden.obj"); wdel(L"ordinary\\shown.txt");
+        wdel(L"build"); wdel(L"ordinary"); wdel(L"CMakeLists.txt");
+    }
     {   /* S1: files replaced, written to or turned into a folder after the list was shown stay; the file renamed away stays too */
         reset();
         static const wchar_t *const nm5[6] = { L"a.txt", L"b.txt", L"c.txt", L"d.txt", L"e.txt", L"f.txt" };

@@ -362,7 +362,7 @@ typedef struct watch {
     OVERLAPPED ov;
     HANDLE h;
     wchar_t root[1040];
-    bool recursive, top, dirs_only;
+    bool recursive, top, dirs_only, split;
     DWORD size;
     BYTE *buf;
 } watch;
@@ -389,7 +389,8 @@ static void arm(watch *w) {
 static void scan_new(const wchar_t *dir, int *budget, uint64_t now);
 
 static bool attach(const wchar_t *dir, bool recursive, bool top, bool dirs_only) {
-    if (watched(dir) || Wn >= 400) return false;
+    if (watched(dir)) return false;
+    if (Wn >= 400) { InterlockedExchange(&g_missed, 1); return false; }
     wchar_t at[1040];   /* "E:" names the drive's current folder: open "E:\" */
     wcsncpy_s(at, 1040, dir, _TRUNCATE);
     if (wcslen(at) == 2 && at[1] == L':') wcscat_s(at, 1040, L"\\");
@@ -416,6 +417,53 @@ static bool is_plain_dir(const WIN32_FIND_DATAW *f) {
            wcscmp(f->cFileName, L".") && wcscmp(f->cFileName, L"..");
 }
 
+static bool excluded_dir(const wchar_t *dir) {
+    wchar_t p[1100];
+    if (wcslen(dir) + 2 >= 1100) return true;
+    swprintf(p, 1100, L"%ls\\", dir);   /* a folder named build, not a file named build */
+    return fresh_path_excluded(p);
+}
+
+typedef struct watch_plan { struct watch_plan *next; wchar_t root[1040]; bool recursive; } watch_plan;
+
+static void free_plan(watch_plan *p) { while (p) { watch_plan *next = p->next; free(p); p = next; } }
+
+/* Collapse a subtree only when it contains no excluded folder. Otherwise its parent watches names at one level only. */
+static watch_plan *make_plan(const wchar_t *dir, bool *pruned) {
+    if (excluded_dir(dir)) { *pruned = true; return NULL; }
+    watch_plan *p = calloc(1, sizeof *p), *tail = p;
+    if (!p || wcslen(dir) >= 1040) { free(p); *pruned = true; InterlockedExchange(&g_missed, 1); return NULL; }
+    wcscpy_s(p->root, 1040, dir);
+    bool skip = false;
+    wchar_t pat[1100]; WIN32_FIND_DATAW f;
+    swprintf(pat, 1100, L"%ls\\*", dir);
+    HANDLE h = FindFirstFileExW(pat, FindExInfoBasic, &f, FindExSearchNameMatch, NULL, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!is_plain_dir(&f)) continue;
+            wchar_t child[1100]; swprintf(child, 1100, L"%ls\\%ls", dir, f.cFileName);
+            bool child_skip = false;
+            watch_plan *q = make_plan(child, &child_skip);
+            skip |= child_skip;
+            tail->next = q;
+            while (tail->next) tail = tail->next;
+        } while (FindNextFileW(h, &f));
+        FindClose(h);
+    }
+    p->recursive = !skip;
+    if (!skip) { free_plan(p->next); p->next = NULL; }
+    *pruned = skip;
+    return p;
+}
+
+static void plan_recursive(const wchar_t *c, void *u) {
+    (void)u;
+    bool pruned = false;
+    watch_plan *p = make_plan(c, &pruned);
+    for (watch_plan *q = p; q; q = q->next) attach(q->root, q->recursive, !q->recursive, false);
+    free_plan(p);
+}
+
 static void each_child_dir(const wchar_t *dir, void (*fn)(const wchar_t *child, void *u), void *u) {
     wchar_t pat[1100];
     swprintf(pat, 1100, L"%ls\\*", dir);
@@ -426,12 +474,11 @@ static void each_child_dir(const wchar_t *dir, void (*fn)(const wchar_t *child, 
         if (!is_plain_dir(&f)) continue;
         wchar_t c[1100];
         swprintf(c, 1100, L"%ls\\%ls", dir, f.cFileName);
-        if (!fresh_path_excluded(c)) fn(c, u);
+        if (!excluded_dir(c)) fn(c, u);
     } while (FindNextFileW(h, &f));
     FindClose(h);
 }
 
-static void plan_recursive(const wchar_t *c, void *u) { (void)u; attach(c, true, false, false); }
 static void plan_profile(const wchar_t *u_dir, void *u) { (void)u; attach(u_dir, false, true, true); each_child_dir(u_dir, plan_recursive, NULL); }
 static void count_dir(const wchar_t *c, void *u) { (void)c; ++*(int *)u; }
 
@@ -440,7 +487,7 @@ static void plan_drive(const wchar_t *root) {
     swprintf(r, 8, L"%.2ls", root);   /* "E:" */
     int n = 0;
     each_child_dir(r, count_dir, &n);
-    if (n > 150) { attach(r, true, false, false); return; }   /* too many top folders for one handle each: one recursive handle; the noise is filtered when it arrives */
+    if (n > 150) { plan_recursive(r, NULL); return; }
     attach(r, false, true, false);
     wchar_t users[16];
     swprintf(users, 16, L"%ls\\Users", r);
@@ -456,8 +503,8 @@ static void plan_drive(const wchar_t *root) {
         if (!is_plain_dir(&f)) continue;
         wchar_t c[1100];
         swprintf(c, 1100, L"%ls\\%ls", r, f.cFileName);
-        if (fresh_path_excluded(c) || !_wcsicmp(f.cFileName, L"Users")) continue;
-        attach(c, true, false, false);
+        if (excluded_dir(c) || !_wcsicmp(f.cFileName, L"Users")) continue;
+        plan_recursive(c, NULL);
     } while (FindNextFileW(h, &f));
     FindClose(h);
 }
@@ -473,7 +520,7 @@ static void scan_new(const wchar_t *dir, int *budget, uint64_t now) {
         if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..") || *budget <= 0) continue;
         wchar_t c[1100];
         swprintf(c, 1100, L"%ls\\%ls", dir, f.cFileName);
-        if (fresh_path_excluded(c)) continue;
+        if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? excluded_dir(c) : fresh_path_excluded(c)) continue;
         --*budget;
         if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) scan_new(c, budget, now); continue; }
         char u8[FS_PATH_MAX];
@@ -497,7 +544,12 @@ static bool on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
     full[rl] = L'\\';
     memcpy(full + rl + 1, name, nlen * sizeof(wchar_t));
     full[rl + 1 + nlen] = 0;
-    if (fresh_path_excluded(full)) return false;
+    if (fresh_path_excluded(full)) {
+        if (w->recursive && excluded_dir(full)) w->split = true;
+        return false;
+    }
+    if (w->recursive && (action == FILE_ACTION_ADDED || action == FILE_ACTION_RENAMED_NEW_NAME) && excluded_dir(full) &&
+        (GetFileAttributesW(full) & FILE_ATTRIBUTE_DIRECTORY)) { w->split = true; return false; }
     char u8[FS_PATH_MAX];
     if (action == FILE_ACTION_REMOVED || action == FILE_ACTION_RENAMED_OLD_NAME || action == FILE_ACTION_MODIFIED) {
         if (fs_w_to_u8(full, u8, sizeof u8) <= 0) return false;
@@ -515,7 +567,8 @@ static bool on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
         DWORD a = GetFileAttributesW(full);
         if (w->dirs_only && (a == INVALID_FILE_ATTRIBUTES || (!(a & FILE_ATTRIBUTE_DIRECTORY) && (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))))) return false;   /* a profile's own top: its new folders and files count, not the system's hidden ones (ntuser.dat logs) */
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
-            if (!(a & FILE_ATTRIBUTE_REPARSE_POINT) && attach(full, true, false, false)) {
+            if (!(a & FILE_ATTRIBUTE_REPARSE_POINT) && !excluded_dir(full)) {
+                plan_recursive(full, NULL);
                 int budget = 4000;
                 EnterCriticalSection(&lk);
                 scan_new(full, &budget, now);
@@ -716,7 +769,7 @@ static unsigned __stdcall worker(void *unused) {
     DWORD dl = GetLogicalDriveStringsW(255, drives);
     wchar_t only[1040];   /* the checks watch one sandbox only, so other programs writing on the drives cannot join their groups */
     DWORD on = GetEnvironmentVariableW(L"DFM_TEST_FRESH_ONLY", only, 1040);
-    if (on && on < 1040) attach(only, true, false, false);
+    if (on && on < 1040) plan_recursive(only, NULL);
     else for (wchar_t *d = drives; dl && *d; d += wcslen(d) + 1) if (GetDriveTypeW(d) == DRIVE_FIXED) plan_drive(d);
     InterlockedExchange(&g_running, Wn > 0);
     last_notify = GetTickCount();   /* the badge's first frame waits for a pause like the others */
@@ -762,7 +815,12 @@ static unsigned __stdcall worker(void *unused) {
         /* what changes meanwhile waits in the folder's own buffer: a busy writer then costs one wake-up and one re-arm per batch, not per file (measured: 60 ms of 155 ms for 2,000 files);
          * up to 255 name events (a build's compiler output) wait 200 ms, so its files come in tens, not one by one */
         Sleep(evn < 256 ? 200 : 20);
-        arm(w);
+        if (w->split) {
+            /* The completed recursive request is not re-armed: new bulk folders are outside every replacement watch. */
+            w->recursive = false; w->top = true; w->split = false;
+            arm(w);   /* keep catching direct names while the allowed children are planned */
+            each_child_dir(w->root, plan_recursive, NULL);
+        } else arm(w);
         if (!accepted) continue;   /* excluded batches never stat, regroup, recheck or wake the view */
         DWORD t = GetTickCount();
         if (!dirty) first = t;
