@@ -184,6 +184,9 @@ def inside():
         shot(a, n)
 
     def scan(a, n):
+        if a.snap()['narrow']:
+            a.click(26, 23)
+            a.until('the sidebar sheet did not open', lambda: a.snap()['overlay'], 3)
         d = wait_chip(a, 'D', 30)
         assert d['text'] == '+270.0 MB', f'{n}: chip {d}'
         assert growth_of(a.snap(), 'C') is None, f'{n}: the slower drive showed first'
@@ -193,6 +196,7 @@ def inside():
         shot(a, n + '-partial')
         s = open_popover(a)
         assert 'scan in progress' in s['growth']['since'], f'{n}: partial popover {s["growth"]}'
+        shot(a, n + '-partial-popover')
         a.key(27)
         a.until('partial chip was not replaced', lambda: not growth_of(a.snap(), 'C')['partial'], 30)
         c = growth_of(a.snap(), 'C')
@@ -223,6 +227,9 @@ def inside():
     fast = scanroot / 'big' / 'nested'
     for theme in ('light', 'dark'):
         check(f'scan-{theme}', scan, None, theme, roots=f'C={scanroot};D={fast}', delay=400)
+    for theme in ('light', 'dark'):
+        for width in (720, 480):
+            check(f'scan-{theme}-{width}', scan, None, theme, size=f'{width}x640', roots=f'C={scanroot};D={fast}', delay=400)
     for r in results:
         print(r)
     return 0 if all(r['result'] == 'passed' for r in results) else 1
