@@ -305,6 +305,8 @@ void ui_sidebar_snapshot(FILE *f) {
 
 void ui_sidebar_places(void) {
     cui_ctx *ui = A.ui;
+    /* The sheet body must reserve the footer's height; only its places list scrolls. */
+    if (app_is_narrow()) ui->nodes[cui__current(ui)].flags &= ~CUI_NF_SCROLL_Y;
     if (eject.thread) {
         cui_request_wakeup(ui, .05f);
         if (InterlockedCompareExchange(&eject.done, 0, 0)) {

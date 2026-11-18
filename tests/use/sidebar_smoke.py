@@ -282,6 +282,11 @@ def inside():
         a.until('the sidebar sheet did not open', lambda: a.snap()['overlay'], 3)
         time.sleep(.4)
         base_rows(a)
+        s = a.snap()
+        footer = s['version_rect']
+        client = s['chrome']['client']
+        height = (client[3] - client[1]) / s['chrome']['scale']
+        assert abs(footer[1] + footer[3] - (height - 24)) <= 1, f'Footer outside sheet bottom: {footer}'
         shot(a, name + '-sheet')
         row_menu(a, 'place0', 'remove')
         assert a.snap()['overlay'], 'The sheet closed with the menu'
