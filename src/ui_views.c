@@ -203,8 +203,8 @@ void views_frame(void) {
     if (cui_time(ui) - A.trash_check_t > 30.0) {
         A.trash_n = (int)views_trash_count();
         A.trash_check_t = cui_time(ui);
-        cui_request_wakeup(ui, 30.5f);
     }
+    cui_request_wakeup(ui, (float)(30.1 - (cui_time(ui) - A.trash_check_t)));
     if (views_trash_count_poll(&A.trash_n)) cui_request_wakeup(ui, 0.05f);
     if (V.delete_open) {
         bool open = true;
