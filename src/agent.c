@@ -624,7 +624,7 @@ size_t agent_build_list(const char *head, const char *dir, const char *const *na
 /* ---- Why is this here ---- */
 
 static size_t list_dir(const char *dir, const char *selected, bool is_dir, char *out, size_t cap, int max) {
-    wchar_t w[MAX_PATH + 2], focus[256];
+    wchar_t w[MAX_PATH * 2], focus[256];
     u2w(dir, w, MAX_PATH);
     u2w(selected, focus, 256);
     const wchar_t *dot = is_dir ? NULL : wcsrchr(focus, L'.');
@@ -632,7 +632,6 @@ static size_t list_dir(const char *dir, const char *selected, bool is_dir, char 
     size_t len = wcslen(w);
     if (!len) return (size_t)snprintf(out, cap, "  (could not read folder)\n");
     if (w[len - 1] != L'\\') w[len++] = L'\\';
-    w[len++] = L'*'; w[len] = 0;
     WIN32_FIND_DATAW fd;
     size_t o = 0;
     int n = 0;
@@ -641,6 +640,10 @@ static size_t list_dir(const char *dir, const char *selected, bool is_dir, char 
     if (cap > 16384) cap = 16384;
     /* Reserve the bounded evidence for the selection, then its same-stem neighbours, then other entries. */
     for (int pass = *focus ? 0 : 2; pass < 3 && !limited; pass++) {
+        if (pass == 0) wcscpy_s(w + len, MAX_PATH * 2 - len, focus);
+        else if (pass == 1) _snwprintf(w + len, MAX_PATH * 2 - len, L"%.*ls*", (int)stem, focus);
+        else wcscpy_s(w + len, MAX_PATH * 2 - len, L"*");
+        w[MAX_PATH * 2 - 1] = 0;
         HANDLE h = FindFirstFileW(w, &fd);
         if (h == INVALID_HANDLE_VALUE) { err = GetLastError(); break; }
         do {
