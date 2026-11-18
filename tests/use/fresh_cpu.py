@@ -42,14 +42,15 @@ def cycles(h):
 def build(folder, go, result):
     try:
         go.wait()
-        start = time.monotonic()
+        start = result['started_at'] = time.monotonic()
         for i in range(3000):
             d = folder / f'part{i % 6}'
             p = d / f'f{i:05}.tmp'
             p.write_bytes(b'o' * 200)
             p.replace(d / f'f{i:05}.obj')
             if i == 2999:
-                result['last_write_elapsed'] = time.monotonic() - start
+                result['last_write_at'] = time.monotonic()
+                result['last_write_elapsed'] = result['last_write_at'] - start
             time.sleep(max(0, start + (i + 1) * .01 - time.monotonic()))
         result['operations'] = 3000
         result['elapsed'] = time.monotonic() - start
@@ -101,7 +102,7 @@ def sample(view, run):
         print(json.dumps(row), flush=True)
         with (WORK / 'samples.jsonl').open('a', encoding='utf-8') as f:
             f.write(json.dumps(row) + '\n')
-        assert result['last_write_elapsed'] <= elapsed, 'writer outlasted the CPU window: %s' % row
+        assert t0 <= result['started_at'] <= result['last_write_at'] <= t0 + elapsed, 'writer outlasted the CPU window: %s' % row
         assert not row['missed'], row
         if view == 'open':
             assert row['listed_files'] == 3000, row

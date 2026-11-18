@@ -87,7 +87,9 @@ static void compact(void) {
 
 /* ---- noise ---- */
 
-static bool seg_is(const wchar_t *s, size_t n, const wchar_t *lit) { return wcslen(lit) == n && _wcsnicmp(s, lit, n) == 0; }
+static bool seg_is(const wchar_t *s, size_t n, const wchar_t *lit) { if (wcslen(lit) != n) return false;
+    for (size_t i = 0; i < n; i++) { wchar_t a = s[i], b = lit[i]; if (a >= L'A' && a <= L'Z') a += 32; if (b >= L'A' && b <= L'Z') b += 32; if (a != b) return false; }
+    return true; }
 
 static wchar_t g_temp[2][MAX_PATH];   /* the user's %TEMP% and %TMP% (long form): the system's own scratch space, not a project's tmp folder */
 static bool g_temp_ready;
@@ -109,9 +111,10 @@ static void load_temp(void) {
 
 static bool under_temp(const wchar_t *p) {
     if (!g_temp_ready) load_temp();
+    size_t plen = wcslen(p);
     for (int i = 0; i < 2; i++) {
         size_t l = wcslen(g_temp[i]);
-        if (l > 3 && !_wcsnicmp(p, g_temp[i], l) && (!p[l] || p[l] == L'\\')) return true;
+        if (l > 3 && plen >= l && CompareStringOrdinal(p, (int)l, g_temp[i], (int)l, TRUE) == CSTR_EQUAL && (!p[l] || p[l] == L'\\')) return true;
     }
     return false;
 }
@@ -716,9 +719,9 @@ static unsigned __stdcall worker(void *unused) {
                 p += fi->NextEntryOffset;
             }
         }
-        /* what changes meanwhile waits in the folder's own buffer: a busy writer then costs one wake-up and one re-arm per 20 ms, not per file (measured: 60 ms of 155 ms for 2,000 files);
-         * a trickle of a few files (a build's compiler output, each file a wake-up of its own) waits 200 ms, so its files come in tens, not one by one */
-        Sleep(evn < 32 ? 200 : 20);
+        /* what changes meanwhile waits in the folder's own buffer: a busy writer then costs one wake-up and one re-arm per batch, not per file (measured: 60 ms of 155 ms for 2,000 files);
+         * up to 255 name events (a build's compiler output) wait 200 ms, so its files come in tens, not one by one */
+        Sleep(evn < 256 ? 200 : 20);
         arm(w);
         DWORD t = GetTickCount();
         if (!dirty) first = t;
@@ -774,13 +777,14 @@ int fresh_groups(fresh_group **out) {
     /* a group whose folder was moved away whole is dropped first (checked outside the lock) */
     EnterCriticalSection(&lk);
     int pn = 0;
-    grp *pg = build_groups(&pn, false, NULL);
+    uint32_t epoch = g_epoch, records = Rn, dead = Rdead;
+    unsigned version = fresh_version();
+    grp *pg = build_groups(&pn, true, NULL);
     fresh_group *tmp = calloc((size_t)pn + 1, sizeof *tmp);
     for (int i = 0; i < pn; i++) {
         uint32_t l = pg[i].flen < sizeof tmp[i].folder - 1 ? pg[i].flen : (uint32_t)sizeof tmp[i].folder - 1;
         memcpy(tmp[i].folder, pg[i].folder, l);
     }
-    free_groups(pg, pn);
     LeaveCriticalSection(&lk);
     bool dropped = false;
     for (int i = 0; i < pn; i++) {
@@ -800,9 +804,11 @@ int fresh_groups(fresh_group **out) {
     free(tmp);
     if (dropped) InterlockedIncrement(&g_version);
     EnterCriticalSection(&lk);
-    expire(now_ft());
+    if (expire(now_ft())) dropped = true;
     int gn = 0;
-    grp *g = build_groups(&gn, true, NULL);
+    grp *g;
+    if (dropped || epoch != g_epoch || records != Rn || dead != Rdead || version != fresh_version() || g_changed) { free_groups(pg, pn); g = build_groups(&gn, true, NULL); }
+    else { g = pg; gn = pn; }
     fresh_group *o = calloc((size_t)gn + 1, sizeof *o);
     snap_free();
     snap = calloc((size_t)gn + 1, sizeof *snap); snap_n = snap ? gn : 0; snap_epoch = g_epoch;

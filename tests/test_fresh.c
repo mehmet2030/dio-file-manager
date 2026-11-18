@@ -202,6 +202,8 @@ int main(void) {
     CHECK(fresh_path_excluded(L"\\\\?\\C:\\Program Files\\x\\y.dll") && !fresh_path_excluded(L"E:\\Program Files stuff\\y.dll"), "Program Files only at the top");
     CHECK(fresh_path_excluded(L"E:\\w\\x\\file.txt.dfm-copy-1234567890"), "this program's copy temp file");
 
+    CHECK(fresh_path_excluded(L"e:\\w\\APPDATA\\cache.bin") && !fresh_path_excluded(L"e:\\w\\AppData2\\cache.bin"), "ASCII exclusion words ignore case and keep boundaries");
+
     /* ---- real files: what a group delete may recycle (the tracked file itself, unchanged); a renamed or moved-in old file is not new; a day-old record leaves ---- */
     GetCurrentDirectoryW(MAX_PATH, tdir);
     wcscat_s(tdir, MAX_PATH, L"\\fresh_t");
