@@ -190,7 +190,9 @@ def inside():
         d = wait_chip(a, 'D', 30)
         assert d['text'] == '+270.0 MB', f'{n}: chip {d}'
         c = wait_chip(a, 'C', 30)
-        assert c['partial'] and c['text'].endswith(' so far'), f'{n}: no clearly partial first chip: {c}'
+        assert c['partial'] and c['text'].endswith((' so far', '\u2026')), f'{n}: no clearly partial first chip: {c}'
+        if a.snap()['narrow']:
+            assert c['text'].endswith('\u2026'), f'{n}: the partial chip did not shorten first: {c}'
         partial = c['bytes']
         shot(a, n + '-partial')
         s = open_popover(a)

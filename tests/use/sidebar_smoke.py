@@ -23,7 +23,7 @@ SHOTS = Path(os.environ.get('DFM_SHOTS', WORK / 'shots'))
 SETTINGS = WORK / 'appdata' / 'dio-file-manager' / 'sidebar.txt'
 FA = 'گزارش نهایی سالانه شرکت و برنامه‌ی بلندمدت توسعه‌ی فروش'   # a long Persian name with spaces
 BS = chr(92)
-DEFAULT_KEYS = ['recent', 'starred', 'trash', 'other']
+DEFAULT_KEYS = ['recent', 'fresh', 'starred', 'trash', 'other']
 
 
 def shot(a, label):

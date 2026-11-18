@@ -81,7 +81,7 @@ static void paint_seg(cui_ctx *ui, cui_rect r, void *user) {
 }
 
 /* Before the drive's label: the chip's width (0: nothing is drawn for this drive), so the label can leave it room. */
-float ui_growth_prepare(const fs_drive *d) {
+float ui_growth_prepare(const fs_drive *d, float max_w) {
     chipinfo *c = &S.c[slot(d)];
     growth_view v; char sz[24];
     memset(c, 0, sizeof *c);
@@ -91,6 +91,10 @@ float ui_growth_prepare(const fs_drive *d) {
     c->on = true; c->net = v.net; c->partial = v.partial; c->bytes = v.bytes;
     c->slot = slot(d);
     c->w = cui_measure_text(A.ui, CUI_FONT_MEDIUM, 12, c->text, (int)strlen(c->text)).width + 12;
+    if (v.partial && c->w > max_w) {
+        snprintf(c->text, sizeof c->text, "+%s\xE2\x80\xA6", sz);
+        c->w = cui_measure_text(A.ui, CUI_FONT_MEDIUM, 12, c->text, (int)strlen(c->text)).width + 12;
+    }
     return c->w;
 }
 
