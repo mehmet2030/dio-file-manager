@@ -79,6 +79,11 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   still shows for this run and the next Add of that folder saves it. An added folder that is gone (or on a missing drive) is dimmed to 50%
   and still clickable: the click gives the usual "That folder does not exist" toast; a network folder is never asked about, so
   it never dims. At most 200 added folders. Not in the sidebar: dragging a folder to add it, reordering, renaming a row.
+- **Sidebar version (#11):** the running build sits in a separate 32 px footer below the scrolling rows,
+  16 px from the left edge, in 12 px body type and the theme's muted text colour. It stays at the bottom,
+  including in the narrow-window sheet, and never covers a row. An exact release shows its tag (`v0.1.11`);
+  a local build adds its short commit (`v0.1.11 +abcdef0`, plus `*` for uncommitted changes).
+  The build refreshes this identity each time; the release workflow passes its selected tag before creating it.
 - **Grid view (default):** cells about 112 px wide; a 64 px icon above the name; the name centred,
   up to two lines (GNOME Files 47 has three: lines 3, wrap word-char, ellipsize middle; three lines make the
   reflow motion check fail, see NAME_LINES in ui_grid.c), the ellipsis in the middle of the last line, so a longer name

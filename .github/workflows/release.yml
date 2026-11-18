@@ -62,7 +62,7 @@ jobs:
       - name: Build
         if: env.TAG != ''
         run: |
-          cmake -S . -B build -A x64
+          cmake -S . -B build -A x64 -DDFM_RELEASE_VERSION=$env:TAG
           cmake --build build --config MinSizeRel -j 4
 
       # dfm-ops is left out here: it recycles a file and finds it in the Recycle Bin, and the runner's Recycle Bin

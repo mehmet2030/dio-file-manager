@@ -10,6 +10,7 @@
 #include "dlgtext.h"
 #include "watch.h"
 #include "sidebar.h"
+#include "dfm-version.h"
 
 static const char *const PLACE_LABEL[7] = { "Home", "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos" };
 static const char *const PLACE_ICON[7] = { CUI_ICON_HOUSE, CUI_ICON_MONITOR, CUI_ICON_FILE_TEXT, CUI_ICON_DOWNLOAD,
@@ -65,8 +66,11 @@ static struct { bool open_here, hit; char key[FS_PATH_MAX]; bool added; } sbm;
 static struct { char key[260]; cui_rect r; bool dim; } srow[96];
 static int srow_n;
 static cui_rect smenu_remove, smenu_show;
+static cui_rect version_rect;
 
 void ui_sidebar_rows_snapshot(FILE *f) {
+    fprintf(f, ",\"build_version\":\"%s\",\"version_rect\":[%.2f,%.2f,%.2f,%.2f]", DFM_VERSION,
+            version_rect.x, version_rect.y, version_rect.w, version_rect.h);
     fprintf(f, ",\"sbrows\":[");
     for (int i = 0; i < srow_n; i++) {
         fprintf(f, "%s{\"key\":\"", i ? "," : "");
@@ -428,6 +432,10 @@ void ui_sidebar_places(void) {
         }
         if (place_row("Other Locations", CUI_ICON_PLUS, A.loc == LOC_OTHER)) app_navigate("@4");
         row_rclick(cui_last_rect(ui), "", false);
+    }
+    version_rect = cui_get_rect(ui, cui_make_id(ui, "version-footer"));
+    cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER) {
+        cui_text(ui, DFM_VERSION, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
     }
     if (!sbm.hit && sidebar_any_hidden() && sb_right_click(in_rect(pane, cui_mouse_pos(ui)))) { sbm.hit = sbm.open_here = true; sbm.key[0] = 0; }   /* empty space in the pane */
     row_menu();

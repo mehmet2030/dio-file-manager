@@ -52,6 +52,13 @@ file(GLOB DFM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 # The .rc embeds the icon (resource id 1: CUI loads it as the window class icon).
 add_executable(dio-file-manager ${DFM_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src/dio-file-manager.rc)
 target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set(DFM_RELEASE_VERSION "" CACHE STRING "Release tag selected by the release workflow")
+add_custom_target(dfm-version
+  COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/dfm-version.h
+          -DRELEASE_VERSION=${DFM_RELEASE_VERSION} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.cmake
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/dfm-version.h VERBATIM)
+add_dependencies(dio-file-manager dfm-version)
+target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 # The file views use the pinned CUI internals for their row layout, popup input and sidebar hit strip.
 # The internal context layout must match the text-shaping build of CUI.
 set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c src/ui_about.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src

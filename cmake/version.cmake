@@ -1,0 +1,28 @@
+find_package(Git REQUIRED)
+# Run at every build: a commit, tag or dirty tree may change without a CMake reconfigure.
+execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --match "v[0-9]*" --long --always --dirty --abbrev=7
+  WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE version OUTPUT_STRIP_TRAILING_WHITESPACE
+  RESULT_VARIABLE result)
+if(NOT result STREQUAL "0")
+  message(FATAL_ERROR "Could not read the running build's Git identity")
+endif()
+if(RELEASE_VERSION)
+  if(NOT RELEASE_VERSION MATCHES "^v[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "Invalid release tag: ${RELEASE_VERSION}")
+  endif()
+  # Automatic releases create this tag only after the build and checks pass.
+  set(version "${RELEASE_VERSION}")
+else()
+  string(REGEX REPLACE "^(v[0-9]+\\.[0-9]+\\.[0-9]+)-0-g[0-9a-f]+$" "\\1" version "${version}")
+  string(REGEX REPLACE "-[0-9]+-g([0-9a-f]+)" " +\\1" version "${version}")
+  string(REPLACE "-dirty" "*" version "${version}")
+endif()
+set(header "#define DFM_VERSION \"${version}\"\n")
+if(EXISTS "${OUTPUT}")
+  file(READ "${OUTPUT}" previous)
+else()
+  set(previous "")
+endif()
+if(NOT header STREQUAL previous)
+  file(WRITE "${OUTPUT}" "${header}")
+endif()
