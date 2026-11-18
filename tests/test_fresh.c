@@ -272,6 +272,22 @@ int main(void) {
             on_event(cover, FILE_ACTION_ADDED, L"build\\personal.txt", 18, now_ft());
             CHECK(Rlive == 3, "returned folder and a quiet build name accept new files");
         }
+        {   /* S4: B always leaves another packet queued while quiet paused A reaches both deadlines. */
+            traffic *quiet = new_traffic(reports); pause_traffic(quiet);
+            OVERLAPPED unrelated = { 0 };
+            PostQueuedCompletionStatus(iocp, 0, 4, &unrelated);
+            for (int phase = 0; phase < 2; phase++) {
+                quiet->due = GetTickCount64();
+                int packets = 0;
+                do {
+                    ov = NULL; next_completion(&bytes, &key, &ov, 0);
+                    if (ov == &unrelated) PostQueuedCompletionStatus(iocp, 0, 4, &unrelated);
+                    packets++;
+                } while (packets < 4 && (phase == 0 ? !quiet->probing : paused_at(reports) != NULL));
+                CHECK(packets < 4, "unrelated traffic cannot starve retry phase %d", phase);
+            }
+            CHECK(!paused_at(reports), "quiet A returns while B's queue stays nonempty");
+        }
         CloseHandle(cover->h);
         while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
         _aligned_free(cover->buf); free(cover); free(W); W = NULL; Wn = Wcap = 0;

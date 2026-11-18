@@ -480,11 +480,24 @@ static void recheck_traffic(void) {
     }
 }
 
+static unsigned traffic_drain;
 static BOOL next_completion(DWORD *bytes, ULONG_PTR *key, OVERLAPPED **ov, DWORD wait) {
-    BOOL ok = GetQueuedCompletionStatus(iocp, bytes, key, ov, wait);
-    /* IOCP updates OVERLAPPED's status only when dequeued: a timeout proves the queued probes were counted. */
-    if (!*ov && !ok && GetLastError() == WAIT_TIMEOUT) recheck_traffic();
-    return ok;
+    /* Two FIFO passes count queued completions, then the names buffered until those watches re-arm.
+     * Each pass has at most one completion per watch; continuous unrelated writes cannot extend it. */
+    if (!traffic_drain && traffic_wait() == 0 && PostQueuedCompletionStatus(iocp, 0, 3, NULL)) traffic_drain = 2;
+    for (;;) {
+        BOOL ok = GetQueuedCompletionStatus(iocp, bytes, key, ov, wait);
+        if (!*ov && ok && *key == 3) {
+            if (--traffic_drain) {
+                if (PostQueuedCompletionStatus(iocp, 0, 3, NULL)) continue;
+                traffic_drain = 0; return FALSE;
+            }
+            recheck_traffic();
+            *key = 0; SetLastError(WAIT_TIMEOUT); return FALSE;
+        }
+        if (!*ov && !ok && GetLastError() == WAIT_TIMEOUT && !traffic_drain) recheck_traffic();
+        return ok;
+    }
 }
 
 static void each_child_dir(const wchar_t *dir, void (*fn)(const wchar_t *child, void *u), void *u) {
@@ -840,7 +853,7 @@ static unsigned __stdcall worker(void *unused) {
         }
         /* what changes meanwhile waits in the folder's own buffer: a busy writer then costs one wake-up and one re-arm per batch, not per file (measured: 60 ms of 155 ms for 2,000 files);
          * up to 255 name events (a build's compiler output) wait 200 ms, so its files come in tens, not one by one */
-        Sleep(evn < 256 ? 200 : 20);
+        if (!traffic_drain) Sleep(evn < 256 ? 200 : 20);
         arm(w);
         DWORD t = GetTickCount();
         if (accepted) {

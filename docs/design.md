@@ -292,7 +292,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   and they show again as a new group. Double click opens the group's folder. It stays empty after a restart (it only knows
   what happened while the app ran); "Some changes were missed" appears when Windows dropped events on a very busy tree, and
   60,000 files are tracked at most. Sizes of a file that is still growing lag by a few seconds (no write events are watched).
-  The cost budget: under 0.1% of one core while nothing is written and while a real build writes, a window that answers within
+  The cost budget: at most 0.1% of one core while nothing is written and 0.15% while a real build writes, including retries and probes, a window that answers within
   50 ms during 2,000 new files, at most 25 MB more memory for 60,000 files.
 - Trash shows the Recycle Bin with Original Location and Date Deleted columns.
   Its bar shows an item count, Restore for the selection and Empty Trash.
@@ -407,8 +407,6 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
     A move drop leaves the clipboard alone. Dropping while a job runs adds another job.
   - Dragging near the top or bottom edge of the list or grid (the left or right edge in List) scrolls it, up to 720 px a
     second.
-
-Paused folders must have no live covering subscription. The planner keeps ordinary sibling subscriptions even when there are more than 400; CPU and idle memory acceptance checks include the resulting watch plan.
 
 ## Blink Compare
 

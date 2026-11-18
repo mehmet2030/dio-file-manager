@@ -124,6 +124,37 @@ def inside():
         stop.set()
         thread.join()
         app.close()
+    quiet = sandbox / 'quiet-again'
+    quiet.mkdir()
+    build = sandbox / 'continuous-writer'
+    build.mkdir()
+    app = App('continuous-neighbour', sandbox)
+    stop = threading.Event()
+    thread = threading.Thread(target=writer)
+    try:
+        for i in range(500):
+            (quiet / f'item-{i}.txt').write_bytes(b'x')
+        time.sleep(2)
+        quiet_count = app.count()
+        thread.start()
+        deadline = time.monotonic() + 6
+        while app.count() <= quiet_count:
+            assert time.monotonic() < deadline, 'busy neighbour never reported its initial files'
+            time.sleep(.2)
+        time.sleep(2)
+        before = app.count()
+        time.sleep(6)
+        assert thread.is_alive(), 'neighbour stopped before the quiet return'
+        actual = app.count()
+        assert actual == before, f'retry changed baseline {before} to {actual}'
+        (quiet / 'after-return.txt').write_bytes(b'new')
+        time.sleep(3)
+        assert app.count() == before + 1, 'quiet A never returned while B kept writing'
+    finally:
+        stop.set()
+        if thread.is_alive():
+            thread.join()
+        app.close()
     print('PASS: arbitrary pause, quiet return, continued busy pause, no backfill, ordinary arrivals')
 
 
