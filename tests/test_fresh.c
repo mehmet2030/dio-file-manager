@@ -208,160 +208,77 @@ int main(void) {
 
     /* ---- real files: what a group delete may recycle (the tracked file itself, unchanged); a renamed or moved-in old file is not new; a day-old record leaves ---- */
     GetCurrentDirectoryW(MAX_PATH, tdir);
-    wcscat_s(tdir, MAX_PATH, L"\\fresh_t");
+    wchar_t suffix[48]; swprintf(suffix, 48, L"\\fresh_t_%lu", GetCurrentProcessId());
+    wcscat_s(tdir, MAX_PATH, suffix);
     CreateDirectoryW(tdir, NULL);
     wcscpy_s(g_test_root, 1040, tdir);
     clean();
-    {   /* output never reaches metadata or grouping; its neighbour still appears */
-        reset(); wfile(L"CMakeLists.txt", 1);
-        for (size_t i = 0; i < sizeof fresh_excluded_folders / sizeof *fresh_excluded_folders; i++) {
-            if (fresh_excluded_folders[i].scope == NOISE_ROOT) continue;
-            wchar_t name[100]; swprintf(name, 100, L"%ls\\hidden.obj", fresh_excluded_folders[i].name);
-            ev(FILE_ACTION_ADDED, name); ev(FILE_ACTION_RENAMED_OLD_NAME, name); ev(FILE_ACTION_RENAMED_NEW_NAME, name);
-        }
-        CHECK(Rlive == 0 && pend_n == 0, "bulk files never reach metadata or grouping");
-        wfile(L"a.txt", 1); ev(FILE_ACTION_ADDED, L"a.txt"); settle(false);
-        CHECK(Rlive == 1 && !(R[0].flags & RF_NEW), "the file beside output is shown");
-        wfile(L"build", 1); ev(FILE_ACTION_ADDED, L"build"); settle(false);
-        CHECK(Rlive == 2, "a file named build is not a build folder");
-        wdel(L"build"); wdel(L"a.txt"); wdel(L"CMakeLists.txt"); reset();
-    }
-    {   /* subscriptions, not just filtered records: output generates no completion; its ordinary neighbour does */
-        wfile(L"CMakeLists.txt", 1); wmkdir(L"build"); wmkdir(L"ordinary");
-        bool pruned = false;
-        watch_plan *p = make_plan(tdir, &pruned);
-        CHECK(pruned && p && !p->recursive && p->next && p->next->recursive && !p->next->next,
-              "only the parent and ordinary subtree are watched");
-        free_plan(p);
+    {   /* Activity pauses share main's subscriptions: no handoff may discard a neighbour. */
+        reset(); wmkdir(L"reports"); wmkdir(L"ordinary"); wmkdir(L"build");
         iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
         plan_recursive(tdir, NULL);
-        wfile(L"build\\hidden.obj", 1);
-        DWORD bytes = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
-        BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 400);
-        CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "build file causes no watcher wake-up");
-        wfile(L"ordinary\\shown.txt", 1);
-        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
-        CHECK(ok && ov && bytes, "ordinary file still wakes its subscription");
-        for (int i = 0; i < Wn; i++) CloseHandle(W[i]->h);
-        while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
-        for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
-        free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
-        wdel(L"build\\hidden.obj"); wdel(L"ordinary\\shown.txt");
-        wdel(L"build"); wdel(L"ordinary"); wdel(L"CMakeLists.txt");
-    }
-    {   /* a pruned tree larger than the watch budget must still cover its last ordinary folder */
-        reset(); g_missed = 0;
-        wfile(L"CMakeLists.txt", 1); wmkdir(L"build");
-        for (int i = 0; i < 410; i++) { wchar_t name[40]; swprintf(name, 40, L"ordinary-%03d", i); wmkdir(name); }
-        iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
-        plan_recursive(tdir, NULL);
-        CHECK(!fresh_missed(), "a large allowed tree is covered without a missed-changes warning");
-        wfile(L"ordinary-409\\last.txt", 1);
+        CHECK(Wn == 1 && !traffic_head, "startup names neither pause nor multiply subscriptions");
+        watch *cover = W[0];
+        wfile(L"reports\\first.txt", 1);
         DWORD bytes = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
         BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
-        CHECK(ok && ov && bytes, "a file beyond the former 400-watch prefix arrives");
-        if (ok && ov && bytes) {
-            watch *w = (watch *)key;
-            for (BYTE *at = w->buf;;) {
-                FILE_NOTIFY_INFORMATION *fi = (FILE_NOTIFY_INFORMATION *)at;
-                on_event(w, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now_ft());
-                if (!fi->NextEntryOffset) break;
-                at += fi->NextEntryOffset;
-            }
+        CHECK(ok && bytes && key == (ULONG_PTR)cover, "original watch completes");
+        for (int i = 0; i < 128; i++) {
+            wchar_t name[60]; swprintf(name, 60, L"reports\\item-%03d.txt", i);
+            on_event(cover, FILE_ACTION_ADDED, name, wcslen(name), now_ft());
         }
-        settle(false);
-        CHECK(Rlive == 1, "the ordinary file is listed");
-        on_event(W[0], FILE_ACTION_ADDED, L"build\\hidden.obj", 16, now_ft());
-        CHECK(Rlive == 1, "paused output stays out even when ordinary coverage needs more than 400 watches");
-        for (int i = 0; i < Wn; i++) if (W[i]->h) CloseHandle(W[i]->h);
-        while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
-        for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
-        free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
-        wdel(L"ordinary-409\\last.txt");
-        for (int i = 0; i < 410; i++) { wchar_t name[40]; swprintf(name, 40, L"ordinary-%03d", i); wdel(name); }
-        wdel(L"build"); wdel(L"CMakeLists.txt"); reset(); g_missed = 0;
-    }
-    {   /* a recursive handle cannot change mode: drain it after installing replacement subscriptions */
-        wfile(L"CMakeLists.txt", 1); wmkdir(L"ordinary");
-        iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
-        attach(tdir, true, false, false);
-        watch *old = W[0];
-        wmkdir(L"build");
-        DWORD bytes = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
-        BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
-        CHECK(ok && key == (ULONG_PTR)old && bytes, "new build folder wakes the original watch");
-        on_event(old, FILE_ACTION_ADDED, L"build", 5, now_ft());
-        CHECK(old->split, "new excluded directory splits its covering watch");
-        finish_watch(old);
-        CHECK(!old->h, "the completed recursive handle closes immediately");
-        wfile(L"build\\first.obj", 1);
-        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 400);
-        CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "paused output has no remaining recursive subscription");
-        wfile(L"build\\next.obj", 1); ov = NULL;
-        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 400);
-        CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "later build output causes no watcher wake-up");
-        wfile(L"ordinary\\later.txt", 1);
-        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
-        CHECK(ok && ov && bytes, "ordinary file remains covered after the split");
-        for (int i = 0; i < Wn; i++) if (W[i]->h) CloseHandle(W[i]->h);
-        while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
-        for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
-        free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
-        wdel(L"build\\first.obj"); wdel(L"build\\next.obj"); wdel(L"ordinary\\later.txt");
-        wdel(L"build"); wdel(L"ordinary"); wdel(L"CMakeLists.txt");
-    }
-    {   /* Arbitrary names pause on activity; a quiet probe returns without importing skipped files. */
-        while (traffic_head) { traffic *t = traffic_head; traffic_head = t->next; free(t->root); free(t); }
-        seeding = false; reset();
-        wmkdir(L"reports"); wmkdir(L"neighbour");
-        iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
-        watch initial = {0}; initial.recursive = true; wcscpy_s(initial.root, 1040, tdir);
-        for (int i = 0; i < 128; i++) { wchar_t name[60]; swprintf(name, 60, L"reports\\item-%03d.txt", i); on_event(&initial, FILE_ACTION_ADDED, name, wcslen(name), now_ft()); }
         wchar_t reports[1040]; swprintf(reports, 1040, L"%ls\\reports", tdir);
         traffic *t = paused_at(reports);
-        CHECK(t && initial.split, "a busy ordinary folder pauses without a name-list entry");
-        plan_recursive(tdir, NULL);
-        wfile(L"reports\\skipped.txt", 1);
-        DWORD bytes = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
-        BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 100);
-        CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "paused subtree has no live subscription");
+        CHECK(t && Wn == 1, "observed busy folder pauses without sibling buffers");
+        /* This is the old handoff gap: an ordinary file arrives while the completed watch sleeps. */
+        wfile(L"ordinary\\during.txt", 1); Sleep(200); arm(cover);
+        ov = NULL;
+        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
+        CHECK(ok && bytes && key == (ULONG_PTR)cover, "ordinary arrival during pause transition is retained");
+        if (ok && bytes) for (BYTE *at = cover->buf;;) {
+            FILE_NOTIFY_INFORMATION *fi = (FILE_NOTIFY_INFORMATION *)at;
+            on_event(cover, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now_ft());
+            if (!fi->NextEntryOffset) break;
+            at += fi->NextEntryOffset;
+        }
+        arm(cover); settle(false);
+        CHECK(Rlive == 1, "ordinary handoff file is listed");
         if (t) {
             t->due = GetTickCount64(); recheck_traffic();
-            CHECK(t->probing && watched(reports), "retry starts a temporary probe");
-            watch probe = {0}; wcscpy_s(probe.root, 1040, reports);
-            for (int i = 0; i < 128; i++) on_event(&probe, FILE_ACTION_ADDED, L"busy.txt", 8, now_ft());
-            CHECK(t->paused && !t->probing && !watched(reports), "continued activity removes probe and postpones retry");
-            while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) {
-                if (ov) finish_watch((watch *)key);
-                ov = NULL;
-            }
-            t->due = GetTickCount64(); recheck_traffic();
-            t->due = GetTickCount64(); recheck_traffic();
-            CHECK(!paused_at(reports) && watched(reports), "quiet probe restores watching");
-            CHECK(Rlive == 127, "neither paused nor probe files are imported");
-            wfile(L"reports\\returned.txt", 1); wfile(L"neighbour\\ordinary.txt", 1);
-            for (int pass = 0; pass < 6; pass++) {
-                ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 200);
+            CHECK(t->probing, "retry begins an activity probe");
+            for (int i = 0; i < 128; i++) { wchar_t name[60]; swprintf(name, 60, L"reports\\busy-%03d.txt", i); wfile(name, 1); }
+            Sleep(30); t->due = GetTickCount64(); ov = NULL;
+            ok = next_completion(&bytes, &key, &ov, 0);
+            CHECK(t->paused && t->probing, "queued completion postpones quiet decision past deadline");
+            int completions = 0;
+            for (;;) {
                 if (!ov) break;
-                watch *w = (watch *)key;
-                if (!ok || w->retiring) { finish_watch(w); continue; }
-                for (BYTE *at = w->buf;;) {
+                if (ok && bytes) for (BYTE *at = cover->buf;;) {
                     FILE_NOTIFY_INFORMATION *fi = (FILE_NOTIFY_INFORMATION *)at;
-                    on_event(w, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now_ft());
+                    on_event(cover, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now_ft());
                     if (!fi->NextEntryOffset) break;
                     at += fi->NextEntryOffset;
                 }
-                finish_watch(w);
+                completions++; arm(cover);
+                ov = NULL; ok = next_completion(&bytes, &key, &ov, 200);
             }
-            settle(false);
-            CHECK(Rlive == 2, "new files in returned and continuously watched folders are shown");
+            CHECK(completions > 0, "delayed busy probe completion arrives");
+            CHECK(t->paused && !t->probing, "delayed busy probe stays paused: paused=%d probing=%d count=%u completions=%d records=%u", t->paused, t->probing, t->count, completions, Rlive);
+            t->due = GetTickCount64(); recheck_traffic();
+            t->due = GetTickCount64(); recheck_traffic();
+            CHECK(!paused_at(reports) && Wn == 1, "quiet folder returns using original coverage");
+            CHECK(Rlive == 1, "probe files are not backfilled");
+            on_event(cover, FILE_ACTION_ADDED, L"reports\\returned.txt", 20, now_ft());
+            on_event(cover, FILE_ACTION_ADDED, L"build\\personal.txt", 18, now_ft());
+            CHECK(Rlive == 3, "returned folder and a quiet build name accept new files");
         }
-        for (int i = 0; i < Wn; i++) if (W[i]->h) CloseHandle(W[i]->h);
+        CloseHandle(cover->h);
         while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
-        for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
-        free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
+        _aligned_free(cover->buf); free(cover); free(W); W = NULL; Wn = Wcap = 0;
+        CloseHandle(iocp); iocp = NULL;
         while (traffic_head) { traffic *left = traffic_head; traffic_head = left->next; free(left->root); free(left); }
-        wdel(L"reports\\returned.txt"); wdel(L"reports\\skipped.txt"); wdel(L"neighbour\\ordinary.txt"); wdel(L"reports"); wdel(L"neighbour"); reset();
+        /* Fixtures stay in the task's console folder for coordinator cleanup. */
+        reset();
     }
     {   /* S1: files replaced, written to or turned into a folder after the list was shown stay; the file renamed away stays too */
         reset();

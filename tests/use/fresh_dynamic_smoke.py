@@ -108,17 +108,18 @@ def inside():
     thread.start()
     try:
         time.sleep(10)  # two shortened retry/probe cycles
-        assert app.count() == 0, 'busy seeded folder returned prematurely'
+        before = app.count()
+        assert 0 < before < 1000, 'busy ordinary folder did not pause'
         (reports / 'ordinary.txt').write_bytes(b'normal')
         time.sleep(2)
-        assert app.count() == 1, 'ordinary watched file did not show'
+        assert app.count() == before + 1, 'ordinary watched file did not show'
         stop.set()
         thread.join()
         time.sleep(6)
-        assert app.count() == 1, 'quiet return imported skipped output'
+        assert app.count() == before + 1, 'quiet return imported skipped output'
         (build / 'after-return.txt').write_bytes(b'new')
         time.sleep(3)
-        assert app.count() == 2, 'quiet seeded folder did not return'
+        assert app.count() == before + 2, 'quiet folder did not return'
     finally:
         stop.set()
         thread.join()

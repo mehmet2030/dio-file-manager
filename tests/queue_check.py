@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -89,7 +90,9 @@ def check_candidate(args, main_root, work):
     build_candidate(build, cui_source(main_root), work / 'console')
     if args.mode == 'typecheck':
         return
-    os.environ['DFM_EXE'] = str(build / 'MinSizeRel/dio-file-manager.exe')
+    test_exe = build / 'MinSizeRel/dfm-test.exe'
+    shutil.copyfile(build / 'MinSizeRel/dio-file-manager.exe', test_exe)
+    os.environ['DFM_EXE'] = str(test_exe)
     for name in use_check_names(args.mode, args.use_checks):
         smoke_work = work / args.mode / Path(name).stem
         os.environ['DFM_USE_WORK'] = str(smoke_work)

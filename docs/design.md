@@ -281,10 +281,10 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   the folder above (never a drive's top or the profile folder), so three worktrees that a build fills show as one group.
   Windows, Program Files, Program Files (x86), ProgramData, Recovery and $WinREAgent at a drive's top, and
   AppData, $Recycle.Bin, System Volume Information and `.git` stay excluded, as do the user's TEMP/TMP,
-  profile dot folders and this program's copy-temporary files. Other names are only startup guesses:
-  `.agent-work`, node_modules, caches and build/output folders start paused, then use the activity check.
-  Any other folder that produces 128 arrival/rename events within ten seconds is paused too.
-  A paused folder loses live watching. After ninety minutes a ten-second probe checks its present activity.
+  profile dot folders and this program's copy-temporary files. All other folders start watched, regardless of name.
+  A folder that produces 128 arrival/rename events within ten seconds is paused too.
+  A paused folder stops creating records and metadata work. Shared recursive notifications stay armed to cover neighbours;
+  pausing does not allocate sibling subscriptions. After ninety minutes a ten-second probe checks its present activity.
   A quiet folder returns; a busy one waits another ninety minutes. Files from a pause or probe are not imported.
   Existing listed files are retained. Ordinary watched neighbours continue to report new files. A file created and
   deleted within a moment never shows. The bar says how many groups there are and has Move to Trash for the selected groups

@@ -44,6 +44,8 @@ U.InvalidateRect.argtypes = [W.HWND, C.c_void_p, W.BOOL]
 
 class App:
     def __init__(self, name, path, view='grid', theme='light', extra=()):
+        subprocess.run([sys.executable, r'C:\Users\Omid\.agents\tools\gaming.py', 'check'],
+                       check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         self.started = time.monotonic()
         self.name, self.folder, self.view = name, path, view
         self.theme = theme

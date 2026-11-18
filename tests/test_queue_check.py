@@ -23,13 +23,15 @@ class QueueBuildTest(unittest.TestCase):
                 folders.append(path.parent)
                 self.assertEqual(path.parent.parent, owned)
                 self.assertTrue(path.parent.is_dir())
+                (path / 'MinSizeRel').mkdir(parents=True)
+                (path / 'MinSizeRel/dio-file-manager.exe').write_bytes(b'test executable')
 
             def run(argv, **_):
                 if argv[0] == 'git':
                     return SimpleNamespace(stdout=str(root / '.git'))
                 checks.append(Path(argv[1]).name)
                 self.assertEqual(Path(os.environ['DFM_EXE']),
-                                 folders[-1] / 'build/MinSizeRel/dio-file-manager.exe')
+                                 folders[-1] / 'build/MinSizeRel/dfm-test.exe')
 
             with patch.object(queue_check, 'run', side_effect=run), \
                     patch.object(queue_check, 'build_candidate', side_effect=build), \

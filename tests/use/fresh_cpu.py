@@ -105,7 +105,12 @@ def sample(view, run):
         assert t0 <= result['started_at'] <= result['last_write_at'] <= t0 + elapsed, 'writer outlasted the CPU window: %s' % row
         assert not row['missed'], row
         if view == 'open':
-            assert row['listed_files'] == 3000, row
+            assert 0 < row['listed_files'] < 3000, row  # busy program output pauses
+            ordinary = folder / 'ordinary'
+            ordinary.mkdir()
+            (ordinary / 'personal.txt').write_bytes(b'user file')
+            time.sleep(3)
+            assert sum(g[1] for g in app.snap()['fresh']) == row['listed_files'] + 1, 'ordinary arrival lost'
         return row
     finally:
         if writer:
