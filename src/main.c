@@ -359,8 +359,7 @@ static void poll_next(void) {
     /* a check holds the swap while this file exists, to change the selection during a slow listing */
     const char *gate = test_mode ? getenv("DFM_TEST_HOLD_RELOAD") : NULL;
     if (gate && GetFileAttributesA(gate) != INVALID_FILE_ATTRIBUTES) { cui_request_wakeup(A.ui, 0.03f); return; }
-    bool same = (A.loc == LOC_FOLDER && !strcmp(next_list->path, A.path)) || (A.loc == LOC_FRESH && next_list->vkind == FS_V_FRESH);
-    if (!same || A.searching || fs_list_state(next_list) != FS_DONE) {
+    if (A.loc != LOC_FOLDER || A.searching || strcmp(next_list->path, A.path) != 0 || fs_list_state(next_list) != FS_DONE) {
         /* the folder cannot be read any more (deleted, drive gone): show what F5 would show */
         bool gone = A.loc == LOC_FOLDER && !A.searching && !strcmp(next_list->path, A.path) && fs_list_state(next_list) == FS_FAILED;
         quiet_cleanup();
@@ -410,8 +409,7 @@ static void poll_fresh(void) {   /* Just Made is open and the trail changed: lis
     if (!forced && v == fresh_seen) return;
     if (act_jobs_active() || (A.sel_n && !forced)) { if (forced) fresh_force_refresh(); cui_request_wakeup(A.ui, 0.2f); return; }
     fresh_seen = v;
-    if (forced) app_reload();
-    else { next_list = fs_list_start_virtual(FS_V_FRESH, A.sort_key, A.sort_desc); cui_request_wakeup(A.ui, .03f); }
+    app_reload();
 }
 
 static void poll_watch(void) {
