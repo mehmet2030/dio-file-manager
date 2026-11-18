@@ -157,7 +157,7 @@ void ui_list_view(void) {
     }
     cui_grid_opts options = { .row_height = DETAILS_ROW_H, .selected = A.sel, .hide_checkboxes = true,
                               .sort = &sort, .cursor = &A.cursor, .anchor = &A.anchor };
-    if (cui_data_grid_begin(ui, id, cs.cols, cs.n, A.vis_n, &first, &last, &options)) {
+    if (cui_data_grid_begin_ex(ui, id, cs.cols, cs.n, A.vis_n, &first, &last, &options)) {
         A.first_row = first; A.last_row = last;
         A.hover = -1;   /* this frame's rows set it; a hover left from an earlier frame would send a background drop into that folder */
         ui_band_begin();

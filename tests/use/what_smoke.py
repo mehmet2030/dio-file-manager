@@ -33,9 +33,9 @@ def gaming():
 
 def inside():
     results = []
-    configs = [('grid-light', 'grid', 'light', '1080x720'), ('list-dark', 'list', 'dark', '1080x720')]
+    configs = [('grid-light', 'grid', 'light', '1440x900'), ('list-dark', 'list', 'dark', '1440x900')]
     if not REAL:
-        configs += [('grid-dark', 'grid', 'dark', '1080x720'), ('list-light', 'list', 'light', '1080x720'),
+        configs += [('grid-dark', 'grid', 'dark', '1440x900'), ('list-light', 'list', 'light', '1440x900'),
                     ('narrow-persian', 'grid', 'dark', '390x844')]
 
     def ai(a, name, action=2, picture=None):
