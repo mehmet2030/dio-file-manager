@@ -18,6 +18,7 @@ import ghost_smoke as gs
 WORK = base.WORK
 FIX = WORK / 'fixture'
 REAL = os.environ.get('DFM_REAL_WHAT') == '1'
+TARGET = ROOT if REAL else FIX
 PERSIAN = 'گزارش فروش و نتیجه‌های ماه گذشته برای بررسی وضعیت کسب‌وکار.txt'
 
 
@@ -69,7 +70,7 @@ def inside():
         a = None
         before = {str(p.relative_to(FIX)): p.read_bytes() for p in FIX.rglob('*') if p.is_file()}
         try:
-            a = base.App(label, FIX, view, theme, ('--zoom', '3' if view == 'grid' else '0', '--size', size))
+            a = base.App(label, TARGET, view, theme, ('--zoom', '3' if view == 'grid' else '0', '--size', size))
             a.wait_ready()
             assert a.snap()['what']['runs'] == 0, 'ran without a request'
             name = 'src' if label == 'list-dark' else PERSIAN if label == 'narrow-persian' else 'README.md'
@@ -132,9 +133,10 @@ def main():
     for path in (WORK / 'tmp', WORK / 'appdata', FIX / 'src'):
         path.mkdir(parents=True, exist_ok=True)
     os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
-    (FIX / 'README.md').write_text((ROOT / 'README.md').read_text(encoding='utf-8'), encoding='utf-8')
-    (FIX / PERSIAN).write_text('گزارش فروش ماه گذشته: میزان فروش ده درصد بیشتر شد.', encoding='utf-8')
-    (FIX / 'src/main.c').write_text('/* Source code for the file manager. */\nint main(void) { return 0; }\n')
+    if not REAL:
+        (FIX / 'README.md').write_text((ROOT / 'README.md').read_text(encoding='utf-8'), encoding='utf-8')
+        (FIX / PERSIAN).write_text('گزارش فروش ماه گذشته: میزان فروش ده درصد بیشتر شد.', encoding='utf-8')
+        (FIX / 'src/main.c').write_text('/* Source code for the file manager. */\nint main(void) { return 0; }\n')
     if '--inside' in sys.argv:
         return inside()
     gaming()

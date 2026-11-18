@@ -309,7 +309,11 @@ void ctxmenu_end(cui_ctx *ui) { cui__popup_end(ui); }
 bool ctxmenu_submenu_begin(cui_ctx *ui, const char *label) {
     cui_id row = cui_make_id(ui, label), child = row ^ 0xA17u;
     cui_id parent = ui->pb_depth ? ui->pb_stack[ui->pb_depth - 1].id : 0;
+    cui_popup *sub = cui__popup_get(ui, child, false);
+    bool enter = ui->kpressed[CUI_KEY_ENTER];
+    if (sub && sub->open) ui->kpressed[CUI_KEY_ENTER] = 0; /* Enter belongs to the child, not its highlighted parent. */
     bool chosen = cui_menu_item(ui, label, .icon = CUI_ICON_SPARKLES, .shortcut = "\xE2\x80\xBA");
+    ui->kpressed[CUI_KEY_ENTER] = enter;
     cui__menu_nav *nav = cui_state(ui, parent ^ 0x4E4156u, sizeof *nav);
     bool right = nav->highlight == nav->item_count - 1 && cui_key_pressed(ui, CUI_KEY_RIGHT);
     if (chosen || right) {

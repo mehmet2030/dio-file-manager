@@ -278,7 +278,6 @@ void ui_list_skeleton(void) {
     float sm = cui_theme_get(ui)->text_sm;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border = 1, .radius = cui_theme_get(ui)->radius_control, .clip = true, .gap = 0) {
         cui_row(ui, .width = CUI_FILL, .height = CUI_PX(40), .bg = CUI_COLOR_SURFACE_MUTED, .align = CUI_ALIGN_CENTER) {
-            const char *gh = ui_ghost_for(name);
             for (int c = 0; c < cs.n; c++) {
                 if (hide[c]) continue;
                 bool last = cs.kind[c] == C_STAR;
@@ -294,8 +293,7 @@ void ui_list_skeleton(void) {
             cui_column(ui, .width = CUI_FILL, .gap = 0) {
                 for (int r = 0; r < rows; r++) {
                     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(36), .align = CUI_ALIGN_CENTER) {
-                        const char *gh = ui_ghost_for(name);
-            for (int c = 0; c < cs.n; c++) {
+                        for (int c = 0; c < cs.n; c++) {
                             if (hide[c]) continue;
                             float w = cs.cols[c].width, pct = 0.5f + 0.01f * (float)((r * 7) % 21);
                             if (cs.kind[c] == C_STAR) { cui_gap(ui, 0); continue; }
