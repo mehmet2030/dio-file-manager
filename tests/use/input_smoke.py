@@ -188,12 +188,16 @@ class App:
         self.key(13)
         return self.wait_ready()
 
-    def close(self):
+    def close(self, *, asynchronous=False):
         if self.proc.poll() is not None:
             return
-        self.keys(())
+        if not asynchronous:
+            self.keys(())
         U.AttachThreadInput(self.our_tid, self.tid, False)
-        self.msg(0x10)
+        if asynchronous:
+            U.PostMessageW(self.hwnd, 0x10, 0, 0)
+        else:
+            self.msg(0x10)
         try:
             self.proc.wait(timeout=3)
         except subprocess.TimeoutExpired:

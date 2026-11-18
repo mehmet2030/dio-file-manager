@@ -225,13 +225,7 @@ def run_real(exe, label, roots, folder):
     finally:
         K.CloseHandle(h)
         # A slow window must still return the results of the capped scan.
-        base.U.AttachThreadInput(a.our_tid, a.tid, False)
-        base.U.PostMessageW(a.hwnd, 0x10, 0, 0)
-        try:
-            a.proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            a.proc.kill()
-            a.proc.wait()
+        a.close(asynchronous=True)
 
 
 def real_inside():
