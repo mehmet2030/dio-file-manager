@@ -306,7 +306,10 @@ void ui_sidebar_snapshot(FILE *f) {
 void ui_sidebar_places(void) {
     cui_ctx *ui = A.ui;
     /* The sheet body must reserve the footer's height; only its places list scrolls. */
-    if (app_is_narrow()) ui->nodes[cui__current(ui)].flags &= ~CUI_NF_SCROLL_Y;
+    if (app_is_narrow()) {
+        ui->nodes[cui__current(ui)].flags &= ~CUI_NF_SCROLL_Y;
+        ui->nodes[cui__current(ui)].gap = 0;   /* the places list supplies its own inset above the footer */
+    }
     if (eject.thread) {
         cui_request_wakeup(ui, .05f);
         if (InterlockedCompareExchange(&eject.done, 0, 0)) {
@@ -324,13 +327,14 @@ void ui_sidebar_places(void) {
         }
     }
     memset(eject.buttons, 0, sizeof eject.buttons);
-    cui_rect pane = cui_get_rect(ui, cui_make_id(ui, "places"));   /* last frame's */
+    cui_rect pane = cui_get_rect(ui, cui_make_id(ui, "places-scroll"));   /* last frame's */
     float name_w = (pane.w > 0 ? pane.w : 240.0f) - 70.0f;   /* the label's room: the pane less its padding, the row's, the icon and the gap */
     char key[8];
     int top = 0;
     sbm.hit = sbm.open_here = false;
     srow_n = 0;
-    cui_column(ui, .id = "places", .width = CUI_FILL, .height = CUI_FILL, .pad_x = 8, .pad_bottom = 8, .gap = 2, .scroll_y = true) {
+    /* Scroll state must not share the navigation highlight group's "places" id. */
+    cui_column(ui, .id = "places-scroll", .width = CUI_FILL, .height = CUI_FILL, .pad_x = 8, .pad_top = app_is_narrow() ? 8.0f : 0.0f, .pad_bottom = 8, .gap = 2, .scroll_y = true) {
         if (!sidebar_is_hidden("recent")) {
             top++;
             if (place_row("Recent", CUI_ICON_CLOCK, A.loc == LOC_RECENT)) app_navigate("@1");
