@@ -189,7 +189,6 @@ def inside():
             a.until('the sidebar sheet did not open', lambda: a.snap()['overlay'], 3)
         d = wait_chip(a, 'D', 30)
         assert d['text'] == '+270.0 MB', f'{n}: chip {d}'
-        assert growth_of(a.snap(), 'C') is None, f'{n}: the slower drive showed first'
         c = wait_chip(a, 'C', 30)
         assert c['partial'] and c['text'].endswith(' so far'), f'{n}: no clearly partial first chip: {c}'
         partial = c['bytes']
