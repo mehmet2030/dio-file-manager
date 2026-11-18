@@ -592,15 +592,20 @@ part at the end of the usage bar (danger colour above 90 % used, as the bar). A 
 popover: the total in large type, one line under it ("since Nov 10"), up to 6 folders with their growth and a thin bar in
 proportion, and one quiet line "Also shrank: <folder> -X GB". A folder holds only its own growth (its measured subfolders are
 listed on their own), so nothing is counted twice; "Other folders on C:" is the rest. A click on a folder opens it and closes the
-popover; Esc closes it. Tooltip of the chip: "18.4 GB more than on Nov 10". A drive with less growth, no snapshot yet, or a
+popover; Esc closes it. Tooltip of the chip: "18.4 GB more than on Nov 10". A drive with less growth, no qualifying total yet, or a
 removable or network drive shows nothing at all (no "not yet" text).
 
 Day one. Growth against last week needs a snapshot a week old, so until then the figure is "new files in the last 7 days" (files
 created in the last 7 days, counted by the first scan), and nothing else about the week to come. After 6 days the figure is the size now less the size in the newest snapshot that is 6 days old or more.
 
-How. `src/growth.c`: one background thread (below-normal priority and background I/O) walks each fixed drive with the folder-size
+During that first scan the chip says "so far" and counts only files from completed directory listings. Its popover also says
+the count is still partial. The finished snapshot replaces it. In a narrow sidebar the chip shortens "so far" to an ellipsis;
+if the drive's full name still cannot fit beside it, the name becomes its drive letter, so the drive remains identifiable.
+
+How. `src/growth.c`: up to three below-normal-priority workers walk fixed drives in parallel with the folder-size
 engine's directory reader (`fsz_read`, which also adds up the bytes of files created since a time; the engine has no second walker).
-It starts 6 s after the window and walks a drive whose newest snapshot is 18 hours old or more (or missing), and looks again every
+The first scan publishes a partial total at most once every 3 s when completed listings add enough bytes; completed snapshots
+keep their existing format and counting. Scanning starts 6 s after the window and walks a drive whose newest snapshot is 18 hours old or more (or missing), and looks again every
 6 hours, so a download made yesterday shows today. Of three snapshots in a row the middle one is dropped when the outer two are under 2 days apart, so the one 6 days old is kept. It keeps the folders of 256 MB or more (400 at most, the largest) with their size and new-file bytes, at most 5 snapshots
 a drive and none older than 40 days, in `%APPDATA%\dio-file-manager\growth.txt` (text, never in the user's folders, at most 512 KB).
 `src/ui_growth.c`: the chip, the lighter part and the popover; the window reads the totals once a frame (a lock and a few
@@ -612,6 +617,22 @@ feature as the baseline): exe at most 30,000 bytes larger (20,480: 712,192 again
 answered in under 50 ms during the scan (15 to 50 ms measured); peak working set at most the baseline's plus 20 MB (it was below
 it); idle CPU below 0.1 % of one core after the scan (0.08 %); `growth.txt` at most 512 KB (25 KB for `E:\w`). The scan of `E:\w` takes
 about 160 s at below-normal priority.
+
+Installed real-drive check, 2026-11-18: a hash-identical copy of local main `be94a50`, installed at 02:56:40 +01:00, ran on a
+hidden desktop with isolated settings and snapshot storage. These are first-scan new-file totals, not a comparison with last week.
+
+| Drive | New-file bytes | First chip | Finished chip | Snapshot observed |
+| --- | ---: | ---: | ---: | ---: |
+| C: | 38,768,844,913 | 9.547 s | 404.641 s | 404.700 s |
+| D: | 0 | Hidden below the 100 MiB threshold | Hidden | 8.306 s |
+| E: | 73,482,064,063 | 10.188 s | 113.922 s | 114.026 s |
+
+C: passed the 600 s first-chip limit. The slowest sampled window answer was 3.950 ms against the 50 ms limit, with no timeouts.
+Peak working set was 173.668 MiB; this run had no matching baseline memory measurement. Idle CPU failed: 0.859% of one core over
+20 s, and all five 30 s windows exceeded the unchanged 0.1% limit (0.937%, 0.572%, 0.517%, 2.237%, 0.831%). This is not an overall
+budget pass. The installed-copy capture shows readable C: and E: names and chips and the open C: popover; its displayed totals
+are +38.8 GB and +73.5 GB. Raw evidence is in the task's `r6-installed-real` folder, with `growth-budget.log`, `.err`, `.json`,
+`growth.growth-paint` and `installed-proof.json`; the delivery screenshot is `evidence/what-grew-installed.png`.
 
 ## Size budget
 
