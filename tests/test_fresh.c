@@ -246,7 +246,7 @@ int main(void) {
         arm(cover); settle(false);
         CHECK(Rlive == 1, "ordinary handoff file is listed");
         if (t) {
-            t->due = GetTickCount64(); recheck_traffic();
+            t->due = GetTickCount64(); recheck_traffic(GetTickCount64());
             CHECK(t->probing, "retry begins an activity probe");
             for (int i = 0; i < 128; i++) { wchar_t name[60]; swprintf(name, 60, L"reports\\busy-%03d.txt", i); wfile(name, 1); }
             Sleep(30); t->due = GetTickCount64(); ov = NULL;
@@ -266,8 +266,8 @@ int main(void) {
             }
             CHECK(completions > 0, "delayed busy probe completion arrives");
             CHECK(t->paused && !t->probing, "delayed busy probe stays paused: paused=%d probing=%d count=%u completions=%d records=%u", t->paused, t->probing, t->count, completions, Rlive);
-            t->due = GetTickCount64(); recheck_traffic();
-            t->due = GetTickCount64(); recheck_traffic();
+            t->due = GetTickCount64(); recheck_traffic(GetTickCount64());
+            t->due = GetTickCount64(); recheck_traffic(GetTickCount64());
             CHECK(!paused_at(reports) && Wn == 1, "quiet folder returns using original coverage");
             CHECK(Rlive == 1, "probe files are not backfilled");
             on_event(cover, FILE_ACTION_ADDED, L"reports\\returned.txt", 20, now_ft());
@@ -289,6 +289,33 @@ int main(void) {
                 CHECK(packets < 4, "unrelated traffic cannot starve retry phase %d", phase);
             }
             CHECK(!paused_at(reports), "quiet A returns while B's queue stays nonempty");
+        }
+        {   /* S6: A's later deadline crosses while B's second marker is already queued. */
+            HANDLE original = iocp;
+            iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+            traffic *a = new_traffic(reports); pause_traffic(a); a->probing = true;
+            traffic *b = new_traffic(L"E:\\another-busy-folder"); pause_traffic(b);
+            b->due = GetTickCount64(); a->due = ~0ULL;
+            OVERLAPPED first = { 0 }, ahead = { 0 }, late = { 0 };
+            PostQueuedCompletionStatus(iocp, 0, 4, &first);
+            ov = NULL; next_completion(&bytes, &key, &ov, 0);
+            CHECK(ov == &first && traffic_drain == 2, "B starts the first marker pass");
+            a->due = GetTickCount64() + 20;
+            PostQueuedCompletionStatus(iocp, 0, 4, &ahead);
+            ov = NULL; next_completion(&bytes, &key, &ov, 0);
+            CHECK(ov == &ahead && traffic_drain == 1, "work precedes the queued second marker");
+            Sleep(30);
+            PostQueuedCompletionStatus(iocp, 0, 4, &late);
+            ov = NULL; next_completion(&bytes, &key, &ov, 0);
+            traffic *still = paused_at(reports);
+            CHECK(!ov && still && still->probing, "B's cutoff cannot finish A before A's queued activity");
+            ov = NULL; next_completion(&bytes, &key, &ov, 0);
+            CHECK(ov == &late, "A's own drain reads its queued busy packet first");
+            uint32_t live = Rlive;
+            for (int i = 0; i < 128; i++) on_event(cover, FILE_ACTION_ADDED, L"reports\\late.txt", 16, now_ft());
+            still = paused_at(reports);
+            CHECK(still && !still->probing && Rlive == live, "A stays paused without importing its delayed busy output");
+            CloseHandle(iocp); iocp = original; traffic_drain = 0;
         }
         CloseHandle(cover->h);
         while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;

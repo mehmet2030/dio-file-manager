@@ -467,11 +467,11 @@ static DWORD traffic_wait(void) {
     return (DWORD)wait;
 }
 
-static void recheck_traffic(void) {
+static void recheck_traffic(ULONGLONG cutoff) {
     ULONGLONG now = GetTickCount64();
     for (traffic **p = &traffic_head; *p;) {
         traffic *t = *p;
-        if (!t->paused || t->due > now) { p = &t->next; continue; }
+        if (!t->paused || t->due > cutoff) { p = &t->next; continue; }
         if (!t->probing) { t->probing = true; t->count = 0; t->due = now + busy_probe; }
         else {
             *p = t->next; free(t->root); free(t); continue;
@@ -481,10 +481,12 @@ static void recheck_traffic(void) {
 }
 
 static unsigned traffic_drain;
+static ULONGLONG traffic_cutoff;
 static BOOL next_completion(DWORD *bytes, ULONG_PTR *key, OVERLAPPED **ov, DWORD wait) {
     /* Two FIFO passes count queued completions, then the names buffered until those watches re-arm.
      * Each pass has at most one completion per watch; continuous unrelated writes cannot extend it. */
-    if (!traffic_drain && traffic_wait() == 0 && PostQueuedCompletionStatus(iocp, 0, 3, NULL)) traffic_drain = 2;
+    ULONGLONG cutoff = GetTickCount64();
+    if (!traffic_drain && traffic_wait() == 0 && PostQueuedCompletionStatus(iocp, 0, 3, NULL)) { traffic_drain = 2; traffic_cutoff = cutoff; }
     for (;;) {
         BOOL ok = GetQueuedCompletionStatus(iocp, bytes, key, ov, wait);
         if (!*ov && ok && *key == 3) {
@@ -492,10 +494,10 @@ static BOOL next_completion(DWORD *bytes, ULONG_PTR *key, OVERLAPPED **ov, DWORD
                 if (PostQueuedCompletionStatus(iocp, 0, 3, NULL)) continue;
                 traffic_drain = 0; return FALSE;
             }
-            recheck_traffic();
+            recheck_traffic(traffic_cutoff);   /* later deadlines need their own drain of the names queued for them */
             *key = 0; SetLastError(WAIT_TIMEOUT); return FALSE;
         }
-        if (!*ov && !ok && GetLastError() == WAIT_TIMEOUT && !traffic_drain) recheck_traffic();
+        if (!*ov && !ok && GetLastError() == WAIT_TIMEOUT && !traffic_drain) recheck_traffic(cutoff);
         return ok;
     }
 }
