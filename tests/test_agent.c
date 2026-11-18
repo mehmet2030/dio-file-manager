@@ -263,6 +263,23 @@ static void why_checks(void) {
     CHECK(agent_why_offer(), "turned on again");
 }
 
+static void what_checks(void) {
+    char prompt[60000], out[1400];
+    agent_build_what_prompt(sandbox, "tmp7731.txt", false, prompt, sizeof prompt);
+    CHECK(strstr(prompt, "What is this: describe the file") && strstr(prompt, "The file starts with:") && strstr(prompt, "description") && !strstr(prompt, "made_by"), "What carries one file's evidence and asks only for its description");
+    agent_build_what_prompt(sandbox, "cache-x", true, prompt, sizeof prompt);
+    CHECK(strstr(prompt, "Inside the selected folder") && strstr(prompt, "readme.txt") && strstr(prompt, "Never run commands"), "What reuses bounded folder evidence and read-only permissions");
+    CHECK(agent_parse_what("```json\n{\"description\":\"گزارش فروش ماه گذشته است.\"}\n```", out, sizeof out) && strstr(out, "گزارش"), "a Persian description is intact");
+    CHECK(!agent_parse_what("{\"description\":\"cut", out, sizeof out), "cut answer refused");
+    CHECK(!agent_parse_what("{\"description\":\"\"}", out, sizeof out), "empty answer refused");
+    CHECK(!agent_parse_what("{\"description\":\"a\",\"description\":\"b\"}", out, sizeof out), "duplicate description refused");
+    CHECK(!agent_parse_what("{\"nested\":{\"description\":\"a\"}}", out, sizeof out), "nested description refused");
+    char longtext[500]; memset(longtext, 'a', 400); longtext[400] = 0;
+    snprintf(prompt, sizeof prompt, "{\"description\":\"%s\"}", longtext);
+    CHECK(!agent_parse_what(prompt, out, sizeof out), "overlong answer refused rather than cut");
+    CHECK(!agent_parse_what("{\"description\":\"sample\"}", out, 4), "small output buffer refuses truncation");
+}
+
 static int real_why(const char *path) {   /* a real agent (Claude Code, Haiku) on one real item: DFM_REAL_WHY=<file or folder>; prints the prompt size and the answer */
     char dir[MAX_PATH], name[MAX_PATH];
     snprintf(dir, sizeof dir, "%s", path);
@@ -313,6 +330,7 @@ int main(void) {
     answers_read();
     prompt_carries_content();
     why_checks();
+    what_checks();
     runner();
     older_claude();
     printf(failures ? "%d FAILED\n" : "all agent checks passed\n", failures);

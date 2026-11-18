@@ -305,6 +305,25 @@ bool popover_menu_begin(cui_ctx *ui, const char *id, int placement, float width,
 
 void ctxmenu_end(cui_ctx *ui) { cui__popup_end(ui); }
 
+/* CUI menu items close all popups on choice; a submenu keeps its parent open. */
+bool ctxmenu_submenu_begin(cui_ctx *ui, const char *label) {
+    cui_id row = cui_make_id(ui, label), child = row ^ 0xA17u;
+    cui_id parent = ui->pb_depth ? ui->pb_stack[ui->pb_depth - 1].id : 0;
+    bool chosen = cui_menu_item(ui, label, .icon = CUI_ICON_SPARKLES, .shortcut = "\xE2\x80\xBA");
+    cui__menu_nav *nav = cui_state(ui, parent ^ 0x4E4156u, sizeof *nav);
+    bool right = nav->highlight == nav->item_count - 1 && cui_key_pressed(ui, CUI_KEY_RIGHT);
+    if (chosen || right) {
+        cui_popup *p = cui__popup_get(ui, parent, false);
+        if (p) p->open = true;
+        cui__popup_set(ui, child, true);
+        ui->kpressed[CUI_KEY_RIGHT] = 0;
+    }
+    if (cui_key_pressed(ui, CUI_KEY_LEFT)) { cui__popup_set(ui, child, false); ui->kpressed[CUI_KEY_LEFT] = 0; }
+    cui_popup *p = cui__popup_get(ui, parent, false);
+    if (!p || !p->open) cui__popup_set(ui, child, false);
+    return cui__popup_begin(ui, child, row, CUI_PLACE_RIGHT_START, 248, 8, 0, true);
+}
+
 bool ctxmenu_is_open(cui_ctx *ui) {
     cui_popup *p = menu_active ? cui__popup_get(ui, menu_active, false) : NULL;
     return p && p->open;

@@ -64,7 +64,7 @@ static struct {
 static void toast_info(const char *title, const char *desc) { cui_toast(A.ui, title, .description = desc, .duration = 6); }
 static void toast_bad(const char *title, const char *desc) { cui_toast(A.ui, title, .description = desc, .tone = CUI_TONE_DANGER, .duration = 8); }
 
-bool ui_ghost_active(void) { return G.n > 0 || ui_about_active(); }   /* grey names are on screen: the cells are a line taller */
+bool ui_ghost_active(void) { return G.n > 0; }   /* grey names are on screen: the cells are a line taller */
 
 const char *ui_ghost_for(const char *name) {
     if (!G.n || strcmp(G.dir, A.path)) return NULL;
@@ -399,7 +399,6 @@ void ui_ghost_keys(void) {
     if (cui_shortcut(ui, CUI_MOD_CTRL | CUI_MOD_SHIFT, CUI_KEY_R) && !cui_wants_keyboard(ui)) ui_ghost_suggest();
     if (cui_shortcut(ui, CUI_MOD_SHIFT, CUI_KEY_SLASH) && !cui_wants_keyboard(ui)) ui_ghost_why();
     if (ui_popup_open_any(ui) || cui_wants_keyboard(ui)) return;
-    if (ui_about_state() == 1 && cui_key_pressed(ui, CUI_KEY_ESCAPE)) ui_about_dismiss();
     if (G.why && cui_key_pressed(ui, CUI_KEY_ESCAPE)) { why_close(); G.w_gone = true; }
     if ((G.n || G.job) && cui_key_pressed(ui, CUI_KEY_ESCAPE)) { stop_run(); clear_ghosts(); G.last_result = "dropped"; }
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_Z) && G.undo_toast) { cui_toast_dismiss(ui, G.undo_toast - 1); G.undo_toast = 0; G.undo_taken = true; start_undo(); }
@@ -568,7 +567,6 @@ void ui_ghost_frame(void) {
     if ((A.loc != LOC_FOLDER || A.searching) && (G.n || G.job)) { stop_run(); clear_ghosts(); }   /* search results come from many folders: names would be matched by name only */
     agent_set_notify(A.hwnd);
     poll_jobs();
-    ui_about_poll();
     worker_poll();
     why_watch();
     G.tab_ok = G.n && !G.job && !ui_popup_open_any(ui) && !cui_wants_keyboard(ui);   /* what a Tab press may take (see ui_ghost_grab_tab) */
@@ -586,15 +584,13 @@ void ui_ghost_frame(void) {
     memset(&G.r_accept, 0, sizeof G.r_accept); memset(&G.r_drop, 0, sizeof G.r_drop); memset(&G.r_cancel, 0, sizeof G.r_cancel);
     G.r_why = G.r_off = G.r_done = G.r_trash = (cui_rect){ 0 };
     if (!G.picking) G.pop_open = 0;
-    int ab = ui_about_state();
-    bool running = G.job != NULL, show = G.picking || running || G.n > 0 || ab || G.why;
+    bool running = G.job != NULL, show = G.picking || running || G.n > 0 || G.why;
     if (!show) return;
     if (G.why == W_ANSWER && !G.picking) { why_card(); return; }
     char chip[96], status[96];
     agent_choice_text(chip, sizeof chip);
     if (!chip[0]) snprintf(chip, sizeof chip, "Choose an agent");
-    if (ab && !running && !G.n) ui_about_status(status, sizeof status);
-    else if (G.picking && !running && !G.n) snprintf(status, sizeof status, G.why || G.after_fn == ui_ghost_why ? "Which agent should look into it?" : G.after_fn ? "Which agent should read the files?" : "Pick an agent");
+    if (G.picking && !running && !G.n) snprintf(status, sizeof status, G.why || G.after_fn == ui_ghost_why ? "Which agent should look into it?" : G.after_fn ? "Which agent should read the files?" : "Pick an agent");
     else if (G.why == W_RUN) snprintf(status, sizeof status, "Looking into itâ¦");
     else if (running) {   /* the text never changes width, so Cancel stays under the pointer */
         snprintf(status, sizeof status, "Reading %d file%s\xE2\x80\xA6", G.asked, G.asked == 1 ? "" : "s");
@@ -611,7 +607,6 @@ void ui_ghost_frame(void) {
             G.r_chip = cui_last_rect(ui);
             if (G.want_pick) { G.want_pick = false; G.pick_frames = 0; cui_popover_open(ui, "agentpick"); }
             if (G.picking) picker();
-            if (ab && !running && !G.n) ui_about_buttons();
             if (G.why == W_OFFER && !G.picking && !running && !G.n) {
                 if (cui_button(ui, "Don't offer", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) { agent_why_offer_set(false); G.why = W_NONE; }
                 G.r_off = cui_last_rect(ui);
@@ -667,7 +662,7 @@ void ui_ghost_snapshot(FILE *f) {
 }
 
 void ui_ghost_shutdown(void) {
-    ui_about_shutdown();
+    ui_what_shutdown();
     stop_run();
     why_close();
     drop_job(&G.f2job);

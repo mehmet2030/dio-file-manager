@@ -15,6 +15,19 @@ if pid_file:
     open(pid_file + '.prompt', 'wb').write(prompt.encode('utf-8'))
 mode_file = os.environ.get('DFM_STUB_MODE')
 mode = open(mode_file).read().strip() if mode_file and os.path.exists(mode_file) else 'ok'
+if prompt.startswith('What is this:'):
+    if mode == 'slow':
+        time.sleep(600)
+    if mode == 'broken':
+        sys.stdout.write('{"description":"cut')
+        sys.exit(0)
+    if mode == 'fail':
+        sys.exit(1)
+    text = ('گزارش فروش ماه گذشته است. آمار فروش و نتیجه‌های ماه رو نگه می‌داره.' if 'گزارش' in prompt
+            else 'A folder of source code for the file manager. It contains the files used to build the app.' if 'the folder' in prompt.splitlines()[0]
+            else 'A text document with notes about this project. It explains how to build and use the app.')
+    sys.stdout.buffer.write(json.dumps({'description': text}, ensure_ascii=False).encode('utf-8'))
+    sys.exit(0)
 if prompt.startswith('The owner of this PC found'):   # Why is this here: modes why-safe (also ok), why-careful, why-keep, broken, slow
     if mode == 'slow':
         time.sleep(600)
@@ -33,14 +46,7 @@ if mode == 'broken':
     sys.stdout.write('Here you go: {"names":[{"old":"' + (files[0][0] if files else 'x') + '","new":"Beach')
     sys.exit(0)
 out = []
-about = 'About lines for the files' in prompt   # About lines: one line per file, in the same answer shape
 for i, (name, snip) in enumerate(files):
-    if about:
-        line = ('Inspection notes with warehouse measurements, safety signs and access routes for the next visit.'
-                if mode == 'long-about' else 'خلاصه گزارش فروش' if re.search(r'[؀-ۿ]', snip) else 'Notes about ' + name)
-        out.append({'old': name, 'new': line})
-        continue
-
     stem, dot, ext = name.rpartition('.')
     ext = dot + ext if dot else ''
     if re.search(r'[؀-ۿ]', snip):

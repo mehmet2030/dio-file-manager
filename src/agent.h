@@ -47,12 +47,14 @@ bool agent_looks_machine_made(const char *name);   /* IMG_1234.jpg, a8f3c2e1.pdf
    entries inside it and next to it, the start of a text file) so any agent can answer; the agent may only read. The answer is
    {"made_by":"..","used":"..","trash":"safe|careful|keep"}; verdict 0 safe, 1 careful, 2 keep (anything else reads as careful). */
 size_t agent_build_why_prompt(const char *dir, const char *name, bool is_dir, char *out, size_t cap);
+size_t agent_build_what_prompt(const char *dir, const char *name, bool is_dir, char *out, size_t cap);
+bool agent_parse_what(const char *text, char *out, size_t cap);
 bool agent_parse_why(const char *text, char *made, size_t mcap, char *used, size_t ucap, int *verdict);
 bool agent_why_offer(void);                  /* the offer after a pause on one item; on until the user turns it off */
 void agent_why_offer_set(bool on);
 /* Builds the prompt for files in one folder: names (and a text snippet when the file is plain text). */
 size_t agent_build_prompt(const char *dir, const char *const *names, int n, char *out, size_t cap);
-/* The same list with another first part (About lines): head, then "1. name" lines, with a text snippet for plain text files. */
+/* The same list with another first part: head, then "1. name" lines, with a text snippet for plain text files. */
 size_t agent_build_list(const char *head, const char *dir, const char *const *names, int n, char *out, size_t cap);
 
 /* Checks only (the window passes them from --test-state): DFM_TEST_AGENT is the command line of a stand-in agent,

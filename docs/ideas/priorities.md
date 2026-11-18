@@ -10,7 +10,7 @@ Omid's words: «یه ایده‌ای هم خودم دارم برای اضافه 
 | 2 | Either Keyboard Search (S13, round 1) | round 1 | no | small | Smallest; helps every day with Persian and English names |
 | 3 | Agent base + Ghost names (S08, round 2), with the grey F2 name of S19 for one file | round 2 | yes | medium | First agent feature; builds the shared part: pick the agent once, run in the background, preview, Undo |
 | 4 | Why is this here (S04, round 2) | round 2 | yes | medium | Uses the agent base; pairs with the disk tree when space is low |
-| 5 | About lines (S06, round 2) | round 2 | yes | medium | Uses the agent base; waits on where the lines are kept |
+| 5 | What is this ([#9](https://github.com/omid3098/dio-file-manager/issues/9), replaces stopped #5) | Omid | yes | small | Explains one file or folder on request, beside that item |
 | 6 | What Grew This Week (S21, round 1) | round 1 | no | medium | Needs weekly size snapshots; reuses the disk tree's measuring |
 | 7 | Fresh Trail / Just Made (S03, round 1) | round 1 | no | medium | Needs watching where new files appear across drives |
 | 8 | Blink Compare (S19, round 1) | round 1 | no | medium | Stands alone; useful, less often needed |

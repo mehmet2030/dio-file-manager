@@ -30,24 +30,6 @@ if(NOT DFM_CUI_RTL)
     "and writes cmake/cui-pin.cmake.")
 endif()
 
-# Only the Details grid needs variable row heights. Patch a build-local copy of
-# the pinned source so other checkouts can share the read-only CUI tree.
-find_package(Git REQUIRED)
-set(grid_offsets_patch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cui-grid-offsets.patch")
-set(grid_source_dir "${CMAKE_CURRENT_BINARY_DIR}/dfm-cui")
-file(MAKE_DIRECTORY "${grid_source_dir}")
-configure_file("${cui_SOURCE_DIR}/src/cui_grid.c" "${grid_source_dir}/cui_grid.c" COPYONLY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${grid_offsets_patch}")
-execute_process(COMMAND "${GIT_EXECUTABLE}" apply --no-index --ignore-space-change "${grid_offsets_patch}"
-                WORKING_DIRECTORY "${grid_source_dir}" RESULT_VARIABLE grid_patch_result)
-if(NOT grid_patch_result STREQUAL "0")
-  message(FATAL_ERROR "The Details grid height patch does not apply to the pinned CUI source")
-endif()
-get_target_property(cui_sources cui SOURCES)
-list(FILTER cui_sources EXCLUDE REGEX "(^|/)cui_grid[.]c$")
-set_property(TARGET cui PROPERTY SOURCES ${cui_sources} "${grid_source_dir}/cui_grid.c")
-target_include_directories(cui PRIVATE "${cui_SOURCE_DIR}/src")
-
 file(GLOB DFM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 # The .rc embeds the icon (resource id 1: CUI loads it as the window class icon).
 add_executable(dio-file-manager ${DFM_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src/dio-file-manager.rc)
@@ -61,7 +43,7 @@ add_dependencies(dio-file-manager dfm-version)
 target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 # The file views use the pinned CUI internals for their row layout, popup input and sidebar hit strip.
 # The internal context layout must match the text-shaping build of CUI.
-set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c src/ui_about.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
+set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
   COMPILE_DEFINITIONS CUI_TEXT_SHAPING)
 target_compile_definitions(dio-file-manager PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32)

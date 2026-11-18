@@ -451,7 +451,7 @@ Ollama); it ships none and asks for no key.
   it. The choice (agent and model) is kept in `%APPDATA%\dio-file-manager\agent.txt` and never asked again. The chip on the bar
   ("Claude Code · Haiku") opens the same popover any time to change it. With no agent installed the bar says so and shows the
   download links; nothing else changes.
-- **Asking.** Select files (with none selected nothing happens; folders are skipped) and press Ctrl+Shift+R or use "Suggest names" in the item menu. The agent
+- **Asking.** Select files (with none selected nothing happens; folders are skipped) and press Ctrl+Shift+R or use "AI > Suggest names" in the item menu. The agent
   may only read: Claude Code gets `-p --tools Read --permission-mode dontAsk --disable-slash-commands --strict-mcp-config --safe-mode` (no hooks, plugins or servers of the user's own setup),
   Codex a read-only sandbox that ignores its config file (so none of its MCP servers), Gemini plan mode. Text files send their first 1,500 bytes; pictures and PDFs are opened by the
   agent itself. A run stops after 3 minutes. The window never waits for it (a job on its own thread; the prompt is written
@@ -479,48 +479,19 @@ Ollama); it ships none and asks for no key.
   not in the exe
   file; the feature added 29.7 KB to the exe (agent.c and ui_ghost.c code, 21 KB of it).
 
-## About lines
+## What is this
 
-Row 5 of the list (issue #5). The agent reads the files of a folder and writes one short line about each; the line shows grey
-under the name (grid, compact) or below the file details (list). It uses the same installed agent, the same bar and the same chip as Agent
-names, so the choice is made once ("یه بار، هر جا خواستم عوض کنم"). Omid decided that the lines stay in the app's own
-settings and are never written as files into his folders.
+Row 5, [issue #9](https://github.com/omid3098/dio-file-manager/issues/9), replaces About lines (#5, stopped). Right-click one file or folder and choose **AI > What is this**. Only this explicit request runs the chosen agent. A small popover beside the item first says "Reading this item…", then shows one or two short sentences explaining what it is and what it is for. Esc or a click elsewhere closes it and cancels a pending run. Changing the selection or folder also drops it. There are no persistent descriptions, automatic offers, About settings, or lines under names; old About storage is left untouched and never read.
 
-- **Asking.** Select files and use "Add About Lines" in the item menu (the selection only; a selection of folders only reads
-  nothing and says "Select files to read"; when every file has its line the toast says "Every file here has its line"). The agent may only read, with the
-  same flags as Agent names. The prompt asks for one line of at most 100 characters that says what the file is and what it is for,
-  without repeating the name, in the language of the file's own content (a Persian text gets a Persian line). Files go in
-  batches of 30, at most 120 files a run; a file that already has a line is not sent again.
-- **The offer.** After the third file opened in one folder, and only when an agent is installed and some file there has no
-  line, the bar of Ghost names shows "N files" with the button that reads the whole folder, and a close mark ("Not now", also
-  Esc). Not now is remembered for that folder (the last one dismissed) until the app closes; leaving the folder hides the offer. Nothing is offered when no
-  agent is installed. The first use with no agent chosen opens the picker once.
-- **Showing.** The line is secondary text, one line cut with an ellipsis in the grid, the full text across the visible row in Details. It wraps in a narrow pane and stays
-  in place as the columns scroll sideways. Only rows that show a description grow. A suggested name that waits for Accept (Agent names) is shown instead of the line;
-  starting About lines drops such waiting suggestions.
-- **Changed files.** A line belongs to the folder, name, size and modified time. A file that changed has no line any more (it is
-  simply not found); nothing is cleaned up on disk until the 3,000-entry cap drops the oldest.
-- **Off and clear.** The folder's right-click menu has "About Lines" (a check: on or off, kept in the file as `#off`) and
-  "Clear About Lines of This Folder", with an "About lines of this folder cleared · Undo" toast (12 s; Undo brings the lines back). They show only where lines exist, or to turn
-  them on again. The View options popup holds 420 px and a seventh row sat out of sight, so they are not there.
-- **Safe lines.** Every answer is cleaned: the first line only, control characters and direction marks dropped, 160 bytes at
-  most. A broken or empty answer shows "No lines this time" and changes nothing; a finished run says "N lines added · Kept in the app's settings, not in the folder." Cancel kills the agent's process tree; a run stops after
-  3 minutes.
-- **Not built.** Search over the lines (the mock has it), and a hint when no agent is installed.
-- **Cost.** Nothing runs at start. Exe: +10,240 bytes over main at 55ea19b (budget 20,000; the whole exe stays under 819,200).
-  The lines file at 3,000 entries is 208,400 bytes (budget under 1 MB). Checks that fail over the budget (check 15 of
-  `tests/use/about_smoke.py`): idle CPU with lines on screen, the mean of five 30 s windows under 0.1 % of one core and no
-  window over 0.25 % (a single window on this busy PC can spike to 0.2 % also for the stock exe, so the mean is the fair test);
-  the longest window message delay under 50 ms while a run goes; working set growth under 2 MB.
-  The shared Reading bar stays visible while the window sleeps until timeout or completion. Replacing the five-second
-  redraws reduced mean run CPU from 0.250 % to 0.062 % of one core in back-to-back runs on the same fixture
-  (58 drawn frames during the sample on 1602bc0 and zero with deadline-based wakeups).
+The same agent choice and picker serve this feature. Evidence gathering is shared with Why: metadata, a bounded folder listing and a text snippet. File contents and names are untrusted; the agent may only read. Errors stay in the popover in plain words. Names and answers wrap, including Persian; the surface follows the app's light or dark theme and fits narrow windows.
+
+[Issue #10](https://github.com/omid3098/dio-file-manager/issues/10): all agent features in the right-click menu live in the **AI** submenu: Suggest names, What is this, and Why is this here? The existing keyboard shortcuts, F2 suggestion, offers, bar and agent chip are unchanged.
 
 ## Why is this here
 
 Omid (2026-11-17): «این ایدهٔ جالبیه واسه وقتی که فضای دیسک کم باشه». Select one file or folder you do not know; the agent chosen for Ghost names (the same single choice, the same chip and picker) says what made it, whether anything still uses it, and whether it is safe to trash.
 
-- **Asking.** The `?` key, "Why is this here?" in the item menu, or the offer: after the selection rests on one item for 4 seconds the bar shows "Why is this here?" with the chip and "Don't offer" (turns the offer off for good; kept as `why_offer=0` in `agent.txt`; the key and menu still work). The offer is also there in the disk tree (Ctrl+3), where the selection is the same.
+- **Asking.** The `?` key, "AI > Why is this here?" in the item menu, or the offer: after the selection rests on one item for 4 seconds the bar shows "Why is this here?" with the chip and "Don't offer" (turns the offer off for good; kept as `why_offer=0` in `agent.txt`; the key and menu still work). The offer is also there in the disk tree (Ctrl+3), where the selection is the same.
 - **The prompt** carries what the app reads itself (date, size, the first 40 entries inside a folder, up to 30 entries in its parent with the selected item first and same-stem neighbours next, the start of a text file) and tells the agent to read only; the agent never deletes, moves or changes anything. Archives and binaries are judged from metadata and neighbours, not opened with Read. The answer explains the item, never the agent's read or listing failures. Disposable outputs with no runtime role may be Safe to trash; a matching folder name alone does not establish a complete extracted copy. Check first names a concrete unresolved dependency or risk of losing unique content; source/tests still referenced by the build are Keep it.
 - **The answer** is a card in the place of the bar: the verdict first and largest (Safe to trash green, Check first amber, Keep it red), then "Made by" and "Still used", one sentence each. "Move to Trash" is there for the first two (the app's own Trash move with its Undo toast) and Done. An unknown verdict reads as Check first, never Safe. A new selection or Esc closes the card and stops a run.
 - **Budgets** (checks in `tests/use/why_smoke.py`): exe growth at most 20,000 bytes and the exe under 819,200; idle CPU under 0.1 % of one core with the offer, a run and the card; the window answers in under 50 ms while a run goes; working set growth at most 10 MB.

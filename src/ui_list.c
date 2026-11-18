@@ -10,10 +10,6 @@
 enum { C_NAME, C_LOC, C_SIZE, C_TIME, C_TYPE, C_STAR };
 enum { DETAILS_ROW_H = 36 };
 
-/* The standard CUI grid with optional document offsets from cui-grid-offsets.patch. */
-CUI_API bool dfm_data_grid_begin(cui_ctx *ui, const char *id, const cui_grid_column *cols, int ncols, int nrows,
-                                 int *first, int *last, const cui_grid_opts *o, float (*offset)(int));
-
 typedef struct colset { cui_grid_column cols[6]; int kind[6]; int n; } colset;
 
 static int sort_key_of(int kind) {
@@ -130,17 +126,10 @@ static void fresh_location(cui_ctx *ui, int row, bool hovered, const char *path)
     ui_location_tooltip(ui, 0x7C300000u + (cui_id)row, cut && hot ? path : NULL, cell);
 }
 
-static float about_width(void) { return fmaxf(1.0f, A.content_w - 52.0f); }
-
-bool ui_list_prepare_rows(void) { return ui_about_list_prepare(about_width()); }
-
-float ui_list_row_y(int row) { return DETAILS_ROW_H * (float)row + ui_about_list_extra_before(row); }
+float ui_list_row_y(int row) { return DETAILS_ROW_H * (float)row; }
 
 void ui_list_view(void) {
     cui_ctx *ui = A.ui;
-    float old_y = ui_list_row_y(A.first_row);
-    bool about_rows = ui_list_prepare_rows();
-    float about_w = about_width();
     A.cols = 1; A.cell_h = DETAILS_ROW_H;
     colset cs;
     columns_for(&cs);
@@ -159,14 +148,6 @@ void ui_list_view(void) {
     star_hot_prev = star_hot_now; star_hot_now = false;
     bool reset = A.reset_scroll;   /* a new listing starts at the top: the rows built last are not the ones in view */
     if (reset) { ui_list_scroll_to("list", 0); A.reset_scroll = false; }
-    else {
-        float delta = ui_list_row_y(A.first_row) - old_y;
-        if (delta) {
-            float y, ty, view_h;
-            ui_scroll_get("list", &y, &ty, &view_h);
-            ui_scroll_jump("list", y + delta);
-        }
-    }
     if (A.reveal1) {   /* an item chosen by a program: in view, centred when it is off screen */
         int idx = A.reveal1 - 1;
         A.reveal1 = 0;
@@ -176,8 +157,7 @@ void ui_list_view(void) {
     }
     cui_grid_opts options = { .row_height = DETAILS_ROW_H, .selected = A.sel, .hide_checkboxes = true,
                               .sort = &sort, .cursor = &A.cursor, .anchor = &A.anchor };
-    if (dfm_data_grid_begin(ui, id, cs.cols, cs.n, A.vis_n, &first, &last, &options, about_rows ? ui_list_row_y : NULL)) {
-        float scroll_x = ui->nodes[ui->nodes[cui__current(ui)].parent].scroll_x;
+    if (cui_data_grid_begin(ui, id, cs.cols, cs.n, A.vis_n, &first, &last, &options)) {
         A.first_row = first; A.last_row = last;
         A.hover = -1;   /* this frame's rows set it; a hover left from an earlier frame would send a background drop into that folder */
         ui_band_begin();
@@ -199,16 +179,7 @@ void ui_list_view(void) {
             if (r == first) A.first_rect = row_r;
             if (row_hot && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT)) { if (!A.sel[r]) app_select_only(r); A.cursor = r; A.ctx_item = true; }
             const char *name = app_item_name(r);
-            const char *gh = ui_ghost_for(name), *ab = gh ? NULL : ui_about_for(r);
-            if (ab) {
-                float about_h = ui_about_list_extra_before(r + 1) - ui_about_list_extra_before(r);
-                ui->nodes[cui__current(ui)].pad[2] = about_h;
-                /* The description spans the visible row below its aligned metadata. */
-                int n = cui__absolute(ui, 0, 36 + scroll_x, DETAILS_ROW_H, about_w, about_h);
-                cui__open(ui, n);
-                cui_text(ui, ab, .width = CUI_FILL, .line_height = 1.3f, .color = CUI_COLOR_TEXT_SECONDARY);
-                cui__close(ui);
-            }
+            const char *gh = ui_ghost_for(name);
             for (int c = 0; c < cs.n; c++) {
                 char buf[FS_PATH_MAX];
                 switch (cs.kind[c]) {
@@ -307,6 +278,7 @@ void ui_list_skeleton(void) {
     float sm = cui_theme_get(ui)->text_sm;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border = 1, .radius = cui_theme_get(ui)->radius_control, .clip = true, .gap = 0) {
         cui_row(ui, .width = CUI_FILL, .height = CUI_PX(40), .bg = CUI_COLOR_SURFACE_MUTED, .align = CUI_ALIGN_CENTER) {
+            const char *gh = ui_ghost_for(name);
             for (int c = 0; c < cs.n; c++) {
                 if (hide[c]) continue;
                 bool last = cs.kind[c] == C_STAR;
@@ -322,7 +294,8 @@ void ui_list_skeleton(void) {
             cui_column(ui, .width = CUI_FILL, .gap = 0) {
                 for (int r = 0; r < rows; r++) {
                     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(36), .align = CUI_ALIGN_CENTER) {
-                        for (int c = 0; c < cs.n; c++) {
+                        const char *gh = ui_ghost_for(name);
+            for (int c = 0; c < cs.n; c++) {
                             if (hide[c]) continue;
                             float w = cs.cols[c].width, pct = 0.5f + 0.01f * (float)((r * 7) % 21);
                             if (cs.kind[c] == C_STAR) { cui_gap(ui, 0); continue; }

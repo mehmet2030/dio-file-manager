@@ -567,12 +567,13 @@ static void menu_items(void) {
         if (cui_menu_item(ui, "Copy", .icon = CUI_ICON_COPY, .shortcut = "Ctrl C")) do_copy(false);
         cui_menu_separator(ui);
         if (!virt && cui_menu_item(ui, "Rename\xE2\x80\xA6", .icon = CUI_ICON_PENCIL, .shortcut = "F2", .disabled = !one)) act_rename();
-        if (!virt) {
+        if (!virt && ctxmenu_submenu_begin(ui, "AI")) {
             char sl[96];
             ui_ghost_menu_label(sl, sizeof sl);
             if (cui_menu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) ui_ghost_suggest();
-            if (cui_menu_item(ui, "Add About Lines", .icon = CUI_ICON_SPARKLES)) ui_about_menu_start();
-            if (A.loc == LOC_FOLDER && cui_menu_item(ui, "Why is this here?", .icon = CUI_ICON_SPARKLES, .shortcut = "?", .disabled = !one)) ui_ghost_why();
+            if (cui_menu_item(ui, "What is this", .icon = CUI_ICON_INFO, .disabled = !one)) ui_what_start();
+            if (cui_menu_item(ui, "Why is this here?", .icon = CUI_ICON_SPARKLES, .shortcut = "?", .disabled = !one)) ui_ghost_why();
+            ctxmenu_end(ui);
         }
         if (A.loc != LOC_RECENT && cui_menu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) do_trash();
         if (A.loc == LOC_RECENT && cui_menu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) remove_recent();
@@ -596,11 +597,6 @@ static void menu_items(void) {
         cui_menu_separator(ui);
         if (cui_menu_item(ui, "Open in Terminal", .icon = CUI_ICON_TERMINAL)) act_open_terminal();
         if (cui_menu_item(ui, "Properties", .icon = CUI_ICON_INFO)) properties(false);
-        if (ui_about_have_here() || ui_about_off()) {   /* only where the lines are, or to turn them on again */
-            cui_menu_separator(ui);
-            if (cui_menu_item(ui, "About Lines", .icon = CUI_ICON_SPARKLES, .checked = !ui_about_off())) ui_about_toggle();
-            if (ui_about_have_here() && cui_menu_item(ui, "Clear About Lines of This Folder", .icon = CUI_ICON_X)) ui_about_clear();
-        }
     }
 }
 
@@ -962,6 +958,7 @@ void act_frame(void) {
         cui_canvas(ui, "popanchor", CUI_PX(aw), CUI_PX(ah), paint_none, NULL, 0);
         ui_anchor_passthrough(ui);
     }
+    ui_what_frame();
     name_popover();
     context_menu();
     conflict_dialog();
