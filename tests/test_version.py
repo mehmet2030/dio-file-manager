@@ -42,7 +42,16 @@ def main():
         assert short2 != short and version() == f'v1.2.3 +{short2}'
         assert version('v1.2.4') == 'v1.2.4'  # workflow creates this tag after building
         assert version() == f'v1.2.3 +{short2}'
-    print('PASS: untagged, release, dirty, new commit, unchanged header and workflow release')
+        # Published releases can live on a branch outside the local build's ancestry.
+        run('git', 'checkout', '-q', '--orphan', 'published', cwd=repo)
+        run('git', 'commit', '-qm', 'published', cwd=repo)
+        for tag in ('v1.2.9', 'v1.2.11', 'v99.0.0-preview'):
+            run('git', 'tag', tag, cwd=repo)
+        run('git', 'checkout', '-q', '--detach', short2, cwd=repo)
+        assert version() == f'v1.2.11 +{short2}'
+        source.write_text('three')
+        assert version() == f'v1.2.11 +{short2}*'
+    print('PASS: untagged, release, dirty, new commit, unchanged header, workflow release and highest disconnected release')
 
 
 if __name__ == '__main__':

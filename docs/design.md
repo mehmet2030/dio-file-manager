@@ -82,7 +82,8 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
 - **Sidebar version (#11):** the running build sits in a separate 32 px footer below the scrolling rows,
   16 px from the left edge, in 12 px body type and the theme's muted text colour. It stays at the bottom,
   including in the narrow-window sheet, and never covers a row. An exact release shows its tag (`v0.1.11`);
-  a local build adds its short commit (`v0.1.11 +abcdef0`, plus `*` for uncommitted changes).
+  a local build uses the highest release tag in the repository, including tags outside its ancestry,
+  and adds its short commit (`v0.1.11 +abcdef0`, plus `*` for uncommitted changes).
   The build refreshes this identity each time; the release workflow passes its selected tag before creating it.
 - **Grid view (default):** cells about 112 px wide; a 64 px icon above the name; the name centred,
   up to two lines (GNOME Files 47 has three: lines 3, wrap word-char, ellipsize middle; three lines make the
