@@ -1,7 +1,7 @@
 /* Console checks of the Just Made grouping (src/fresh.c, included so its static grouping can be called without a watcher thread):
  * an unzipped folder with a subfolder is one group, a quiet gap splits a group, sibling folders filled together join their
  * parent (and keep climbing) but never a drive root or the profile folder, the noise rules hide the system's own folders and
- * only the system's temp folders (a project's `tmp` shows), and a Persian folder name groups like any other. */
+ * bulk output, caches and system temp folders (a project's ordinary `tmp` shows), and a Persian folder name groups like any other. */
 #include <stdlib.h>
 static int fail_member_alloc;
 static void *member_realloc(void *p, size_t n) {
@@ -197,7 +197,9 @@ int main(void) {
     CHECK(!fresh_path_excluded(L"E:\\scratch\\tmp2\\a.log") && !fresh_path_excluded(L"E:\\scratch\\a.log"), "a folder that only starts like TMP");
     CHECK(fresh_path_excluded(L"E:\\w\\proj\\.git\\objects\\ab"), ".git");
     CHECK(fresh_path_excluded(L"C:\\Users\\Omid\\.claude\\x.json") && !fresh_path_excluded(L"C:\\Users\\Omid\\Downloads\\.hidden"), "dot folder under the profile");
-    CHECK(!fresh_path_excluded(L"E:\\w\\proj\\.agent-work\\task\\tmp\\shot1.png"), "a project's tmp folder shows");
+    CHECK(fresh_path_excluded(L"E:\\w\\proj\\.agent-work\\task\\tmp\\shot1.png"), "agent output is excluded");
+    CHECK(!fresh_path_excluded(L"E:\\Photos\\build\\holiday.jpg") && !fresh_path_excluded(L"E:\\Photos\\bin\\holiday.jpg"), "personal folders keep their files");
+    CHECK(fresh_path_excluded(L"E:\\w\\node_modules\\pkg\\a.js") && !fresh_path_excluded(L"E:\\w\\node_modules2\\a.js"), "bulk folder boundaries");
     CHECK(!fresh_path_excluded(L"E:\\Temp\\a.log") && !fresh_path_excluded(L"E:\\w\\proj\\temp\\a.log"), "a folder named Temp elsewhere shows");
     CHECK(fresh_path_excluded(L"\\\\?\\C:\\Program Files\\x\\y.dll") && !fresh_path_excluded(L"E:\\Program Files stuff\\y.dll"), "Program Files only at the top");
     CHECK(fresh_path_excluded(L"E:\\w\\x\\file.txt.dfm-copy-1234567890"), "this program's copy temp file");
@@ -208,7 +210,22 @@ int main(void) {
     GetCurrentDirectoryW(MAX_PATH, tdir);
     wcscat_s(tdir, MAX_PATH, L"\\fresh_t");
     CreateDirectoryW(tdir, NULL);
+    wcscpy_s(g_test_root, 1040, tdir);
     clean();
+    {   /* output never reaches metadata or grouping; its neighbour still appears */
+        reset(); wfile(L"CMakeLists.txt", 1);
+        for (size_t i = 0; i < sizeof fresh_excluded_folders / sizeof *fresh_excluded_folders; i++) {
+            if (fresh_excluded_folders[i].scope == NOISE_ROOT) continue;
+            wchar_t name[100]; swprintf(name, 100, L"%ls\\hidden.obj", fresh_excluded_folders[i].name);
+            ev(FILE_ACTION_ADDED, name); ev(FILE_ACTION_RENAMED_OLD_NAME, name); ev(FILE_ACTION_RENAMED_NEW_NAME, name);
+        }
+        CHECK(Rlive == 0 && pend_n == 0, "bulk files never reach metadata or grouping");
+        wfile(L"a.txt", 1); ev(FILE_ACTION_ADDED, L"a.txt"); settle(false);
+        CHECK(Rlive == 1 && !(R[0].flags & RF_NEW), "the file beside output is shown");
+        wfile(L"build", 1); ev(FILE_ACTION_ADDED, L"build"); settle(false);
+        CHECK(Rlive == 2, "a file named build is not a build folder");
+        wdel(L"build"); wdel(L"a.txt"); wdel(L"CMakeLists.txt"); reset();
+    }
     {   /* S1: files replaced, written to or turned into a folder after the list was shown stay; the file renamed away stays too */
         reset();
         static const wchar_t *const nm5[6] = { L"a.txt", L"b.txt", L"c.txt", L"d.txt", L"e.txt", L"f.txt" };

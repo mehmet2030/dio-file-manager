@@ -279,8 +279,14 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   when it has to shorten the middle. Hover over a shortened path to see it in the tooltip. A group is the files of one folder
   with at most 10 minutes between two of them. Groups of sibling folders written within 30 seconds of each other, and a subfolder inside a group's folder, join
   the folder above (never a drive's top or the profile folder), so three worktrees that a build fills show as one group.
-  Not counted: the user's %TEMP% and %TMP%, Windows, Program Files, ProgramData, AppData, `.git`, dot folders in the profile,
-  the Recycle Bin and this program's own copy files; a project's own `tmp` folder is counted. A file that is created and
+  The one folder-name list is `fresh_excluded_folders` in `src/fresh.c`: Windows, Program Files, Program Files (x86),
+  ProgramData, Recovery and $WinREAgent at a drive's top; AppData, $Recycle.Bin, System Volume Information, `.git`,
+  `.agent-work`, `node_modules`, `.cache`, `__pycache__`, `_cacache`, CMakeFiles, `.gradle`, `.next` and `.nuxt` anywhere;
+  and build, out, obj, bin, target and dist inside a project. A project has a `.git`, CMakeLists.txt, package.json,
+  Cargo.toml, pyproject.toml, go.mod or Directory.Build.props in that folder or an ancestor. Ordinary personal folders
+  with those six names still count. The user's %TEMP% and %TMP%, dot folders in the profile and this program's own copy
+  files also stay out; a project's ordinary `tmp` folder is counted. Excluded events leave before file metadata,
+  grouping or list work, including removals and renames. A file that is created and
   deleted within a moment never shows. The bar says how many groups there are and has Move to Trash for the selected groups
   (Delete does the same): their new files, only those, go to the Recycle Bin with a toast and Undo; Undo puts the files back,
   and they show again as a new group. Double click opens the group's folder. It stays empty after a restart (it only knows

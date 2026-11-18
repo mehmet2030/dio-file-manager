@@ -42,6 +42,15 @@ def main():
         s, g = wait_group(a, str(burst), 2000)
         OUT['burst'] = g.get(str(burst))
         assert str(burst) in g and g[str(burst)][1] == 2000, g
+        time.sleep(32)   # keep this pair separate from the preceding burst group
+        bulk = SB / 'project'; bulk.mkdir()
+        (bulk / 'CMakeLists.txt').write_text('# test project\n', encoding='utf-8')
+        for name in ('build', 'out', 'obj', 'bin', 'CMakeFiles', 'target', 'dist', 'node_modules', '.cache', '__pycache__', '_cacache', '.git', '.agent-work'):
+            d = bulk / name; d.mkdir(); (d / 'hidden.obj').write_bytes(b'x')
+        (bulk / 'beside.txt').write_bytes(b'x')
+        s, g = wait_group(a, str(bulk), 2)
+        OUT['bulk_exclusion'] = g.get(str(bulk))
+        assert str(bulk) in g and g[str(bulk)][1] == 2 and not s['fresh_missed'], g
         time.sleep(32)   # groups that fill within 30 s of each other merge into their parent: keep the cases apart
         zipd = SB / 'dl'; zipd.mkdir()
         for i in range(30): (zipd / f'p{i}.png').write_bytes(b'y' * 500)

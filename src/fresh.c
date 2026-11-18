@@ -93,6 +93,40 @@ static bool seg_is(const wchar_t *s, size_t n, const wchar_t *lit) { if (wcslen(
 
 static wchar_t g_temp[2][MAX_PATH];   /* the user's %TEMP% and %TMP% (long form): the system's own scratch space, not a project's tmp folder */
 static bool g_temp_ready;
+static wchar_t g_test_root[1040];   /* an explicit test watch is its own sandbox, regardless of its ancestors */
+
+enum { NOISE_ANY, NOISE_ROOT, NOISE_PROJECT };
+/* The one place to change Just Made's excluded folder names and their scope. */
+static const struct { const wchar_t *name; int scope; } fresh_excluded_folders[] = {
+    { L"Windows", NOISE_ROOT }, { L"Program Files", NOISE_ROOT }, { L"Program Files (x86)", NOISE_ROOT },
+    { L"ProgramData", NOISE_ROOT }, { L"Recovery", NOISE_ROOT }, { L"$WinREAgent", NOISE_ROOT },
+    { L"AppData", NOISE_ANY }, { L"$Recycle.Bin", NOISE_ANY }, { L"System Volume Information", NOISE_ANY },
+    { L".git", NOISE_ANY }, { L".agent-work", NOISE_ANY }, { L"node_modules", NOISE_ANY },
+    { L".cache", NOISE_ANY }, { L"__pycache__", NOISE_ANY }, { L"_cacache", NOISE_ANY },
+    { L"CMakeFiles", NOISE_ANY }, { L".gradle", NOISE_ANY }, { L".next", NOISE_ANY }, { L".nuxt", NOISE_ANY },
+    { L"build", NOISE_PROJECT }, { L"out", NOISE_PROJECT }, { L"obj", NOISE_PROJECT },
+    { L"bin", NOISE_PROJECT }, { L"target", NOISE_PROJECT }, { L"dist", NOISE_PROJECT }
+};
+
+static bool in_project(const wchar_t *path, size_t len) {
+    static wchar_t known[1100];   /* consecutive build events share this already-recognized parent */
+    if (wcslen(known) == len && !wcsncmp(path, known, len)) return true;
+    static const wchar_t *const markers[] = { L".git", L"CMakeLists.txt", L"package.json", L"Cargo.toml", L"pyproject.toml", L"go.mod", L"Directory.Build.props" };
+    wchar_t parent[1100];
+    size_t requested = len;
+    while (len > 3) {
+        for (size_t i = 0; i < sizeof markers / sizeof *markers; i++) {
+            swprintf(parent, 1100, L"%.*ls\\%ls", (int)len, path, markers[i]);
+            if (GetFileAttributesW(parent) != INVALID_FILE_ATTRIBUTES) {
+                wcsncpy_s(known, 1100, path, requested);
+                return true;
+            }
+        }
+        while (len && path[len - 1] != L'\\') len--;
+        if (len) len--;
+    }
+    return false;
+}
 
 static void load_temp(void) {
     static const wchar_t *const names[2] = { L"TEMP", L"TMP" };
@@ -122,6 +156,9 @@ static bool under_temp(const wchar_t *p) {
 bool fresh_path_excluded(const wchar_t *p) {
     if (!wcsncmp(p, L"\\\\?\\", 4)) p += 4;
     if (under_temp(p)) return true;
+    const wchar_t *full = p;
+    size_t test_len = wcslen(g_test_root);
+    if (test_len && wcslen(p) >= test_len && CompareStringOrdinal(p, (int)test_len, g_test_root, (int)test_len, TRUE) == CSTR_EQUAL && (!p[test_len] || p[test_len] == L'\\')) p += test_len;
     if (p[0] && p[1] == L':') p += 2;
     int depth = 0, users_at = -10;
     while (*p) {
@@ -133,10 +170,12 @@ bool fresh_path_excluded(const wchar_t *p) {
         depth++;
         if (seg_is(p, n, L"Users")) users_at = depth;
         if (depth == users_at + 2 && p[0] == L'.') return true;   /* Users, a profile, then a dot folder: the tools' own settings */
-        if (depth == 1 && (seg_is(p, n, L"Windows") || seg_is(p, n, L"Program Files") || seg_is(p, n, L"Program Files (x86)") ||
-                           seg_is(p, n, L"ProgramData") || seg_is(p, n, L"Recovery") || seg_is(p, n, L"$WinREAgent"))) return true;
-        if (seg_is(p, n, L"AppData") || seg_is(p, n, L".git") ||
-            seg_is(p, n, L"$Recycle.Bin") || seg_is(p, n, L"System Volume Information")) return true;
+        for (size_t i = 0; i < sizeof fresh_excluded_folders / sizeof *fresh_excluded_folders; i++) {
+            if (!seg_is(p, n, fresh_excluded_folders[i].name)) continue;
+            int scope = fresh_excluded_folders[i].scope;
+            if (scope == NOISE_ANY || (scope == NOISE_ROOT && depth == 1) ||
+                (scope == NOISE_PROJECT && *e && in_project(full, (size_t)(p - full) - 1))) return true;
+        }
         if (!*e && n > 17 && wcsstr(p, L".dfm-copy-")) return true;   /* this program's own copy temp file */
         p = e;
     }
@@ -450,17 +489,18 @@ static volatile LONG g_open;   /* the Just Made list is on screen */
 static int last_badge, shown_badge;   /* the badge number as last computed, and as the window was last woken for it (the window starts with none) */
 static bool last_missed, shown_missed;
 
-static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, uint64_t now) {
+static bool on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, uint64_t now) {
     wchar_t full[1100];
     size_t rl = wcslen(w->root);
-    if (rl + 1 + nlen >= 1090) return;
+    if (rl + 1 + nlen >= 1090) return false;
     memcpy(full, w->root, rl * sizeof(wchar_t));
     full[rl] = L'\\';
     memcpy(full + rl + 1, name, nlen * sizeof(wchar_t));
     full[rl + 1 + nlen] = 0;
+    if (fresh_path_excluded(full)) return false;
     char u8[FS_PATH_MAX];
     if (action == FILE_ACTION_REMOVED || action == FILE_ACTION_RENAMED_OLD_NAME || action == FILE_ACTION_MODIFIED) {
-        if (fs_w_to_u8(full, u8, sizeof u8) <= 0) return;
+        if (fs_w_to_u8(full, u8, sizeof u8) <= 0) return false;
         EnterCriticalSection(&lk);
         int i = find_rec(u8);
         if (i >= 0 && !(R[i].flags & RF_DEAD)) {
@@ -468,13 +508,12 @@ static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
             else { rec_kill(i); g_changed = true; }
         }
         LeaveCriticalSection(&lk);
-        return;
+        return i >= 0;
     }
-    if (action != FILE_ACTION_ADDED && action != FILE_ACTION_RENAMED_NEW_NAME) return;
-    if (fresh_path_excluded(full)) return;
+    if (action != FILE_ACTION_ADDED && action != FILE_ACTION_RENAMED_NEW_NAME) return false;
     if (w->top) {   /* a new folder next to the ones that have a handle */
         DWORD a = GetFileAttributesW(full);
-        if (w->dirs_only && (a == INVALID_FILE_ATTRIBUTES || (!(a & FILE_ATTRIBUTE_DIRECTORY) && (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))))) return;   /* a profile's own top: its new folders and files count, not the system's hidden ones (ntuser.dat logs) */
+        if (w->dirs_only && (a == INVALID_FILE_ATTRIBUTES || (!(a & FILE_ATTRIBUTE_DIRECTORY) && (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))))) return false;   /* a profile's own top: its new folders and files count, not the system's hidden ones (ntuser.dat logs) */
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
             if (!(a & FILE_ATTRIBUTE_REPARSE_POINT) && attach(full, true, false, false)) {
                 int budget = 4000;
@@ -482,13 +521,14 @@ static void on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
                 scan_new(full, &budget, now);
                 LeaveCriticalSection(&lk);
             }
-            return;
+            return true;
         }
     }
-    if (fs_w_to_u8(full, u8, sizeof u8) <= 0) return;
+    if (fs_w_to_u8(full, u8, sizeof u8) <= 0) return false;
     EnterCriticalSection(&lk);
     rec_add(u8, now, 0, true);
     LeaveCriticalSection(&lk);
+    return true;
 }
 
 /* Stat what is pending, in one call: a run of files from one folder is read with one directory listing (one open for the lot, not one per file),
@@ -707,14 +747,14 @@ static unsigned __stdcall worker(void *unused) {
         watch *w = (watch *)key;
         if (!w->h) continue;
         if (!ok) { CloseHandle(w->h); w->h = NULL; continue; }   /* the folder went (deleted, drive gone): its handle ends */
-        DWORD evn = 0;
+        DWORD evn = 0; bool accepted = n == 0;
         if (n == 0) InterlockedExchange(&g_missed, 1);           /* the buffer overflowed: events were lost */
         else {
             uint64_t now = now_ft();
             BYTE *p = w->buf;
             for (;;) {
                 FILE_NOTIFY_INFORMATION *fi = (FILE_NOTIFY_INFORMATION *)p;
-                on_event(w, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now); evn++;
+                accepted |= on_event(w, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now); evn++;
                 if (!fi->NextEntryOffset) break;
                 p += fi->NextEntryOffset;
             }
@@ -723,6 +763,7 @@ static unsigned __stdcall worker(void *unused) {
          * up to 255 name events (a build's compiler output) wait 200 ms, so its files come in tens, not one by one */
         Sleep(evn < 256 ? 200 : 20);
         arm(w);
+        if (!accepted) continue;   /* excluded batches never stat, regroup, recheck or wake the view */
         DWORD t = GetTickCount();
         if (!dirty) first = t;
         last = t; dirty = true; recheck = 1000; g_last_event = t;
@@ -735,6 +776,8 @@ void fresh_start(void *hwnd, void (*notify)(void)) {
     if (!lk_ready) { InitializeCriticalSection(&lk); lk_ready = true; }
     if (thread) return;
     load_temp();
+    DWORD tn = GetEnvironmentVariableW(L"DFM_TEST_FRESH_ONLY", g_test_root, 1040);
+    if (!tn || tn >= 1040) g_test_root[0] = 0;
     g_hwnd = hwnd; notify_cb = notify;
     bucket = calloc(HASH_N, sizeof *bucket);
     DWORD n = GetEnvironmentVariableW(L"USERPROFILE", g_profile, 260);
