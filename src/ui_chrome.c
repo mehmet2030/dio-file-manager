@@ -391,7 +391,7 @@ void ui_sidebar_places(void) {
                     float chip_w = ui_growth_prepare(&A.drives[i], name_w - 56);   /* shorten the chip before the drive's identity */
                     char dlabel[UI_NAME_BYTES];
                     if (chip_w > 0) {
-                        if (cui_measure_text(ui, CUI_FONT_REGULAR, 14, A.drives[i].name, (int)strlen(A.drives[i].name)).width > name_w - chip_w - 8)
+                        if (cui_measure_text(ui, CUI_FONT_BODY, 14, A.drives[i].name, (int)strlen(A.drives[i].name)).width > name_w - chip_w - 8)
                             snprintf(dlabel, sizeof dlabel, "%c:", A.drives[i].root[0]);
                         else snprintf(dlabel, sizeof dlabel, "%s", A.drives[i].name);
                     }
