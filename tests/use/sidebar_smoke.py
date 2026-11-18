@@ -286,7 +286,8 @@ def inside():
         footer = s['version_rect']
         client = s['chrome']['client']
         height = (client[3] - client[1]) / s['chrome']['scale']
-        assert abs(footer[1] + footer[3] - (height - 24)) <= 1, f'Footer outside sheet bottom: {footer}'
+        # The sheet has an 8 px outer inset and 24 px inner padding.
+        assert abs(footer[1] + footer[3] - (height - 32)) <= 1, f'Footer outside sheet bottom: {footer}'
         shot(a, name + '-sheet')
         row_menu(a, 'place0', 'remove')
         assert a.snap()['overlay'], 'The sheet closed with the menu'
