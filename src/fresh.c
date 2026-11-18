@@ -362,7 +362,7 @@ typedef struct watch {
     OVERLAPPED ov;
     HANDLE h;
     wchar_t root[1040];
-    bool recursive, top, dirs_only, split;
+    bool recursive, top, dirs_only, split, retiring;
     DWORD size;
     BYTE *buf;
 } watch;
@@ -373,7 +373,7 @@ static HWND g_hwnd;
 static DWORD last_notify;
 
 static bool watched(const wchar_t *dir) {
-    for (int i = 0; i < Wn; i++) if (!_wcsicmp(W[i]->root, dir)) return true;
+    for (int i = 0; i < Wn; i++) if (W[i]->h && !W[i]->retiring && !_wcsicmp(W[i]->root, dir)) return true;
     return false;
 }
 
@@ -462,6 +462,19 @@ static void plan_recursive(const wchar_t *c, void *u) {
     watch_plan *p = make_plan(c, &pruned);
     for (watch_plan *q = p; q; q = q->next) attach(q->root, q->recursive, !q->recursive, false);
     free_plan(p);
+}
+
+static void finish_watch(watch *w) {
+    if (w->retiring) {
+        CloseHandle(w->h); w->h = NULL; _aligned_free(w->buf); w->buf = NULL;
+        return;
+    }
+    if (w->split) {
+        /* Windows keeps the subtree mode on the handle. Arm replacements first, then drain the old handle once. */
+        w->split = false; w->retiring = true; w->top = true;
+        plan_recursive(w->root, NULL);
+    }
+    arm(w);
 }
 
 static void each_child_dir(const wchar_t *dir, void (*fn)(const wchar_t *child, void *u), void *u) {
@@ -815,12 +828,7 @@ static unsigned __stdcall worker(void *unused) {
         /* what changes meanwhile waits in the folder's own buffer: a busy writer then costs one wake-up and one re-arm per batch, not per file (measured: 60 ms of 155 ms for 2,000 files);
          * up to 255 name events (a build's compiler output) wait 200 ms, so its files come in tens, not one by one */
         Sleep(evn < 256 ? 200 : 20);
-        if (w->split) {
-            /* The completed recursive request is not re-armed: new bulk folders are outside every replacement watch. */
-            w->recursive = false; w->top = true; w->split = false;
-            arm(w);   /* keep catching direct names while the allowed children are planned */
-            each_child_dir(w->root, plan_recursive, NULL);
-        } else arm(w);
+        finish_watch(w);
         if (!accepted) continue;   /* excluded batches never stat, regroup, recheck or wake the view */
         DWORD t = GetTickCount();
         if (!dirty) first = t;

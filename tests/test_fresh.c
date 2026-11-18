@@ -59,7 +59,7 @@ static void wappend(const wchar_t *name, int bytes) {
     char buf[16]; memset(buf, 'y', sizeof buf); DWORD n;
     if (h != INVALID_HANDLE_VALUE) { WriteFile(h, buf, (DWORD)bytes, &n, NULL); CloseHandle(h); }
 }
-static void wdel(const wchar_t *name) { wchar_t w[MAX_PATH + 40]; wpath(name, w); DeleteFileW(w); }
+static void wdel(const wchar_t *name) { wchar_t w[MAX_PATH + 40]; wpath(name, w); if (!DeleteFileW(w)) RemoveDirectoryW(w); }
 static void wmkdir(const wchar_t *name) { wchar_t w[MAX_PATH + 40]; wpath(name, w); CreateDirectoryW(w, NULL); }
 static void wrename(const wchar_t *a, const wchar_t *b) { wchar_t x[MAX_PATH + 40], y[MAX_PATH + 40]; wpath(a, x); wpath(b, y); MoveFileW(x, y); }
 static void wold(const wchar_t *name) {   /* created ten days ago */
@@ -247,6 +247,36 @@ int main(void) {
         for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
         free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
         wdel(L"build\\hidden.obj"); wdel(L"ordinary\\shown.txt");
+        wdel(L"build"); wdel(L"ordinary"); wdel(L"CMakeLists.txt");
+    }
+    {   /* a recursive handle cannot change mode: drain it after installing replacement subscriptions */
+        wfile(L"CMakeLists.txt", 1); wmkdir(L"ordinary");
+        iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+        attach(tdir, true, false, false);
+        watch *old = W[0];
+        wmkdir(L"build");
+        DWORD bytes = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
+        BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
+        CHECK(ok && key == (ULONG_PTR)old && bytes, "new build folder wakes the original watch");
+        on_event(old, FILE_ACTION_ADDED, L"build", 5, now_ft());
+        CHECK(old->split, "new excluded directory splits its covering watch");
+        finish_watch(old);
+        wfile(L"build\\first.obj", 1);
+        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
+        CHECK(ok && key == (ULONG_PTR)old && bytes, "old pending names drain while replacements cover ordinary files");
+        finish_watch(old);
+        CHECK(!old->h, "the recursive handle is closed");
+        wfile(L"build\\next.obj", 1); ov = NULL;
+        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 400);
+        CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "later build output causes no watcher wake-up");
+        wfile(L"ordinary\\later.txt", 1);
+        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
+        CHECK(ok && ov && bytes, "ordinary file remains covered after the split");
+        for (int i = 0; i < Wn; i++) if (W[i]->h) CloseHandle(W[i]->h);
+        while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
+        for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
+        free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
+        wdel(L"build\\first.obj"); wdel(L"build\\next.obj"); wdel(L"ordinary\\later.txt");
         wdel(L"build"); wdel(L"ordinary"); wdel(L"CMakeLists.txt");
     }
     {   /* S1: files replaced, written to or turned into a folder after the list was shown stay; the file renamed away stays too */

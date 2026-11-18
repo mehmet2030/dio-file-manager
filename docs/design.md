@@ -287,8 +287,9 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   with those six names still count. The user's %TEMP% and %TMP%, dot folders in the profile and this program's own copy
   files also stay out; a project's ordinary `tmp` folder is counted. The worker plans watches around excluded subtrees:
   a parent uses a one-level watch and only allowed children get recursive watches. A newly created excluded folder
-  splits its covering watch after the first batch. Bulk files then generate no watcher completions. Excluded events
-  in that first batch leave before file metadata, grouping or list work, including removals and renames. A file that is created and
+  splits its covering watch: replacement handles are armed before the old handle drains its pending names and closes.
+  Bulk files then generate no watcher completions. Excluded events during that transition leave before file metadata,
+  grouping or list work, including removals and renames. A file that is created and
   deleted within a moment never shows. The bar says how many groups there are and has Move to Trash for the selected groups
   (Delete does the same): their new files, only those, go to the Recycle Bin with a toast and Undo; Undo puts the files back,
   and they show again as a new group. Double click opens the group's folder. It stays empty after a restart (it only knows
