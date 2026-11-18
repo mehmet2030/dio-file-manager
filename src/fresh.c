@@ -145,6 +145,7 @@ bool fresh_path_excluded(const wchar_t *p) {
 typedef struct grp { const char *folder; uint32_t flen; uint64_t start, end, bytes; uint32_t count; uint32_t *mem; uint32_t mn, mcap; } grp;
 
 static int ci_cmp(const char *a, uint32_t al, const char *b, uint32_t bl) {
+    if (al == bl && !memcmp(a, b, al)) return 0;
     uint32_t n = al < bl ? al : bl;
     for (uint32_t i = 0; i < n; i++) {
         int x = (unsigned char)a[i], y = (unsigned char)b[i];
@@ -617,7 +618,9 @@ static bool settle(bool recheck) {
     while (done < 20000) {
         uint32_t take[SETTLE_BATCH]; const char *paths[SETTLE_BATCH]; uint32_t k = 0;
         EnterCriticalSection(&lk);
-        while (pend_n && k < SETTLE_BATCH) { uint32_t i = pend[--pend_n]; if (i < Rn && (R[i].flags & RF_PENDING) && !(R[i].flags & RF_DEAD)) { take[k] = i; paths[k] = R[i].path; k++; } }
+        while (pend_n && k < SETTLE_BATCH) { uint32_t i = pend[--pend_n]; if (i < Rn && (R[i].flags & RF_PENDING) && !(R[i].flags & RF_DEAD)) { take[k++] = i; } }
+        qsort(take, k, sizeof *take, cmp_rec);   /* interleaved folders still share one directory read */
+        for (uint32_t j = 0; j < k; j++) paths[j] = R[take[j]].path;
         LeaveCriticalSection(&lk);
         if (!k) break;
         finfo fi[SETTLE_BATCH];
