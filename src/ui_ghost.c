@@ -562,6 +562,7 @@ static void why_card(void) {   /* the answer: the verdict first, then who made i
 }
 
 void ui_ghost_frame(void) {
+    if (!agent_settings_loaded()) return;   /* passive selection does no AI work until its first explicit use */
     cui_ctx *ui = A.ui;
     if (strcmp(G.dir, A.path) && (G.n || G.job)) { stop_run(); clear_ghosts(); }   /* another folder: the suggestions are of the old one */
     if ((A.loc != LOC_FOLDER || A.searching) && (G.n || G.job)) { stop_run(); clear_ghosts(); }   /* search results come from many folders: names would be matched by name only */
@@ -638,9 +639,9 @@ static void jt(FILE *f, const char *s) {
 }
 
 void ui_ghost_snapshot(FILE *f) {
-    char c[96];
-    agent_choice_text(c, sizeof c);
-    fprintf(f, ",\"ghost\":{\"choice\":"); jt(f, c);
+    char c[96] = "";
+    if (agent_settings_loaded()) agent_choice_text(c, sizeof c);
+    fprintf(f, ",\"ghost\":{\"loaded\":%d,\"choice\":", agent_settings_loaded()); jt(f, c);
     fprintf(f, ",\"found\":[");
     int k = 0;
     for (int a = 0; a < agent_count(); a++) if (agent_found(a)) { fprintf(f, "%s", k++ ? "," : ""); jt(f, agent_id(a)); }
@@ -653,7 +654,7 @@ void ui_ghost_snapshot(FILE *f) {
     cui_rect r[] = { G.r_chip, G.r_accept, G.r_drop, G.r_cancel, G.r_pick[0], G.r_pick[1], G.r_pick[2], G.r_pick[3], G.r_bar };
     fprintf(f, "],\"rects\":[");
     for (int i = 0; i < 9; i++) fprintf(f, "%s[%.1f,%.1f,%.1f,%.1f]", i ? "," : "", r[i].x, r[i].y, r[i].w, r[i].h);
-    fprintf(f, "],\"why\":{\"state\":%d,\"runs\":%d,\"verdict\":%d,\"offer\":%d,\"made\":", G.why, G.wruns, G.w_verdict, agent_why_offer());
+    fprintf(f, "],\"why\":{\"state\":%d,\"runs\":%d,\"verdict\":%d,\"offer\":%d,\"made\":", G.why, G.wruns, G.w_verdict, !agent_settings_loaded() || agent_why_offer());
     jt(f, G.why == W_ANSWER ? G.w_made : ""); fprintf(f, ",\"used\":"); jt(f, G.why == W_ANSWER ? G.w_used : "");
     cui_rect w[] = { G.r_why, G.r_off, G.r_done, G.r_trash, G.r_cancel, G.r_chip };
     fprintf(f, ",\"rects\":[");

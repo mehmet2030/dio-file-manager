@@ -24,6 +24,7 @@ void agent_detect(void);                     /* look again: PATH and install fol
 int agent_found_count(void);
 
 bool agent_choice(int *a, int *m);           /* the saved choice; false while none (or its agent is gone) */
+bool agent_settings_loaded(void);            /* observational: never reads settings before first use */
 void agent_choice_set(int a, int m);         /* saves it */
 void agent_choice_text(char *out, size_t cap);   /* "Claude Code \xC2\xB7 Sonnet"; "" without a choice */
 

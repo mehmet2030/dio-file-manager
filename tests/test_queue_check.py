@@ -51,7 +51,7 @@ class QueueBuildTest(unittest.TestCase):
 
     def test_full_suite_also_runs_the_persian_check(self):
         self.assertEqual(queue_check.use_check_names('full-safe', queue_check.USE_CHECKS),
-                         [*queue_check.USE_CHECKS, 'persian_input_smoke.py'])
+                         [*queue_check.USE_CHECKS, 'persian_input_smoke.py', 'ai_idle_smoke.py'])
         self.assertEqual(queue_check.use_check_names('changed-safe', queue_check.USE_CHECKS), list(queue_check.USE_CHECKS))
         self.assertTrue((queue_check.ROOT / 'tests/use/persian_input_smoke.py').is_file())
 

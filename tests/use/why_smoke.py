@@ -96,6 +96,7 @@ def inside():
         a.snap('1-answer-safe')
 
     def offer_after_pause(a):
+        pick(a, 'notes.txt'); a.key(0x71); a.key(VK_ESC)   # explicit F2 use loads the choice, without asking about a normal name
         pick(a, 'cache-x')
         t = time.time()
         a.until('no offer', lambda: why(a)['state'] == 1, 8)
@@ -105,6 +106,7 @@ def inside():
         a.until('no answer', lambda: why(a)['state'] == 3, 20)
 
     def dont_offer(a):
+        pick(a, 'notes.txt'); a.key(0x71); a.key(VK_ESC)
         pick(a, 'cache-x')
         a.until('no offer', lambda: why(a)['state'] == 1, 8)
         click_rect(a, 1)
@@ -165,6 +167,7 @@ def inside():
         basesz = Path(os.environ['DFM_BASE_EXE']).stat().st_size if os.environ.get('DFM_BASE_EXE') else 722944
         out['exe_bytes'], out['exe_growth'] = size, size - basesz
         assert size - basesz <= 20000 and size < 819200, 'exe budget: %s' % out
+        pick(a, 'notes.txt'); a.key(0x71); a.key(VK_ESC)
         ws0 = psutil.Process(a.proc.pid).memory_info().rss
         pick(a, 'cache-x')
         a.until('no offer', lambda: why(a)['state'] == 1, 8)

@@ -145,6 +145,8 @@ bool agent_choice(int *a, int *m) {
     return true;
 }
 
+bool agent_settings_loaded(void) { return S.loaded; }
+
 static void save(void) {
     wchar_t p[MAX_PATH], tmp[MAX_PATH], dir[MAX_PATH];
     if (!settings_path(p, MAX_PATH, L"agent.txt") || !settings_path(tmp, MAX_PATH, L"agent.tmp") || !settings_path(dir, MAX_PATH, L"")) return;

@@ -12,7 +12,7 @@ HIDDEN = Path(r'C:\Users\Omid\.agents\source\correct')
 USE_CHECKS = ('input_smoke.py', 'search_smoke.py', 'actions_smoke.py')
 # Run by full-safe in addition to --use-checks, so the queue's settings file need not list them. The Persian check
 # is the guard of the CUI fork (docs/architecture.md): it fails on a build without right-to-left text field editing.
-FULL_ONLY_CHECKS = ('persian_input_smoke.py',)
+FULL_ONLY_CHECKS = ('persian_input_smoke.py', 'ai_idle_smoke.py')
 
 
 def use_check_names(mode, requested):
