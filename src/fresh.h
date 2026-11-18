@@ -5,7 +5,7 @@
 
 /* Just Made: the files created on the fixed drives while the app runs, grouped by the folder they landed in.
  * One worker thread holds ReadDirectoryChangesW handles (overlapped, on one completion port) and settles bursts; with nothing
- * written it waits with no timeout (no timer). Nothing is kept on disk; records older than 24 hours leave. */
+ * written it waits until a paused folder's retry or record expiry. Nothing is kept on disk; records older than 24 hours leave. */
 void fresh_start(void *hwnd, void (*notify)(void));   /* the notify callback only posts a message; called at most about once a second */
 void fresh_set_open(bool open);                       /* the Just Made list is on screen: then every change wakes the window, else only a new badge number */
 unsigned fresh_version(void);                         /* changes whenever the groups may have changed */

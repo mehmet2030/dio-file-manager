@@ -37,20 +37,20 @@ def main():
         assert s['loc'] == 5 and s['fresh_running'] == 1, s['loc']
         t0 = time.monotonic()
         burst = SB / 'burst'; burst.mkdir()
-        for i in range(2000): (burst / f'f{i:04d}.log').write_bytes(b'x' * 100)
+        for i in range(80): (burst / f'f{i:04d}.log').write_bytes(b'x' * 100)
         OUT['burst_write_s'] = round(time.monotonic() - t0, 2)
-        s, g = wait_group(a, str(burst), 2000)
+        s, g = wait_group(a, str(burst), 80)
         OUT['burst'] = g.get(str(burst))
-        assert str(burst) in g and g[str(burst)][1] == 2000, g
+        assert str(burst) in g and g[str(burst)][1] == 80, g
         time.sleep(32)   # keep this pair separate from the preceding burst group
         bulk = SB / 'project'; bulk.mkdir()
         (bulk / 'CMakeLists.txt').write_text('# test project\n', encoding='utf-8')
         for name in ('build', 'out', 'obj', 'bin', 'CMakeFiles', 'target', 'dist', 'node_modules', '.cache', '__pycache__', '_cacache', '.git', '.agent-work'):
             d = bulk / name; d.mkdir(); (d / 'hidden.obj').write_bytes(b'x')
         (bulk / 'beside.txt').write_bytes(b'x')
-        s, g = wait_group(a, str(bulk), 2)
-        OUT['bulk_exclusion'] = g.get(str(bulk))
-        assert str(bulk) in g and g[str(bulk)][1] == 2 and not s['fresh_missed'], g
+        s, g = wait_group(a, str(bulk), 14)
+        OUT['quiet_output_names'] = g.get(str(bulk))
+        assert str(bulk) in g and g[str(bulk)][1] == 14 and not s['fresh_missed'], g
         time.sleep(32)   # groups that fill within 30 s of each other merge into their parent: keep the cases apart
         zipd = SB / 'dl'; zipd.mkdir()
         for i in range(30): (zipd / f'p{i}.png').write_bytes(b'y' * 500)

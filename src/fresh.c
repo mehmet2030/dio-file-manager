@@ -95,38 +95,14 @@ static wchar_t g_temp[2][MAX_PATH];   /* the user's %TEMP% and %TMP% (long form)
 static bool g_temp_ready;
 static wchar_t g_test_root[1040];   /* an explicit test watch is its own sandbox, regardless of its ancestors */
 
-enum { NOISE_ANY, NOISE_ROOT, NOISE_PROJECT };
+enum { NOISE_ANY, NOISE_ROOT };
 /* The one place to change Just Made's excluded folder names and their scope. */
 static const struct { const wchar_t *name; int scope; } fresh_excluded_folders[] = {
     { L"Windows", NOISE_ROOT }, { L"Program Files", NOISE_ROOT }, { L"Program Files (x86)", NOISE_ROOT },
     { L"ProgramData", NOISE_ROOT }, { L"Recovery", NOISE_ROOT }, { L"$WinREAgent", NOISE_ROOT },
     { L"AppData", NOISE_ANY }, { L"$Recycle.Bin", NOISE_ANY }, { L"System Volume Information", NOISE_ANY },
-    { L".git", NOISE_ANY }, { L".agent-work", NOISE_ANY }, { L"node_modules", NOISE_ANY },
-    { L".cache", NOISE_ANY }, { L"__pycache__", NOISE_ANY }, { L"_cacache", NOISE_ANY },
-    { L"CMakeFiles", NOISE_ANY }, { L".gradle", NOISE_ANY }, { L".next", NOISE_ANY }, { L".nuxt", NOISE_ANY },
-    { L"build", NOISE_PROJECT }, { L"out", NOISE_PROJECT }, { L"obj", NOISE_PROJECT },
-    { L"bin", NOISE_PROJECT }, { L"target", NOISE_PROJECT }, { L"dist", NOISE_PROJECT }
+    { L".git", NOISE_ANY }
 };
-
-static bool in_project(const wchar_t *path, size_t len) {
-    static wchar_t known[1100];   /* consecutive build events share this already-recognized parent */
-    if (wcslen(known) == len && !wcsncmp(path, known, len)) return true;
-    static const wchar_t *const markers[] = { L".git", L"CMakeLists.txt", L"package.json", L"Cargo.toml", L"pyproject.toml", L"go.mod", L"Directory.Build.props" };
-    wchar_t parent[1100];
-    size_t requested = len;
-    while (len > 3) {
-        for (size_t i = 0; i < sizeof markers / sizeof *markers; i++) {
-            swprintf(parent, 1100, L"%.*ls\\%ls", (int)len, path, markers[i]);
-            if (GetFileAttributesW(parent) != INVALID_FILE_ATTRIBUTES) {
-                wcsncpy_s(known, 1100, path, requested);
-                return true;
-            }
-        }
-        while (len && path[len - 1] != L'\\') len--;
-        if (len) len--;
-    }
-    return false;
-}
 
 static void load_temp(void) {
     static const wchar_t *const names[2] = { L"TEMP", L"TMP" };
@@ -156,7 +132,6 @@ static bool under_temp(const wchar_t *p) {
 bool fresh_path_excluded(const wchar_t *p) {
     if (!wcsncmp(p, L"\\\\?\\", 4)) p += 4;
     if (under_temp(p)) return true;
-    const wchar_t *full = p;
     size_t test_len = wcslen(g_test_root);
     if (test_len && wcslen(p) >= test_len && CompareStringOrdinal(p, (int)test_len, g_test_root, (int)test_len, TRUE) == CSTR_EQUAL && (!p[test_len] || p[test_len] == L'\\')) p += test_len;
     if (p[0] && p[1] == L':') p += 2;
@@ -173,8 +148,7 @@ bool fresh_path_excluded(const wchar_t *p) {
         for (size_t i = 0; i < sizeof fresh_excluded_folders / sizeof *fresh_excluded_folders; i++) {
             if (!seg_is(p, n, fresh_excluded_folders[i].name)) continue;
             int scope = fresh_excluded_folders[i].scope;
-            if (scope == NOISE_ANY || (scope == NOISE_ROOT && depth == 1) ||
-                (scope == NOISE_PROJECT && *e && in_project(full, (size_t)(p - full) - 1))) return true;
+            if (scope == NOISE_ANY || (scope == NOISE_ROOT && depth == 1)) return true;
         }
         if (!*e && n > 17 && wcsstr(p, L".dfm-copy-")) return true;   /* this program's own copy temp file */
         p = e;
@@ -362,7 +336,7 @@ typedef struct watch {
     OVERLAPPED ov;
     HANDLE h;
     wchar_t root[1040];
-    bool recursive, top, dirs_only, split, retiring, covering;
+    bool recursive, top, dirs_only, split, retiring;
     DWORD size;
     BYTE *buf;
 } watch;
@@ -371,6 +345,75 @@ static HANDLE iocp, thread;
 static void (*notify_cb)(void);
 static HWND g_hwnd;
 static DWORD last_notify;
+
+enum { BUSY_EVENTS = 128, BUSY_WINDOW_MS = 10000, BUSY_RETRY_MS = 90 * 60000 };
+typedef struct traffic {
+    struct traffic *next;
+    wchar_t *root;
+    ULONGLONG since, due;
+    unsigned count;
+    bool paused, probing;
+} traffic;
+static traffic *traffic_head;
+static DWORD busy_retry = BUSY_RETRY_MS, busy_probe = BUSY_WINDOW_MS;
+static bool seeding = true;
+static unsigned probe_limit(void) { return (unsigned)(((uint64_t)BUSY_EVENTS * busy_probe + BUSY_WINDOW_MS - 1) / BUSY_WINDOW_MS); }
+
+static bool under_dir(const wchar_t *path, const wchar_t *dir) {
+    size_t n = wcslen(dir), m = wcslen(path);
+    return m >= n && !_wcsnicmp(path, dir, n) && (!path[n] || path[n] == L'\\');
+}
+
+static traffic *paused_at(const wchar_t *path) {
+    for (traffic *t = traffic_head; t; t = t->next) if (t->paused && under_dir(path, t->root)) return t;
+    return NULL;
+}
+
+static traffic *new_traffic(const wchar_t *dir) {
+    traffic *t = calloc(1, sizeof *t);
+    if (!t) return NULL;
+    t->root = _wcsdup(dir);
+    if (!t->root) { free(t); return NULL; }
+    t->since = GetTickCount64(); t->next = traffic_head; traffic_head = t;
+    return t;
+}
+
+static void pause_traffic(traffic *t) {
+    t->paused = true; t->probing = false; t->count = 0;
+    t->due = GetTickCount64() + busy_retry;
+}
+
+/* Only startup guesses: every seeded folder goes through the same activity probe. */
+static bool seed_dir(const wchar_t *dir) {
+    static const wchar_t *const names[] = { L".agent-work", L"node_modules", L".cache", L"__pycache__", L"_cacache",
+        L"CMakeFiles", L".gradle", L".next", L".nuxt", L"build", L"out", L"obj", L"bin", L"target", L"dist" };
+    const wchar_t *name = wcsrchr(dir, L'\\'); name = name ? name + 1 : dir;
+    for (size_t i = 0; seeding && i < sizeof names / sizeof *names; i++) if (!_wcsicmp(name, names[i])) {
+        traffic *t = new_traffic(dir);
+        if (t) { pause_traffic(t); return true; }
+    }
+    return false;
+}
+
+/* Bound transient counters; quiet ones expire as events arrive. Paused folders keep only their retry state. */
+static bool busy_event(const wchar_t *path) {
+    wchar_t dir[1100]; wcscpy_s(dir, 1100, path);
+    wchar_t *end = wcsrchr(dir, L'\\'); if (!end || end - dir <= 2) return false;
+    *end = 0;
+    ULONGLONG now = GetTickCount64(); traffic *hit = NULL; unsigned active = 0;
+    for (traffic **p = &traffic_head; *p;) {
+        traffic *t = *p;
+        if (!t->paused && now - t->since >= BUSY_WINDOW_MS) { *p = t->next; free(t->root); free(t); continue; }
+        if (!t->paused) active++;
+        if (!_wcsicmp(dir, t->root)) hit = t;
+        p = &t->next;
+    }
+    if (!hit && active < 128) hit = new_traffic(dir);
+    if (!hit || hit->paused) return false;
+    if (++hit->count < BUSY_EVENTS) return false;
+    pause_traffic(hit);
+    return true;
+}
 
 static bool watched(const wchar_t *dir) {
     for (int i = 0; i < Wn; i++) if (W[i]->h && !W[i]->retiring && !_wcsicmp(W[i]->root, dir)) return true;
@@ -406,7 +449,10 @@ static bool attach(const wchar_t *dir, bool recursive, bool top, bool dirs_only)
     while (l > 3 && w->root[l - 1] == L'\\') w->root[--l] = 0;
     if (!w->buf || !CreateIoCompletionPort(h, iocp, (ULONG_PTR)w, 0)) { CloseHandle(h); free(w); return false; }
     if (Wn == Wcap) { Wcap = Wcap ? Wcap * 2 : 64; W = realloc(W, (size_t)Wcap * sizeof *W); }
-    W[Wn++] = w;
+    int slot = 0;
+    while (slot < Wn && W[slot]->h) slot++;
+    if (slot < Wn) { free(W[slot]); W[slot] = w; }
+    else W[Wn++] = w;
     arm(w);
     return w->h != NULL;
 }
@@ -420,7 +466,7 @@ static bool excluded_dir(const wchar_t *dir) {
     wchar_t p[1100];
     if (wcslen(dir) + 2 >= 1100) return true;
     swprintf(p, 1100, L"%ls\\", dir);   /* a folder named build, not a file named build */
-    return fresh_path_excluded(p);
+    return fresh_path_excluded(p) || paused_at(dir) || seed_dir(dir);
 }
 
 typedef struct watch_plan { struct watch_plan *next; wchar_t root[1040]; bool recursive; } watch_plan;
@@ -429,10 +475,15 @@ static void free_plan(watch_plan *p) { while (p) { watch_plan *next = p->next; f
 
 /* Collapse a subtree only when it contains no excluded folder. Otherwise its parent watches names at one level only. */
 static watch_plan *make_plan(const wchar_t *dir, bool *pruned) {
-    if (excluded_dir(dir)) { *pruned = true; return NULL; }
+    if (excluded_dir(dir)) { *pruned = paused_at(dir) != NULL; return NULL; }
     watch_plan *p = calloc(1, sizeof *p), *tail = p;
     if (!p || wcslen(dir) >= 1040) { free(p); *pruned = true; InterlockedExchange(&g_missed, 1); return NULL; }
     wcscpy_s(p->root, 1040, dir);
+    if (!seeding) {
+        bool below = false;
+        for (traffic *t = traffic_head; t; t = t->next) if (t->paused && under_dir(t->root, dir)) { below = true; break; }
+        if (!below) { p->recursive = true; *pruned = false; return p; }
+    }
     bool skip = false;
     wchar_t pat[1100]; WIN32_FIND_DATAW f;
     swprintf(pat, 1100, L"%ls\\*", dir);
@@ -459,11 +510,7 @@ static void plan_recursive(const wchar_t *c, void *u) {
     (void)u;
     bool pruned = false;
     watch_plan *p = make_plan(c, &pruned);
-    int count = 0;
-    for (watch_plan *q = p; q; q = q->next) count++;
-    /* A covering handle keeps later drives visible when pruning would exhaust the watch budget. */
-    if (count > 400 - Wn) { if (attach(c, true, false, false)) W[Wn - 1]->covering = true; }
-    else for (watch_plan *q = p; q; q = q->next) attach(q->root, q->recursive, !q->recursive, false);
+    for (watch_plan *q = p; q; q = q->next) attach(q->root, q->recursive, !q->recursive, false);
     free_plan(p);
 }
 
@@ -473,11 +520,48 @@ static void finish_watch(watch *w) {
         return;
     }
     if (w->split) {
-        /* Windows keeps the subtree mode on the handle. Arm replacements first, then drain the old handle once. */
+        /* This completion owns the old buffer; cover ordinary files before closing its recursive handle. */
         w->split = false; w->retiring = true; w->top = true;
         plan_recursive(w->root, NULL);
+        CloseHandle(w->h); w->h = NULL; _aligned_free(w->buf); w->buf = NULL;
+        return;
     }
     arm(w);
+}
+
+static void stop_subtree(const wchar_t *dir) {
+    for (int i = 0; i < Wn; i++) if (W[i]->h && !W[i]->retiring && under_dir(W[i]->root, dir)) {
+        W[i]->retiring = true;
+        CancelIoEx(W[i]->h, &W[i]->ov);   /* its cancellation completion releases the buffer */
+    }
+}
+
+static DWORD traffic_wait(void) {
+    ULONGLONG now = GetTickCount64(), wait = INFINITE;
+    for (traffic *t = traffic_head; t; t = t->next) if (t->paused && (t->due <= now || t->due - now < wait))
+        wait = t->due > now ? t->due - now : 0;
+    return (DWORD)wait;
+}
+
+static void recheck_traffic(void) {
+    ULONGLONG now = GetTickCount64();
+    for (traffic **p = &traffic_head; *p;) {
+        traffic *t = *p;
+        if (!t->paused || t->due > now) { p = &t->next; continue; }
+        if (!t->probing) {
+            if (attach(t->root, true, false, false)) { t->probing = true; t->count = 0; t->due = now + busy_probe; }
+            else t->due = now + busy_retry;
+        } else if (t->count >= probe_limit()) {
+            stop_subtree(t->root); pause_traffic(t);
+        } else {
+            /* Discard the probe's pending buffer too, so files from the skipped interval never leak in. */
+            stop_subtree(t->root);
+            t->paused = false;
+            plan_recursive(t->root, NULL);
+            *p = t->next; free(t->root); free(t); continue;
+        }
+        p = &t->next;
+    }
 }
 
 static void each_child_dir(const wchar_t *dir, void (*fn)(const wchar_t *child, void *u), void *u) {
@@ -560,11 +644,20 @@ static bool on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
     full[rl] = L'\\';
     memcpy(full + rl + 1, name, nlen * sizeof(wchar_t));
     full[rl + 1 + nlen] = 0;
-    if (fresh_path_excluded(full)) {
-        if (w->recursive && !w->covering && excluded_dir(full)) w->split = true;
+    traffic *paused = paused_at(full);
+    if (paused) {
+        if (w->recursive && !paused->probing) w->split = true;
+        if (paused->probing) {
+            paused->count++;
+            if (paused->count >= probe_limit()) { stop_subtree(paused->root); pause_traffic(paused); }
+        }
         return false;
     }
-    if (w->recursive && !w->covering && (action == FILE_ACTION_ADDED || action == FILE_ACTION_RENAMED_NEW_NAME) && excluded_dir(full) &&
+    if (w->retiring) return false;
+    if (fresh_path_excluded(full)) {
+        return false;
+    }
+    if (w->recursive && (action == FILE_ACTION_ADDED || action == FILE_ACTION_RENAMED_NEW_NAME) && excluded_dir(full) &&
         (GetFileAttributesW(full) & FILE_ATTRIBUTE_DIRECTORY)) { w->split = true; return false; }
     char u8[FS_PATH_MAX];
     if (action == FILE_ACTION_REMOVED || action == FILE_ACTION_RENAMED_OLD_NAME || action == FILE_ACTION_MODIFIED) {
@@ -579,6 +672,17 @@ static bool on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
         return i >= 0;
     }
     if (action != FILE_ACTION_ADDED && action != FILE_ACTION_RENAMED_NEW_NAME) return false;
+    if (busy_event(full)) {
+        traffic *t = paused_at(full);
+        if (t) {
+            for (int i = 0; i < Wn; i++) if (W[i] != w && W[i]->h && under_dir(W[i]->root, t->root)) {
+                W[i]->retiring = true; CancelIoEx(W[i]->h, &W[i]->ov);
+            }
+        }
+        if (w->recursive) w->split = true;
+        else if (t && under_dir(w->root, t->root)) w->retiring = true;
+        return false;
+    }
     if (w->top) {   /* a new folder next to the ones that have a handle */
         DWORD a = GetFileAttributesW(full);
         if (w->dirs_only && (a == INVALID_FILE_ATTRIBUTES || (!(a & FILE_ATTRIBUTE_DIRECTORY) && (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))))) return false;   /* a profile's own top: its new folders and files count, not the system's hidden ones (ntuser.dat logs) */
@@ -787,6 +891,7 @@ static unsigned __stdcall worker(void *unused) {
     DWORD on = GetEnvironmentVariableW(L"DFM_TEST_FRESH_ONLY", only, 1040);
     if (on && on < 1040) plan_recursive(only, NULL);
     else for (wchar_t *d = drives; dl && *d; d += wcslen(d) + 1) if (GetDriveTypeW(d) == DRIVE_FIXED) plan_drive(d);
+    seeding = false;
     InterlockedExchange(&g_running, Wn > 0);
     last_notify = GetTickCount();   /* the badge's first frame waits for a pause like the others */
     DWORD first = 0, last = 0, recheck = 0;   /* recheck: the newest files may still be growing; look again after 1, 2, 4, 8, 16 s */
@@ -799,6 +904,8 @@ static unsigned __stdcall worker(void *unused) {
             wait = (DWORD)(q < m ? (q > 0 ? q : 0) : (m > 0 ? m : 0));
         }
         if (!dirty) wait = recheck && g_open ? recheck : expiry_wait();   /* idle: only the day-old expiry wakes the worker */
+        recheck_traffic();
+        DWORD tw = traffic_wait(); if (tw < wait) wait = tw;
         DWORD n = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
         BOOL ok = GetQueuedCompletionStatus(iocp, &n, &key, &ov, wait);
         if (!ov) {   /* the wait ended with nothing: settle */
@@ -815,6 +922,7 @@ static unsigned __stdcall worker(void *unused) {
         }
         watch *w = (watch *)key;
         if (!w->h) continue;
+        if (w->retiring) { finish_watch(w); continue; }
         if (!ok) { CloseHandle(w->h); w->h = NULL; continue; }   /* the folder went (deleted, drive gone): its handle ends */
         DWORD evn = 0; bool accepted = n == 0;
         if (n == 0) InterlockedExchange(&g_missed, 1);           /* the buffer overflowed: events were lost */
@@ -847,6 +955,11 @@ void fresh_start(void *hwnd, void (*notify)(void)) {
     load_temp();
     DWORD tn = GetEnvironmentVariableW(L"DFM_TEST_FRESH_ONLY", g_test_root, 1040);
     if (!tn || tn >= 1040) g_test_root[0] = 0;
+    if (g_test_root[0]) {
+        wchar_t value[32];
+        if (GetEnvironmentVariableW(L"DFM_TEST_FRESH_RETRY_MS", value, 32)) { DWORD n = wcstoul(value, NULL, 10); if (n >= 100) busy_retry = n; }
+        if (GetEnvironmentVariableW(L"DFM_TEST_FRESH_PROBE_MS", value, 32)) { DWORD n = wcstoul(value, NULL, 10); if (n >= 100) busy_probe = n; }
+    }
     g_hwnd = hwnd; notify_cb = notify;
     bucket = calloc(HASH_N, sizeof *bucket);
     DWORD n = GetEnvironmentVariableW(L"USERPROFILE", g_profile, 260);

@@ -279,17 +279,14 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   when it has to shorten the middle. Hover over a shortened path to see it in the tooltip. A group is the files of one folder
   with at most 10 minutes between two of them. Groups of sibling folders written within 30 seconds of each other, and a subfolder inside a group's folder, join
   the folder above (never a drive's top or the profile folder), so three worktrees that a build fills show as one group.
-  The one folder-name list is `fresh_excluded_folders` in `src/fresh.c`: Windows, Program Files, Program Files (x86),
-  ProgramData, Recovery and $WinREAgent at a drive's top; AppData, $Recycle.Bin, System Volume Information, `.git`,
-  `.agent-work`, `node_modules`, `.cache`, `__pycache__`, `_cacache`, CMakeFiles, `.gradle`, `.next` and `.nuxt` anywhere;
-  and build, out, obj, bin, target and dist inside a project. A project has a `.git`, CMakeLists.txt, package.json,
-  Cargo.toml, pyproject.toml, go.mod or Directory.Build.props in that folder or an ancestor. Ordinary personal folders
-  with those six names still count. The user's %TEMP% and %TMP%, dot folders in the profile and this program's own copy
-  files also stay out; a project's ordinary `tmp` folder is counted. The worker plans watches around excluded subtrees:
-  a parent uses a one-level watch and only allowed children get recursive watches. A newly created excluded folder
-  splits its covering watch: replacement handles are armed before the old handle drains its pending names and closes.
-  Bulk files then generate no watcher completions. Excluded events during that transition leave before file metadata,
-  grouping or list work, including removals and renames. A file that is created and
+  Windows, Program Files, Program Files (x86), ProgramData, Recovery and $WinREAgent at a drive's top, and
+  AppData, $Recycle.Bin, System Volume Information and `.git` stay excluded, as do the user's TEMP/TMP,
+  profile dot folders and this program's copy-temporary files. Other names are only startup guesses:
+  `.agent-work`, node_modules, caches and build/output folders start paused, then use the activity check.
+  Any other folder that produces 128 arrival/rename events within ten seconds is paused too.
+  A paused folder loses live watching. After ninety minutes a ten-second probe checks its present activity.
+  A quiet folder returns; a busy one waits another ninety minutes. Files from a pause or probe are not imported.
+  Existing listed files are retained. Ordinary watched neighbours continue to report new files. A file created and
   deleted within a moment never shows. The bar says how many groups there are and has Move to Trash for the selected groups
   (Delete does the same): their new files, only those, go to the Recycle Bin with a toast and Undo; Undo puts the files back,
   and they show again as a new group. Double click opens the group's folder. It stays empty after a restart (it only knows
@@ -411,7 +408,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   - Dragging near the top or bottom edge of the list or grid (the left or right edge in List) scrolls it, up to 720 px a
     second.
 
-If the pruned plan would exceed the 400-watch planning budget, Just Made uses one recursive covering subscription for that subtree instead of leaving its ordinary files unwatched. Excluded files still never enter the list. That covering subscription can receive notifications from excluded subfolders; the CPU acceptance check includes this fallback on real drives.
+Paused folders must have no live covering subscription. The planner keeps ordinary sibling subscriptions even when there are more than 400; CPU and idle memory acceptance checks include the resulting watch plan.
 
 ## Blink Compare
 

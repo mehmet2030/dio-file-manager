@@ -197,9 +197,9 @@ int main(void) {
     CHECK(!fresh_path_excluded(L"E:\\scratch\\tmp2\\a.log") && !fresh_path_excluded(L"E:\\scratch\\a.log"), "a folder that only starts like TMP");
     CHECK(fresh_path_excluded(L"E:\\w\\proj\\.git\\objects\\ab"), ".git");
     CHECK(fresh_path_excluded(L"C:\\Users\\Omid\\.claude\\x.json") && !fresh_path_excluded(L"C:\\Users\\Omid\\Downloads\\.hidden"), "dot folder under the profile");
-    CHECK(fresh_path_excluded(L"E:\\w\\proj\\.agent-work\\task\\tmp\\shot1.png"), "agent output is excluded");
+    CHECK(!fresh_path_excluded(L"E:\\w\\proj\\.agent-work\\task\\tmp\\shot1.png"), "agent output uses temporary activity pauses");
     CHECK(!fresh_path_excluded(L"E:\\Photos\\build\\holiday.jpg") && !fresh_path_excluded(L"E:\\Photos\\bin\\holiday.jpg"), "personal folders keep their files");
-    CHECK(fresh_path_excluded(L"E:\\w\\node_modules\\pkg\\a.js") && !fresh_path_excluded(L"E:\\w\\node_modules2\\a.js"), "bulk folder boundaries");
+    CHECK(!fresh_path_excluded(L"E:\\w\\node_modules\\pkg\\a.js") && !fresh_path_excluded(L"E:\\w\\node_modules2\\a.js"), "bulk folder names are not permanent exclusions");
     CHECK(!fresh_path_excluded(L"E:\\Temp\\a.log") && !fresh_path_excluded(L"E:\\w\\proj\\temp\\a.log"), "a folder named Temp elsewhere shows");
     CHECK(fresh_path_excluded(L"\\\\?\\C:\\Program Files\\x\\y.dll") && !fresh_path_excluded(L"E:\\Program Files stuff\\y.dll"), "Program Files only at the top");
     CHECK(fresh_path_excluded(L"E:\\w\\x\\file.txt.dfm-copy-1234567890"), "this program's copy temp file");
@@ -272,7 +272,7 @@ int main(void) {
         settle(false);
         CHECK(Rlive == 1, "the ordinary file is listed");
         on_event(W[0], FILE_ACTION_ADDED, L"build\\hidden.obj", 16, now_ft());
-        CHECK(!W[0]->split && Rlive == 1, "excluded output does not repeatedly rebuild an over-budget plan");
+        CHECK(Rlive == 1, "paused output stays out even when ordinary coverage needs more than 400 watches");
         for (int i = 0; i < Wn; i++) if (W[i]->h) CloseHandle(W[i]->h);
         while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
         for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
@@ -293,11 +293,10 @@ int main(void) {
         on_event(old, FILE_ACTION_ADDED, L"build", 5, now_ft());
         CHECK(old->split, "new excluded directory splits its covering watch");
         finish_watch(old);
+        CHECK(!old->h, "the completed recursive handle closes immediately");
         wfile(L"build\\first.obj", 1);
-        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
-        CHECK(ok && key == (ULONG_PTR)old && bytes, "old pending names drain while replacements cover ordinary files");
-        finish_watch(old);
-        CHECK(!old->h, "the recursive handle is closed");
+        ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 400);
+        CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "paused output has no remaining recursive subscription");
         wfile(L"build\\next.obj", 1); ov = NULL;
         ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 400);
         CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "later build output causes no watcher wake-up");
@@ -310,6 +309,59 @@ int main(void) {
         free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
         wdel(L"build\\first.obj"); wdel(L"build\\next.obj"); wdel(L"ordinary\\later.txt");
         wdel(L"build"); wdel(L"ordinary"); wdel(L"CMakeLists.txt");
+    }
+    {   /* Arbitrary names pause on activity; a quiet probe returns without importing skipped files. */
+        while (traffic_head) { traffic *t = traffic_head; traffic_head = t->next; free(t->root); free(t); }
+        seeding = false; reset();
+        wmkdir(L"reports"); wmkdir(L"neighbour");
+        iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+        watch initial = {0}; initial.recursive = true; wcscpy_s(initial.root, 1040, tdir);
+        for (int i = 0; i < 128; i++) { wchar_t name[60]; swprintf(name, 60, L"reports\\item-%03d.txt", i); on_event(&initial, FILE_ACTION_ADDED, name, wcslen(name), now_ft()); }
+        wchar_t reports[1040]; swprintf(reports, 1040, L"%ls\\reports", tdir);
+        traffic *t = paused_at(reports);
+        CHECK(t && initial.split, "a busy ordinary folder pauses without a name-list entry");
+        plan_recursive(tdir, NULL);
+        wfile(L"reports\\skipped.txt", 1);
+        DWORD bytes = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
+        BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 100);
+        CHECK(!ok && !ov && GetLastError() == WAIT_TIMEOUT, "paused subtree has no live subscription");
+        if (t) {
+            t->due = GetTickCount64(); recheck_traffic();
+            CHECK(t->probing && watched(reports), "retry starts a temporary probe");
+            watch probe = {0}; wcscpy_s(probe.root, 1040, reports);
+            for (int i = 0; i < 128; i++) on_event(&probe, FILE_ACTION_ADDED, L"busy.txt", 8, now_ft());
+            CHECK(t->paused && !t->probing && !watched(reports), "continued activity removes probe and postpones retry");
+            while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) {
+                if (ov) finish_watch((watch *)key);
+                ov = NULL;
+            }
+            t->due = GetTickCount64(); recheck_traffic();
+            t->due = GetTickCount64(); recheck_traffic();
+            CHECK(!paused_at(reports) && watched(reports), "quiet probe restores watching");
+            CHECK(Rlive == 127, "neither paused nor probe files are imported");
+            wfile(L"reports\\returned.txt", 1); wfile(L"neighbour\\ordinary.txt", 1);
+            for (int pass = 0; pass < 6; pass++) {
+                ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 200);
+                if (!ov) break;
+                watch *w = (watch *)key;
+                if (!ok || w->retiring) { finish_watch(w); continue; }
+                for (BYTE *at = w->buf;;) {
+                    FILE_NOTIFY_INFORMATION *fi = (FILE_NOTIFY_INFORMATION *)at;
+                    on_event(w, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now_ft());
+                    if (!fi->NextEntryOffset) break;
+                    at += fi->NextEntryOffset;
+                }
+                finish_watch(w);
+            }
+            settle(false);
+            CHECK(Rlive == 2, "new files in returned and continuously watched folders are shown");
+        }
+        for (int i = 0; i < Wn; i++) if (W[i]->h) CloseHandle(W[i]->h);
+        while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
+        for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
+        free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
+        while (traffic_head) { traffic *left = traffic_head; traffic_head = left->next; free(left->root); free(left); }
+        wdel(L"reports\\returned.txt"); wdel(L"reports\\skipped.txt"); wdel(L"neighbour\\ordinary.txt"); wdel(L"reports"); wdel(L"neighbour"); reset();
     }
     {   /* S1: files replaced, written to or turned into a folder after the list was shown stay; the file renamed away stays too */
         reset();
