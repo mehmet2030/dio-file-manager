@@ -229,7 +229,8 @@ def inside():
             a.key(46)
             a.until('Fixtures not moved to Trash', lambda: all(not p.exists() for p in files))
             a.until('Trash job did not finish', lambda: not a.snap()['act'] & 2)
-        a.click(90, {'recent': 62, 'starred': 96, 'trash': 368}[place])
+        r = next(r['r'] for r in a.snap()['sbrows'] if r['key'] == place)
+        a.click(r[0] + r[2] / 2, r[1] + r[3] / 2)
         a.until('Special place not loaded', lambda: a.snap()['loc'] == {'recent': 1, 'starred': 2, 'trash': 3}[place] and a.snap()['state'] == 1)
         # Filter the real bin to our fixtures before any selection or action.
         a.key(70, (17,))

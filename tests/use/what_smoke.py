@@ -74,6 +74,12 @@ def inside():
             a.wait_ready()
             assert a.snap()['what']['runs'] == 0, 'ran without a request'
             name = 'src' if label == 'list-dark' else PERSIAN if label == 'narrow-persian' else 'README.md'
+            if not REAL and label == 'grid-light':
+                a.cell(a.snap()['names'].index(name))
+                other = a.snap()['names'].index('src')
+                a.click(*a.cell_xy(other), mods=(17,))
+                a.click(*a.cell_xy(other), mods=(17,))
+                assert a.snap()['selection'] == [name] and a.snap()['cursor'] == other, 'stale cursor case not set up'
             ai(a, name, picture='ai-submenu' if label == 'grid-light' else None)
             a.until('no description', lambda: a.snap()['what']['state'] == 2, 180 if REAL else 15)
             s = a.snap(label + '-answer')

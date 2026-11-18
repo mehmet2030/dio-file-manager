@@ -551,7 +551,7 @@ static int item_input(int idx, bool on_item, bool clicked, cui_rect cell) {
             app_clear_selection();
         }
     }
-    if (on_item && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT)) { if (!A.sel[idx]) select_click(idx, 0); A.ctx_item = true; }
+    if (on_item && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT)) { if (!A.sel[idx]) select_click(idx, 0); A.cursor = idx; A.ctx_item = true; }
     if (on_item) {   /* GNOME Files: the name's tooltip only when the name is cut short (on_label_query_tooltip) */
         name_lines nl = { .cut = true };
         if (A.zoom > Z_SMALL) layout_name(ui, app_item_name(idx), cell.w - 10, &nl);
