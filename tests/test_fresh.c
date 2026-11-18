@@ -249,6 +249,38 @@ int main(void) {
         wdel(L"build\\hidden.obj"); wdel(L"ordinary\\shown.txt");
         wdel(L"build"); wdel(L"ordinary"); wdel(L"CMakeLists.txt");
     }
+    {   /* a pruned tree larger than the watch budget must still cover its last ordinary folder */
+        reset(); g_missed = 0;
+        wfile(L"CMakeLists.txt", 1); wmkdir(L"build");
+        for (int i = 0; i < 410; i++) { wchar_t name[40]; swprintf(name, 40, L"ordinary-%03d", i); wmkdir(name); }
+        iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+        plan_recursive(tdir, NULL);
+        CHECK(!fresh_missed(), "a large allowed tree is covered without a missed-changes warning");
+        wfile(L"ordinary-409\\last.txt", 1);
+        DWORD bytes = 0; ULONG_PTR key = 0; OVERLAPPED *ov = NULL;
+        BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 1000);
+        CHECK(ok && ov && bytes, "a file beyond the former 400-watch prefix arrives");
+        if (ok && ov && bytes) {
+            watch *w = (watch *)key;
+            for (BYTE *at = w->buf;;) {
+                FILE_NOTIFY_INFORMATION *fi = (FILE_NOTIFY_INFORMATION *)at;
+                on_event(w, fi->Action, fi->FileName, fi->FileNameLength / sizeof(wchar_t), now_ft());
+                if (!fi->NextEntryOffset) break;
+                at += fi->NextEntryOffset;
+            }
+        }
+        settle(false);
+        CHECK(Rlive == 1, "the ordinary file is listed");
+        on_event(W[0], FILE_ACTION_ADDED, L"build\\hidden.obj", 16, now_ft());
+        CHECK(!W[0]->split && Rlive == 1, "excluded output does not repeatedly rebuild an over-budget plan");
+        for (int i = 0; i < Wn; i++) if (W[i]->h) CloseHandle(W[i]->h);
+        while (GetQueuedCompletionStatus(iocp, &bytes, &key, &ov, 0) || ov) ov = NULL;
+        for (int i = 0; i < Wn; i++) { _aligned_free(W[i]->buf); free(W[i]); }
+        free(W); W = NULL; Wn = Wcap = 0; CloseHandle(iocp); iocp = NULL;
+        wdel(L"ordinary-409\\last.txt");
+        for (int i = 0; i < 410; i++) { wchar_t name[40]; swprintf(name, 40, L"ordinary-%03d", i); wdel(name); }
+        wdel(L"build"); wdel(L"CMakeLists.txt"); reset(); g_missed = 0;
+    }
     {   /* a recursive handle cannot change mode: drain it after installing replacement subscriptions */
         wfile(L"CMakeLists.txt", 1); wmkdir(L"ordinary");
         iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);

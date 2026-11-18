@@ -411,6 +411,8 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   - Dragging near the top or bottom edge of the list or grid (the left or right edge in List) scrolls it, up to 720 px a
     second.
 
+If the pruned plan would exceed the 400-watch planning budget, Just Made uses one recursive covering subscription for that subtree instead of leaving its ordinary files unwatched. Excluded files still never enter the list. That covering subscription can receive notifications from excluded subfolders; the CPU acceptance check includes this fallback on real drives.
+
 ## Blink Compare
 
 The job: see exactly what changed between two versions of a picture (a texture, a render, a screenshot). Select exactly two

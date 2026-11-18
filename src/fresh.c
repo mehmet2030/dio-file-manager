@@ -362,7 +362,7 @@ typedef struct watch {
     OVERLAPPED ov;
     HANDLE h;
     wchar_t root[1040];
-    bool recursive, top, dirs_only, split, retiring;
+    bool recursive, top, dirs_only, split, retiring, covering;
     DWORD size;
     BYTE *buf;
 } watch;
@@ -390,7 +390,6 @@ static void scan_new(const wchar_t *dir, int *budget, uint64_t now);
 
 static bool attach(const wchar_t *dir, bool recursive, bool top, bool dirs_only) {
     if (watched(dir)) return false;
-    if (Wn >= 400) { InterlockedExchange(&g_missed, 1); return false; }
     wchar_t at[1040];   /* "E:" names the drive's current folder: open "E:\" */
     wcsncpy_s(at, 1040, dir, _TRUNCATE);
     if (wcslen(at) == 2 && at[1] == L':') wcscat_s(at, 1040, L"\\");
@@ -460,7 +459,11 @@ static void plan_recursive(const wchar_t *c, void *u) {
     (void)u;
     bool pruned = false;
     watch_plan *p = make_plan(c, &pruned);
-    for (watch_plan *q = p; q; q = q->next) attach(q->root, q->recursive, !q->recursive, false);
+    int count = 0;
+    for (watch_plan *q = p; q; q = q->next) count++;
+    /* A covering handle keeps later drives visible when pruning would exhaust the watch budget. */
+    if (count > 400 - Wn) { if (attach(c, true, false, false)) W[Wn - 1]->covering = true; }
+    else for (watch_plan *q = p; q; q = q->next) attach(q->root, q->recursive, !q->recursive, false);
     free_plan(p);
 }
 
@@ -558,10 +561,10 @@ static bool on_event(watch *w, DWORD action, const wchar_t *name, size_t nlen, u
     memcpy(full + rl + 1, name, nlen * sizeof(wchar_t));
     full[rl + 1 + nlen] = 0;
     if (fresh_path_excluded(full)) {
-        if (w->recursive && excluded_dir(full)) w->split = true;
+        if (w->recursive && !w->covering && excluded_dir(full)) w->split = true;
         return false;
     }
-    if (w->recursive && (action == FILE_ACTION_ADDED || action == FILE_ACTION_RENAMED_NEW_NAME) && excluded_dir(full) &&
+    if (w->recursive && !w->covering && (action == FILE_ACTION_ADDED || action == FILE_ACTION_RENAMED_NEW_NAME) && excluded_dir(full) &&
         (GetFileAttributesW(full) & FILE_ATTRIBUTE_DIRECTORY)) { w->split = true; return false; }
     char u8[FS_PATH_MAX];
     if (action == FILE_ACTION_REMOVED || action == FILE_ACTION_RENAMED_OLD_NAME || action == FILE_ACTION_MODIFIED) {
