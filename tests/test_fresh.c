@@ -305,6 +305,7 @@ int main(void) {
             ov = NULL; next_completion(&bytes, &key, &ov, 0);
             CHECK(ov == &ahead && traffic_drain == 1, "work precedes the queued second marker");
             Sleep(30);
+            CHECK(GetTickCount64() >= a->due, "A's later deadline crossed before B's second marker");
             PostQueuedCompletionStatus(iocp, 0, 4, &late);
             ov = NULL; next_completion(&bytes, &key, &ov, 0);
             traffic *still = paused_at(reports);
