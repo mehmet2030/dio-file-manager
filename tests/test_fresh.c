@@ -140,6 +140,8 @@ static void storage_checks(void) {
 
 int main(void) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    CHECK(under_dir(L"C:\\work\\r\u00e9ports\\new.txt", L"c:\\WORK\\R\u00c9PORTS"), "paused paths use Windows ordinal case matching");
+    CHECK(!under_dir(L"C:\\work\\reports-old\\new.txt", L"C:\\work\\reports"), "a paused folder does not cover its sibling");
     _wputenv_s(L"TEMP", L"C:\\Users\\Omid\\AppData\\Local\\Temp");
     _wputenv_s(L"TMP", L"E:\\scratch\\tmp");
     load_temp();

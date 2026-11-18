@@ -360,7 +360,7 @@ static unsigned probe_limit(void) { return (unsigned)(((uint64_t)BUSY_EVENTS * b
 
 static bool under_dir(const wchar_t *path, const wchar_t *dir) {
     size_t n = wcslen(dir), m = wcslen(path);
-    return m >= n && !_wcsnicmp(path, dir, n) && (!path[n] || path[n] == L'\\');
+    return m >= n && CompareStringOrdinal(path, (int)n, dir, (int)n, TRUE) == CSTR_EQUAL && (!path[n] || path[n] == L'\\');
 }
 
 static traffic *paused_at(const wchar_t *path) {
@@ -392,7 +392,7 @@ static bool busy_event(const wchar_t *path) {
         traffic *t = *p;
         if (!t->paused && now - t->since >= BUSY_WINDOW_MS) { *p = t->next; free(t->root); free(t); continue; }
         if (!t->paused) active++;
-        if (!_wcsicmp(dir, t->root)) hit = t;
+        if (CompareStringOrdinal(dir, -1, t->root, -1, TRUE) == CSTR_EQUAL) hit = t;
         p = &t->next;
     }
     if (!hit && active < 128) hit = new_traffic(dir);
