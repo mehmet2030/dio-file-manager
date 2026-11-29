@@ -569,6 +569,13 @@ static char *tab_serialize(const fv_table *t, size_t *out_len) {
 }
 
 static void apply_deltas(fv_table *t, const fv_delta_list *dl) {
+    /* First protect every touched existing entry before any new insertion in this batch can evict index 0. */
+    for (int i = 0; i < dl->count; i++) {
+        const fv_delta *d = &dl->items[i];
+        if (!d->touch || (d->view_op == FV_OP_CLEAR && d->sort_op == FV_OP_CLEAR)) continue;
+        int idx = tab_find(t, d->wpath, d->wlen);
+        if (idx >= 0) tab_move_to_tail(t, idx);
+    }
     for (int i = 0; i < dl->count; i++) {
         const fv_delta *d = &dl->items[i];
         int idx = tab_find(t, d->wpath, d->wlen);

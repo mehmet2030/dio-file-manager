@@ -240,9 +240,11 @@ int main(int argc, char **argv) {
     fv_flush();
     fv_load(&sb);
     CHECK(fv_entry_count() == 512);
-    /* Revisit f0000 so it moves to the most-recent end, then add f0512 -> f0001 must evict, f0000 must survive */
+    /* Revisit f0000, save new f0512, then revisit f0000 again in the same unsaved batch:
+     * coalescing moves f0000 after f0512, and f0000 must STILL survive while f0001 evicts. */
     CHECK(fv_resolve("C:\\Cap\\f0000").own_view);
     fv_set_view("C:\\Cap\\f0512", 4.5f, 4.5f);
+    CHECK(fv_resolve("C:\\Cap\\f0000").own_view);
     fv_flush();
     fv_load(&sb);
     CHECK(fv_entry_count() == 512);
