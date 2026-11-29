@@ -50,7 +50,7 @@ static void walk(search_job *j, const wchar_t *folder) {
     do {
         wchar_t *p;
         if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
-        if (!j->hidden && (d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) continue;
+        if (!j->hidden && ((d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || d.cFileName[0] == L'.')) continue;
         p = dfm_join(folder, d.cFileName);
         if (!p) { error(j, ERROR_NOT_ENOUGH_MEMORY); break; }
         int alt;

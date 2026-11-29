@@ -116,13 +116,24 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   With Windows' "Animation effects" off (or `DFM_TEST_ANIMATIONS=off` in test mode) they jump.
   Wheel events retain their modifier state even when Ctrl is released before the next frame.
   The grid toggle (Ctrl+1) returns to the last icon stop; the list toggle (Ctrl+2) opens Details.
-  The exact value and the last icon value survive restarts in `%APPDATA%\dio-file-manager\view.txt`
-  (`view-v2 <value> <last icon value>`; the older `view-v1` file with whole stops is still read).
-  One background writer saves the latest stop and finishes pending writes on exit, so
-  dragging the slider never waits for a settings-file flush.
-  Search, Recent, Starred and Trash share this scale.
+  **Per-folder view and sort:** changing the view mode, icon size or sort order saves it for the open folder
+  and cascades to its subfolders by nearest customized ancestor (a subfolder's own change overrides its parent
+  without altering the parent; uncustomized folders use the global default). Recent, Starred and Trash keep
+  their own overrides (Recent and Trash default to sorting by date descending; Just Made stays in Details;
+  Disk Tree stays temporary). Everything is kept under `%APPDATA%\dio-file-manager\` (`view.txt` holds the
+  global default view, last icon stop, sidebar width and optional `sort` line; `folder-views.txt` holds up to
+  512 per-folder overrides in LRU order) — no hidden files are written into user folders. One debounced
+  background writer flushes changes atomically and finishes pending writes on exit, so dragging the slider
+  never waits for disk I/O. In the View Options menu, a quiet footer row appears only when needed: **Set as
+  Default** (when the open folder's view or sort differs from the default) updates the global default for
+  uncustomized folders while preserving existing customized folders; **Reset** (when the open folder has its
+  own override) removes that override and falls back to its nearest customized parent or the default.
   Presentation keeps CUI's normal event-driven display pacing. Idle windows wake only for
   input, timers or worker progress. Recycle Bin badge queries run on a worker.
+- **Hidden files and folders:** when Show Hidden Files (Ctrl+H) is on, hidden files and folders (Windows
+  Hidden attribute or names starting with `.`, in folders, search results and Disk Tree) draw dimmed —
+  icons, folders and image thumbnails at 55% opacity, unselected names and Details cells at 65% opacity —
+  with no extra badge or icon. Selected hidden items keep full-contrast selection text so they stay readable.
 - **Selection:** the icon gets a rounded `selected` fill; the name gets an accent pill with
   `accent-fg` text. Click selects, Ctrl+click toggles, Shift+click selects a range. Dragging from
   anywhere but an item's icon or name text draws a rubber band: from the empty background,

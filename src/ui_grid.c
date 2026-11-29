@@ -426,13 +426,16 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     if (A.sel[i] || A.hover == i)
         cui_draw_rect(ui, (cui_rect){ r.x + 4, r.y + 2, r.w - 8, r.h - 4 }, CUI_CORNERS(8), A.sel[i] ? CUI_TOKEN_COLOR(CUI_TOKEN_ACTIVE) : CUI_COLOR_HOVER);
     const fs_entry *e = app_item(i);
+    float ia = ui_icon_alpha(e->flags), ta = ui_text_alpha(e->flags, A.sel[i]);
     float cx = r.x + 12 + icon * 0.5f;
+    if (ia < 0.999f) ui_push_alpha(ia);
     if (e->flags & FS_DIR) ui_draw_folder(ui, cx, cy, icon);
     else if (d->has_thumb && d->thumb.w && d->thumb.h) {
         float scale = icon / (float)(d->thumb.w > d->thumb.h ? d->thumb.w : d->thumb.h);
         float w = d->thumb.w * scale, h = d->thumb.h * scale;
         cui_draw_image(ui, d->thumb.tex, (cui_rect){ cx - w/2, cy - h/2, w, h }, (cui_rect){0,0,1,1}, CUI_CORNERS(2), (cui_color){0});
-    } else { ui_set_dim(e->flags & FS_INCOMING); ui_draw_file(ui, cx, cy, icon, app_item_name(i), e->kind); ui_set_dim(false); }
+    } else ui_draw_file(ui, cx, cy, icon, app_item_name(i), e->kind);
+    if (ia < 0.999f) ui_pop_alpha();
     char name[UI_NAME_BYTES];
     const char *full = app_item_name(i);
     float width = r.w - icon - 36;
@@ -443,11 +446,11 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     if (G.label_cut > .99f) return;
     bool lfx = G.label_cut > .001f;
     if (lfx) ui_push_alpha(1 - G.label_cut);
-    ui_set_dim(e->flags & FS_INCOMING);
     const char *gh = ui_ghost_for(full);
-    cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ r.x + icon + 20, cy - (gh ? 15 : 7) }, ui_dimmed(ui, CUI_COLOR_FOREGROUND), name, -1);
+    cui_color tc = cui_color_of(ui, CUI_COLOR_FOREGROUND);
+    if (ta < 0.999f) tc = cui_alpha(tc, ta);
+    cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ r.x + icon + 20, cy - (gh ? 15 : 7) }, tc, name, -1);
     if (gh) ghost_line(ui, gh, r.x + icon + 20, cy + 2, width, false);
-    ui_set_dim(false);
     if (lfx) ui_pop_alpha();
 }
 
@@ -470,6 +473,8 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
         else if (hov) cui_draw_rect(ui, ib, CUI_CORNERS(14), CUI_COLOR_HOVER);
         float icy = top + box * 0.5f;
         const ui_thumb *th = &((row_data *)user)->thumb;
+        float ia = ui_icon_alpha(e->flags), ta = ui_text_alpha(e->flags, sel);
+        if (ia < 0.999f) ui_push_alpha(ia);
         if (e->flags & FS_DIR) ui_draw_folder(ui, cx, icy, icon);
         else if (((row_data *)user)->has_thumb && th->w > 0 && th->h > 0) {
             /* the picture, with its aspect, inside the icon's box */
@@ -481,7 +486,8 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
                             cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.18f));
             cui_draw_image(ui, th->tex, pr, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(rad), (cui_color){ 0 });
         }
-        else { ui_set_dim(e->flags & FS_INCOMING); ui_draw_file(ui, cx, icy, icon, name, e->kind); ui_set_dim(false); }
+        else ui_draw_file(ui, cx, icy, icon, name, e->kind);
+        if (ia < 0.999f) ui_pop_alpha();
         if (A.loc != LOC_TRASH && app_is_starred(i)) {
             cui_vec2 sp = { ib.x + ib.w - 8, ib.y + 12 };
             cui_draw_circle(ui, sp, 10, CUI_COLOR_SURFACE_RAISED);
@@ -500,8 +506,9 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
                 cui_draw_rect(ui, (cui_rect){ p.x - 6, p.y - 1, w + 12, LINE_H }, CUI_CORNERS(9), CUI_COLOR_ACCENT);
                 cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, CUI_COLOR_ACCENT_FOREGROUND, nl.line[k], -1);
             } else {
-                cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 },
-                              (e->flags & FS_INCOMING) ? cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.5f) : cui_color_of(ui, CUI_COLOR_FOREGROUND), nl.line[k], -1);
+                cui_color tc = cui_color_of(ui, CUI_COLOR_FOREGROUND);
+                if (ta < 0.999f) tc = cui_alpha(tc, ta);
+                cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
             }
         }
         const char *gh = ui_ghost_for(name);

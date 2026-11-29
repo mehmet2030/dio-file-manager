@@ -446,3 +446,13 @@ the folder, Esc, day one, nothing under 100 MB, and a scan of a sandbox folder w
 dark, go to `shots/`. `DFM_TEST_GROWTH_ROOTS` ("C=folder;D=folder", empty by default in a test: a check never walks a real drive) and
 `DFM_TEST_GROWTH_DELAY_MS` steer the scan. `DFM_BASE_EXE=<exe without the feature> python tests/use/growth_budget.py PATH...` fails over
 the budgets of `docs/design.md` "What grew".
+
+## Per-folder views and hidden item dimming
+
+`tests/test_folderview.c` (CTest target `dfm-folderview-tests`) checks `src/folderview.c` alone: defaults, independent
+per-folder view and sort overrides, nearest-ancestor inheritance, prefix-boundary isolation (`Pic` vs `Pictures`), drive
+roots, case/slash/dot canonicalization, special places (`@1`–`@3`), `Reset`, `Set as Default`, Persian UTF-8 paths,
+`view.txt` / `folder-views.txt` round trips, malformed/overlong line skipping, CLI override preservation and the 512-entry
+LRU cap. `tests/use/folderview_hidden_smoke.py` runs 6 real-input checks on the private desktop: hidden folder, file and
+thumbnail dimming in Grid and Details (dark and light), selected hidden item contrast, search dotfile consistency, the full
+per-folder view/sort/inheritance/restart/Reset/Set-as-Default flow, and whole-window captures under `final/`.

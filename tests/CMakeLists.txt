@@ -57,6 +57,12 @@ target_compile_options(dfm-keymatch-tests PRIVATE /W4 /WX /utf-8)
 target_link_libraries(dfm-keymatch-tests PRIVATE user32)
 add_test(NAME dfm-keymatch COMMAND dfm-keymatch-tests)
 
+add_executable(dfm-folderview-tests test_folderview.c ../src/folderview.c)
+target_include_directories(dfm-folderview-tests PRIVATE ../src)
+target_compile_definitions(dfm-folderview-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
+target_compile_options(dfm-folderview-tests PRIVATE /W4 /WX /utf-8)
+add_test(NAME dfm-folderview COMMAND dfm-folderview-tests)
+
 # Console check, no window: the use checks must never move or hold the real pointer (see tests/README.md).
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_FOUND)

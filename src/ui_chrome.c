@@ -509,16 +509,21 @@ static void paint_zoom_ticks(cui_ctx *ui, cui_rect r, void *user) {
     }
 }
 
-static cui_rect view_mode_rect;   /* the grid/list toggles while the view-options menu is open (test state) */
+static cui_rect view_mode_rect, view_default_rect, view_reset_rect;   /* View Options controls while open (test state) */
 
 void ui_view_mode_snapshot(FILE *f) {
-    fprintf(f, ",\"view_mode\":[%.2f,%.2f,%.2f,%.2f]", view_mode_rect.x, view_mode_rect.y, view_mode_rect.w, view_mode_rect.h);
+    fprintf(f, ",\"view_mode\":[%.2f,%.2f,%.2f,%.2f],\"view_default_btn\":[%.2f,%.2f,%.2f,%.2f],\"view_reset_btn\":[%.2f,%.2f,%.2f,%.2f]",
+            view_mode_rect.x, view_mode_rect.y, view_mode_rect.w, view_mode_rect.h,
+            view_default_rect.x, view_default_rect.y, view_default_rect.w, view_default_rect.h,
+            view_reset_rect.x, view_reset_rect.y, view_reset_rect.w, view_reset_rect.h);
 }
 
 static void view_options_menu(cui_placement where) {
     cui_ctx *ui = A.ui;
     static const char *const KEYS[4] = { "Name", "Size", "Modified", "Type" };
     static const char *const names[Z_COUNT] = { "Details", "List", "Small icons", "Medium icons", "Large icons", "Extra large icons" };
+    view_default_rect = (cui_rect){ 0 };
+    view_reset_rect = (cui_rect){ 0 };
     /* GNOME Files 43's view menu button: the current view's icon and a down chevron (the sliders icon looked like the main menu's settings). */
     bool open = ui_view_options_open();   /* the popover's id is outside the button's scope below */
     cui_push_id(ui, "view-options-button");
@@ -555,10 +560,29 @@ static void view_options_menu(cui_placement where) {
     menu_rows_begin("view-scroll");
     cui_menu_label(ui, "Sort by");
     for (int i = 0; i < 4; i++)
-        if (ROW(KEYS[i], .checked = A.sort_key == i)) { A.sort_key = i; app_resort(); }
+        if (ROW(KEYS[i], .checked = A.sort_key == i)) app_set_sort(i, A.sort_desc);
     cui_menu_separator(ui);
-    if (ROW("Reversed Order", .checked = A.sort_desc)) { A.sort_desc = !A.sort_desc; app_resort(); }
+    if (ROW("Reversed Order", .checked = A.sort_desc)) app_set_sort(A.sort_key, !A.sort_desc);
     if (ROW("Show Hidden Files", .checked = A.show_hidden, .shortcut = "Ctrl H")) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
+    if (!ui_tree_shown() && app_loc_key() && (A.view_own || A.view_diff_default)) {
+        cui_menu_separator(ui);
+        cui_row(ui, .width = CUI_FILL, .gap = 8) {
+            if (A.view_diff_default) {
+                if (cui_button(ui, "Set as Default", .variant = CUI_BUTTON_SECONDARY, .width = CUI_FILL)) {
+                    app_set_view_as_default();
+                    ui_menu_eat_activation();
+                }
+                view_default_rect = cui_last_rect(ui);
+            }
+            if (A.view_own) {
+                if (cui_button(ui, "Reset", .variant = CUI_BUTTON_SECONDARY, .width = A.view_diff_default ? CUI_FIT : CUI_FILL)) {
+                    app_reset_folder_view();
+                    ui_menu_eat_activation();
+                }
+                view_reset_rect = cui_last_rect(ui);
+            }
+        }
+    }
     }
     cui_popover_end(ui);
 }
@@ -616,6 +640,7 @@ void ui_content_header(void) {
         if (A.loc == LOC_FOLDER) {
             if (pr.clicked >= 0 && pr.clicked < n - 1) app_navigate(seg_path[pr.clicked]);
             else if (pr.clicked == n - 1) app_reload();
+            if (pr.submitted) ui_menu_eat_activation();   /* Enter belonged to the path bar; restored focus must not activate a header button */
             if (pr.submitted && pr.submitted[0]) {
                 if (fs_is_dir(pr.submitted)) app_navigate(pr.submitted);
                 else {

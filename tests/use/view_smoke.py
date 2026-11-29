@@ -280,10 +280,14 @@ def inside():
             for y,loc in ((62,1),(96,5),(130,2),(402,3)):
                 a.click(90,y)
                 assert a.wait_ready()['loc'] == loc
-                assert a.snap()['zoom'] == stop, 'Special place changed stop'
+                if loc == 5:
+                    assert a.snap()['view'] == 1, 'Just Made should stay in Details'
+                else:
+                    assert a.snap()['zoom'] == 3, 'Special place should keep its own/default stop'
             for _ in range(4):
                 a.key(37,(18,))
             assert a.wait_ready()['path'] == str(WORK/'views'), 'History did not return to the fixture'
+            assert a.snap()['zoom'] == stop, 'Returning to fixture lost its saved stop'
             a.key(70,(17,))
             assert a.snap()['typing'], 'Reopened search did not take the keyboard'
             for char in 'file-0000':

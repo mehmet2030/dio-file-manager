@@ -247,6 +247,14 @@ static void poll_list(void) {
 static void quiet_cleanup(void);
 static unsigned fresh_seen;   /* the trail version the open Just Made list was asked at */
 static bool watch_wanted;   /* a change settled on disk: list the folder again, quietly, when the window can */
+const char *app_loc_key(void) {
+    if (A.loc == LOC_FOLDER) return A.path[0] ? A.path : NULL;
+    if (A.loc == LOC_RECENT) return "@1";
+    if (A.loc == LOC_STARRED) return "@2";
+    if (A.loc == LOC_TRASH) return "@3";
+    return NULL;
+}
+
 static void load_entry(const char *entry) {
     cmp_close();   /* every way to another listing (a folder, Back, Forward, a place) ends the comparison */
     ui_band_cancel();
@@ -264,13 +272,16 @@ static void load_entry(const char *entry) {
         A.path[0] = 0;
     } else {
         A.loc = LOC_FOLDER;
+        snprintf(A.path, sizeof A.path, "%s", entry);
     }
-    bool by_date = A.loc == LOC_RECENT || A.loc == LOC_TRASH || A.loc == LOC_FRESH;
-    if (by_date && !A.sort_swapped) {
-        A.saved_key = A.sort_key; A.saved_desc = A.sort_desc; A.sort_swapped = true;
-        A.sort_key = FS_SORT_MODIFIED; A.sort_desc = true;
-    } else if (!by_date && A.sort_swapped) {
-        A.sort_key = A.saved_key; A.sort_desc = A.saved_desc; A.sort_swapped = false;
+    if (A.loc == LOC_FRESH) {
+        A.sort_key = FS_SORT_MODIFIED;
+        A.sort_desc = true;
+        app_apply_folder_view(NULL);
+    } else if (A.loc == LOC_OTHER) {
+        app_apply_folder_view(NULL);
+    } else {
+        app_apply_folder_view(app_loc_key());
     }
     fresh_set_open(A.loc == LOC_FRESH);
     if (A.loc == LOC_RECENT) A.list = fs_list_start_virtual(FS_V_RECENT, A.sort_key, A.sort_desc);
@@ -278,11 +289,7 @@ static void load_entry(const char *entry) {
     else if (A.loc == LOC_TRASH) A.list = fs_list_start_virtual(FS_V_TRASH, A.sort_key, A.sort_desc);
     else if (A.loc == LOC_FRESH) { fresh_seen = fresh_version(); A.list = fs_list_start_virtual(FS_V_FRESH, A.sort_key, A.sort_desc); }
     else if (A.loc == LOC_OTHER) A.drive_n = fs_drives(A.drives, 26);
-    else {
-        A.loc = LOC_FOLDER;
-        snprintf(A.path, sizeof A.path, "%s", entry);
-        A.list = fs_list_start(A.path, A.sort_key, A.sort_desc);
-    }
+    else A.list = fs_list_start(A.path, A.sort_key, A.sort_desc);
     if (A.loc == LOC_FOLDER) watch_open(A.path); else watch_close(false);   /* the open folder follows the disk (poll_watch) */
     watch_wanted = false;
 }
@@ -889,7 +896,10 @@ static void test_snapshot(const char *base) {
         fputc('[', f); json_text(f, app_item_name(i)); fprintf(f, ",%d,", sk); json_text(f, sz); fputc(']', f);
     }
     fprintf(f, "],\"fsz_open\":%d,\"sel_pending\":%d,\"pill\":", sizes_open(), A.sel_pending); json_text(f, ui_pill_text());
-    fprintf(f, ",\"content_w\":%.2f,\"cell_h\":%.2f,\"probe\":%d,\"band\":%d,\"zv\":%.4f,\"icon_px\":%.2f,\"zoom\":%d,\"icon\":%d,\"column_rows\":%d,\"slider\":[%.2f,%.2f,%.2f,%.2f],\"query\":", A.content_w, A.cell_h, A.probe_idx, ui_band_dragging(), A.zv, app_icon_size(), (int)(A.zv + 0.5f), A.last_icon, A.column_rows, A.zoom_rect.x, A.zoom_rect.y, A.zoom_rect.w, A.zoom_rect.h); json_text(f, A.search);
+    fprintf(f, ",\"content_w\":%.2f,\"cell_h\":%.2f,\"probe\":%d,\"band\":%d,\"zv\":%.4f,\"icon_px\":%.2f,\"zoom\":%d,\"icon\":%d,\"column_rows\":%d,\"sort_key\":%d,\"sort_desc\":%d,\"view_own\":%d,\"view_diff_default\":%d,\"slider\":[%.2f,%.2f,%.2f,%.2f],\"query\":",
+            A.content_w, A.cell_h, A.probe_idx, ui_band_dragging(), A.zv, app_icon_size(), (int)(A.zv + 0.5f), A.last_icon, A.column_rows,
+            A.sort_key, A.sort_desc ? 1 : 0, A.view_own ? 1 : 0, A.view_diff_default ? 1 : 0,
+            A.zoom_rect.x, A.zoom_rect.y, A.zoom_rect.w, A.zoom_rect.h); json_text(f, A.search);
     ui_toast_snapshot(f);
     fsearch_chip_snapshot(f);
     fprintf(f, ",\"type_w\":%.1f", A.view == VIEW_LIST ? ui_list_column_width(3) : 0.0f);   /* the Type column of the folder list */
@@ -1045,10 +1055,10 @@ int main(void) {
     chrome_init(hwnd, o.w, o.h, 360, 280);
     if (o.inactive) chrome_set_active(false);
     app_load_view();
-    if (o.view >= 0) app_set_view(o.view);
+    if (o.view >= 0) app_cli_view(o.view);
+    if (o.zoomv >= 0) app_cli_zoomv(o.zoomv);
     if (o.tree) app_set_tree(true);
     A.cursor = A.anchor = -1; A.hover = -1; A.last_click_idx = -1;
-    A.sort_key = FS_SORT_NAME;
     A.trash_check_t = -100;
     starred_load();
     sidebar_load();
@@ -1062,6 +1072,7 @@ int main(void) {
     defaultfm_sync();
     app_navigate(start);
     if (o.loc) { char e[3] = { '@', (char)('0' + o.loc), 0 }; app_navigate(e); }
+    if (o.view >= 0 || o.zoomv >= 0) app_apply_cli_view();
     if (test_mode) {
         static char flog[FS_PATH_MAX + 16];
         snprintf(flog, sizeof flog, "%s.frames", o.test_state);
@@ -1069,7 +1080,6 @@ int main(void) {
         snprintf(flog, sizeof flog, "%s.sidebar", o.test_state);
         sb_log = fopen(flog, "w");
     }
-    if (o.zoomv >= 0) app_set_zoomv(o.zoomv, false);
     ui_window_callback(g_app, window_frame, o.test_state);
     if (!shot) { ShowWindow(hwnd, SW_SHOWDEFAULT); UpdateWindow(hwnd); if (o.take_window) bring_front(hwnd); }
 

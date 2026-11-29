@@ -396,6 +396,8 @@ static void draw_item(cui_ctx *ui, const titem *t, cui_rect ox) {
     }
     const fs_entry *e = app_item(t->vis);
     bool dir = (e->flags & FS_DIR) != 0, sel = A.sel[t->vis], hov = A.hover == t->vis;
+    bool dim = (e->flags & FS_HIDDEN) != 0 && !sel;
+    if (dim) ui_push_alpha(0.62f);
     cui_color base = dir ? CUI_COLOR_ACCENT : ui_kind_color(e->kind);
     cui_color fill = tint(ui, base, dir ? 0.13f : 0.36f);
     if (sel) fill = tint(ui, base, dir ? 0.28f : 0.52f);
@@ -411,6 +413,7 @@ static void draw_item(cui_ctx *ui, const titem *t, cui_rect ox) {
             if (nw + mw < b.w) text_at(ui, b.x + b.w - mw + 4, b.y + 3, 12.0f, cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY), meta);
         }
     } else label(ui, b, app_item_name(t->vis), meta, 12.5f);
+    if (dim) ui_pop_alpha();
 }
 
 static void paint(cui_ctx *ui, cui_rect r, void *user) {

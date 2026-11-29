@@ -340,6 +340,8 @@ void ui_menu_eat_activation(void) { A.ui->kpressed[CUI_KEY_ENTER] = A.ui->kpress
 void ui_view_options_surface(void) {
     cui_node *n = &A.ui->nodes[cui__current(A.ui)];
     n->opacity = 1; n->scale = 1; n->ty = 0;
+    float room = A.ui->vh - 64.0f;
+    n->max_h = room > 520.0f ? 520.0f : (room > 160.0f ? room : 160.0f);
 }
 
 static void paint_columns_bar(cui_ctx *ui, cui_node *n, void *data) {

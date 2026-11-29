@@ -171,7 +171,7 @@ static void add_result(char *path) {
     leaf = leaf && leaf[1] ? leaf + 1 : path;
     uint32_t flags = 0;
     if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
-    if (d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) flags |= FS_HIDDEN;
+    if ((d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || leaf[0] == '.') flags |= FS_HIDDEN;
     uint64_t size = ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow;
     uint64_t mtime = ((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime;
     if (!fs_list_add(A.list, leaf, flags, (flags & FS_DIR) ? 0 : size, mtime, path, NULL)) return;

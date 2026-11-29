@@ -51,6 +51,7 @@ typedef struct app_t {
     float probe_x, probe_y;
     int sort_key;
     bool sort_desc, show_hidden;
+    bool view_own, view_diff_default;          /* this location has its own saved view/sort, or differs from the default */
     bool search_open, searching, search_focus; /* focus again when reopening the cached field */
     char search[256], search_applied[256];
     int theme_pref;                  /* 0 system, 1 light, 2 dark */
@@ -82,8 +83,6 @@ typedef struct app_t {
     void *hwnd;                      /* the native window, for shell calls */
     int trash_n;                     /* items in the Recycle Bin, for the sidebar */
     double trash_check_t;
-    bool sort_swapped, saved_desc;   /* Recent and Trash open sorted by date; the folders' sort comes back after */
-    int saved_key;
 } app_t;
 
 extern app_t A;
@@ -110,6 +109,14 @@ void app_reload_after_job(void);   /* a copy or move ended: the open folder is l
 void app_set_view(int view);
 void app_set_zoom(int stop);                /* jump to a stop (no glide) */
 void app_set_zoomv(float v, bool glide);   /* the continuous value; glide eases there in 150 ms */
+void app_set_sort(int key, bool desc);      /* update sort for the current location and re-sort */
+void app_apply_folder_view(const char *loc_key);   /* load the saved/inherited view and sort for a location */
+void app_cli_view(int view);                /* --view grid|list startup override (not written to disk) */
+void app_cli_zoomv(float v);                /* --zoom N startup override (not written to disk) */
+void app_apply_cli_view(void);              /* apply the startup CLI view override onto the initial folder */
+void app_set_view_as_default(void);         /* View Options: make this location's view/sort the global default */
+void app_reset_folder_view(void);           /* View Options: remove this location's own override */
+const char *app_loc_key(void);              /* current location key (path or "@1".."@3"), NULL for non-saved places */
 float app_icon_size(void);                 /* the icon edge in px for the current value */
 bool app_animations(void);                 /* Windows' client-area animation setting */
 float app_view_fade(void);                 /* opacity of the file view while a mode switch fades in */
@@ -336,8 +343,8 @@ void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, in
 const char *ui_kind_icon(int kind);
 cui_color ui_kind_color(int kind);
 cui_color ui_icon_ink(cui_ctx *ui, cui_color c, float min);   /* c, mixed toward the text colour until it reaches `min`:1 on every row background */
-void ui_set_dim(bool dim);                                       /* draw the next file icons and names dimmed (incoming files) */
-cui_color ui_dimmed(cui_ctx *ui, cui_color c);
+float ui_icon_alpha(uint32_t flags);                             /* dimmed icons/folders/thumbnails for hidden and incoming items */
+float ui_text_alpha(uint32_t flags, bool selected);              /* dimmed unselected names for hidden and incoming items */
 
 /* ui_ctxmenu.c: keyboard in a scrolling menu */
 void menu_frame_begin(void);                   /* start of each frame: no highlighted row yet */

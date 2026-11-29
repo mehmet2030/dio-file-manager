@@ -126,6 +126,14 @@ static void fresh_location(cui_ctx *ui, int row, bool hovered, const char *path)
     ui_location_tooltip(ui, 0x7C300000u + (cui_id)row, cut && hot ? path : NULL, cell);
 }
 
+static void list_cell_text(cui_ctx *ui, const char *text, bool right, float alpha) {
+    if (alpha >= 0.999f) { cui_data_grid_cell_text(ui, text); return; }
+    cui_data_grid_cell(ui);
+    cui_color c = cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), alpha);
+    cui_text(ui, text ? text : "", .nowrap = true, .tabular = right, .line_height = 1.3f,
+             .align = right ? CUI_TEXT_RIGHT : CUI_TEXT_LEFT, .width = right ? CUI_FILL : CUI_FIT, .color = c);
+}
+
 float ui_list_row_y(int row) { return DETAILS_ROW_H * (float)row; }
 
 void ui_list_view(void) {
@@ -180,23 +188,26 @@ void ui_list_view(void) {
             if (row_hot && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT)) { if (!A.sel[r]) app_select_only(r); A.cursor = r; A.ctx_item = true; }
             const char *name = app_item_name(r);
             const char *gh = ui_ghost_for(name);
+            float ia = ui_icon_alpha(e->flags), ta = ui_text_alpha(e->flags, A.sel[r]);
+            cui_color name_c = cui_color_of(ui, CUI_COLOR_FOREGROUND);
+            if (ta < 0.999f) name_c = cui_alpha(name_c, ta);
+            cui_color icon_c = ui_icon_ink(ui, ui_kind_color(e->kind), 4.5f);
+            if (ia < 0.999f) icon_c = cui_alpha(icon_c, ia);
             for (int c = 0; c < cs.n; c++) {
                 char buf[FS_PATH_MAX];
                 switch (cs.kind[c]) {
                 case C_NAME:
                     cui_data_grid_cell(ui);
                     cui_id name_id = cui_box_begin(ui, &(cui_box){ .id = "name", .dir = CUI_ROW, .width = CUI_FILL, .height = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER });
-                    ui_set_dim(e->flags & FS_INCOMING);
-                    cui_icon(ui, ui_kind_icon(e->kind), 16, ui_dimmed(ui, ui_icon_ink(ui, ui_kind_color(e->kind), 4.5f)));
+                    cui_icon(ui, ui_kind_icon(e->kind), 16, icon_c);
                     {
-                        if (!gh) cui_text(ui, name, .nowrap = true, .width = CUI_FILL, .color = ui_dimmed(ui, CUI_COLOR_FOREGROUND));
+                        if (!gh) cui_text(ui, name, .nowrap = true, .width = CUI_FILL, .color = name_c);
                         else {   /* the grey suggestion follows the name; a click on it edits it */
-                            cui_text(ui, name, .nowrap = true, .color = ui_dimmed(ui, CUI_COLOR_FOREGROUND));
+                            cui_text(ui, name, .nowrap = true, .color = name_c);
                             cui_text(ui, gh, .nowrap = true, .width = CUI_FILL, .color = cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f));
                             ui_ghost_hit(gh, cui_last_rect(ui));
                         }
                     }
-                    ui_set_dim(false);
                     cui_box_end(ui);
                     {   /* last frame's layout: the icon and the name text are the part of the row that is not blank */
                         cui_rect nr = cui_get_rect(ui, name_id);
@@ -212,25 +223,25 @@ void ui_list_view(void) {
                 case C_LOC:
                     if (A.searching) search_location_text(r, buf, sizeof buf); else view_location_text(r, buf, sizeof buf);
                     if (A.loc == LOC_FRESH) fresh_location(ui, r, row_hot, buf);
-                    else cui_data_grid_cell_text(ui, buf);
+                    else list_cell_text(ui, buf, false, ta);
                     break;
                 case C_SIZE:
                     if (A.loc == LOC_FRESH) { fs_format_size(buf, sizeof buf, e->size); cui_data_grid_cell_text(ui, buf); }   /* the group's own new bytes, not the folder's size */
                     else if (e->flags & FS_DIR) {
                         int sk = sizes_cell(e, app_item_name(r), buf, sizeof buf);
-                        if (sk == 1) cui_data_grid_cell_text(ui, buf);
+                        if (sk == 1) list_cell_text(ui, buf, true, ta);
                         else if (sk == 2) { cui_data_grid_cell(ui); cui_text(ui, "\xE2\x80\xA6", .color = CUI_COLOR_TEXT_MUTED, .align = CUI_TEXT_RIGHT, .width = CUI_FILL); }
                         else cui_data_grid_cell_text(ui, "");
-                    } else if (e->flags & FS_INCOMING) cui_data_grid_cell_text(ui, "Copying...");
-                    else { fs_format_size(buf, sizeof buf, e->size); cui_data_grid_cell_text(ui, buf); }
+                    } else if (e->flags & FS_INCOMING) list_cell_text(ui, "Copying...", true, ta);
+                    else { fs_format_size(buf, sizeof buf, e->size); list_cell_text(ui, buf, true, ta); }
                     break;
                 case C_TIME:
                     fs_format_time(buf, sizeof buf, e->mtime);
-                    cui_data_grid_cell_text(ui, buf);
+                    list_cell_text(ui, buf, false, ta);
                     break;
                 case C_TYPE:
                     if (A.loc == LOC_FRESH) { snprintf(buf, sizeof buf, "%s", fs_extra(A.list, e->id_off)); cui_data_grid_cell_text(ui, buf); }
-                    else cui_data_grid_cell_text(ui, fs_kind_name(e->kind));
+                    else list_cell_text(ui, fs_kind_name(e->kind), false, ta);
                     break;
                 case C_STAR: {
                     cui_data_grid_cell(ui);
@@ -249,11 +260,7 @@ void ui_list_view(void) {
     }
     if (star_click >= 0) app_star_toggle_row(star_click);
     int nk = sort_key_of(cs.kind[sort.column < cs.n ? sort.column : 0]);
-    if (nk >= 0 && (nk != A.sort_key || sort.descending != A.sort_desc)) {
-        A.sort_key = nk;
-        A.sort_desc = sort.descending;
-        app_resort();
-    }
+    if (nk >= 0 && (nk != A.sort_key || sort.descending != A.sort_desc)) app_set_sort(nk, sort.descending);
 }
 
 /* Loading placeholders for Details: the frame and header of the real grid, then rows of 36 px with a square and a bar in the

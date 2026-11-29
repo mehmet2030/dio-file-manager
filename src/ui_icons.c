@@ -27,10 +27,18 @@ cui_color ui_icon_ink(cui_ctx *ui, cui_color c, float min) {
     return base;
 }
 
-/* A file still being copied is drawn dimmed until the real file replaces it. */
-static float g_dim = 1.0f;
-void ui_set_dim(bool dim) { g_dim = dim ? 0.5f : 1.0f; }
-cui_color ui_dimmed(cui_ctx *ui, cui_color c) { cui_color r = cui_color_of(ui, c); return g_dim < 1 ? cui_alpha(r, g_dim) : r; }
+/* Incoming (copying) and hidden items draw dimmed so they stand apart at a glance without extra clutter. */
+float ui_icon_alpha(uint32_t flags) {
+    if (flags & FS_INCOMING) return 0.50f;
+    if (flags & FS_HIDDEN) return 0.55f;
+    return 1.0f;
+}
+
+float ui_text_alpha(uint32_t flags, bool selected) {
+    if (flags & FS_INCOMING) return 0.50f;
+    if (flags & FS_HIDDEN) return selected ? 1.0f : 0.65f;
+    return 1.0f;
+}
 
 const char *ui_kind_icon(int kind) {
     switch (kind) {
@@ -81,9 +89,9 @@ void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, in
     float w = s * 0.68f, h = s * 0.9f, f = s * 0.24f;
     float x0 = cx - w * 0.5f, y0 = cy - h * 0.5f, x1 = x0 + w, y1 = y0 + h;
     bool small = s < 40;
-    cui_color page = ui_dimmed(ui, CUI_COLOR_SURFACE_RAISED);
-    cui_color edge = small ? ui_dimmed(ui, ui_icon_ink(ui, CUI_COLOR_TEXT_SECONDARY, 4.5f)) : ui_dimmed(ui, CUI_COLOR_BORDER_STRONG);
-    cui_color tone = ui_dimmed(ui, small ? ui_icon_ink(ui, ui_kind_color(kind), 4.5f) : cui_color_of(ui, ui_kind_color(kind)));
+    cui_color page = cui_color_of(ui, CUI_COLOR_SURFACE_RAISED);
+    cui_color edge = small ? ui_icon_ink(ui, CUI_COLOR_TEXT_SECONDARY, 4.5f) : cui_color_of(ui, CUI_COLOR_BORDER_STRONG);
+    cui_color tone = small ? ui_icon_ink(ui, ui_kind_color(kind), 4.5f) : cui_color_of(ui, ui_kind_color(kind));
     cui_vec2 body[5] = { { x0, y0 }, { x1 - f, y0 }, { x1, y0 + f }, { x1, y1 }, { x0, y1 } };
     cui_draw_shadow(ui, (cui_rect){ x0, y0 + s * 0.02f, w, h }, CUI_CORNERS(s * 0.05f), s * 0.05f, 0, (cui_vec2){ 0, s * 0.02f },
                     cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.10f));
