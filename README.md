@@ -3,9 +3,9 @@
 A fast, light and smooth file manager for Windows, written in C and modelled on GNOME Files (Nautilus).
 It is a single executable of under 800 KB.
 
-![A 14-second film of Dio File Manager: a slider under the window zooms the folder from the list view to large icons while the grid reflows, and the film ends on the app icon and the GitHub address](docs/media/film.webp)
+![A 54-second film of Dio File Manager: Win+E default switch, continuous zoom from icons to list with folder sizes, What Grew drive chips, Disk Tree treemap, Just Made grouped files with Undo, Blink Compare for two pictures, search from either English or Persian keyboard, and optional local-CLI AI tools for naming, explaining and checking files](docs/media/film.webp)
 
-[Watch the film as a video file (MP4)](docs/media/film.mp4)
+[Watch the film with sound (MP4)](docs/media/film.mp4)
 
 ![The main window in the dark theme, in grid view: a sidebar with the drives and their fill bars, and a folder of files](docs/media/grid-dark.png)
 
@@ -56,11 +56,15 @@ Picture thumbnails.
 - Grid view with four icon sizes and a list view (Name, Size, Modified, Type), joined by one continuous zoom slider.
 - Folder sizes in the list view, measured on background threads so the window never waits.
 - A disk tree (Ctrl+3, or the third toggle in the view menu): the open folder as a treemap, where each file or folder is a rectangle as big as its share, with the biggest folders opened one level down. Use it to see what fills a drive.
-- A sidebar with Recent, Starred, Trash, your folders and your drives, each drive with a bar showing how full it is. Add or remove any row. Removable drives have an Eject button.
+- A sidebar with Recent, Just Made, Starred, Trash, your folders and your drives, each drive with a bar showing how full it is. Add or remove any row. Removable drives have an Eject button.
+- Drive growth chips ("What grew"): fixed drives that grew by at least 100 MB show a `+GB` chip and a lighter segment on the bar; clicking it lists which folders grew over the past week.
+- Just Made: tracks files created on your fixed drives over the last 24 hours, grouped by folder with file count and total size, with one-key Move to Trash and Undo.
 - Copy, move, rename, new folder and Move to Trash with Undo, on worker threads, with a progress ring and a dialog for name conflicts (Replace, Keep Both, Skip).
+- Compare two pictures: select two images and choose Compare Pictures to wipe between A and B with a split handle, hold Space to flip, or blink every half second.
 - Drag files out to other programs and drop files in.
 - Select with a box, with Ctrl and click, or with the keyboard.
-- Search inside a folder and everything below it.
+- Search inside a folder and everything below it; queries still match when typed on the wrong keyboard layout between English and Persian.
+- Optional AI menu using a coding agent you already have installed (Claude Code, Codex, Gemini CLI or Ollama; stays dormant until used, asks for no key, read-only): Suggest names (Ctrl+Shift+R, preview short names and press Tab to accept, plus F2 suggestions on camera or generated names), What is this (one-popover explanation of a file or folder), and Why is this here? (`?`, checks what made an item and whether it is safe to trash).
 - Open With, Open in Terminal, Properties, Copy Path, and Open File Location for shortcuts.
 - The folder you are looking at updates by itself when files are added, renamed or removed.
 - Picture thumbnails, and file and folder names in any language.

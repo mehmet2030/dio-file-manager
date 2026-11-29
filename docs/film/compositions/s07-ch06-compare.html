@@ -1,0 +1,475 @@
+<template>
+  <style>
+    [data-scene="s07"] .s07-hdr-row {
+      height: 40px;
+      padding: 4px 16px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    [data-scene="s07"] .s07-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #EFF2F8;
+    }
+    [data-scene="s07"] .s07-title svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: #CFD5E6;
+      stroke-width: 1.85;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    [data-scene="s07"] .s07-close {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: #CFD5E6;
+    }
+    [data-scene="s07"] .s07-close svg {
+      width: 14px;
+      height: 14px;
+      fill: none;
+      stroke: #CFD5E6;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+    }
+    [data-scene="s07"] .s07-meta {
+      height: 40px;
+      padding: 2px 16px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    [data-scene="s07"] .s07-meta-r {
+      text-align: right;
+    }
+    [data-scene="s07"] .s07-fname {
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 18px;
+      color: #EFF2F8;
+    }
+    [data-scene="s07"] .s07-fspec {
+      font-size: 12px;
+      line-height: 16px;
+      color: #848FA9;
+      font-variant-numeric: tabular-nums;
+    }
+    [data-scene="s07"] .s07-stage {
+      position: relative;
+      margin: 4px 16px 0;
+      width: 888px;
+      height: 462px;
+      border-radius: 10px;
+      background: #080B13;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+    }
+    [data-scene="s07"] .s07-layer {
+      position: absolute;
+      inset: 0;
+      width: 888px;
+      height: 462px;
+    }
+    [data-scene="s07"] .s07-layer svg {
+      display: block;
+      width: 888px;
+      height: 462px;
+    }
+    [data-scene="s07"] .s07-badge {
+      position: absolute;
+      top: 12px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 7px;
+      background: rgba(10, 13, 22, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: #EFF2F8;
+      z-index: 8;
+      white-space: nowrap;
+    }
+    [data-scene="s07"] .s07-badge-a { left: 12px; }
+    [data-scene="s07"] .s07-badge-b { right: 12px; }
+    [data-scene="s07"] .s07-badge.is-hi {
+      border-color: #8AB4FF;
+      background: rgba(17, 23, 40, 0.94);
+    }
+    [data-scene="s07"] .s07-div-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 2px;
+      margin-left: -1px;
+      background: #FFFFFF;
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.72);
+      z-index: 10;
+    }
+    [data-scene="s07"] .s07-handle {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 34px;
+      height: 34px;
+      margin-left: -17px;
+      margin-top: -17px;
+      border-radius: 8px;
+      background: #FFFFFF;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.56);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    [data-scene="s07"] .s07-handle svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: #0E1424;
+      stroke-width: 2.3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    [data-scene="s07"] .s07-bar {
+      height: 56px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    [data-scene="s07"] .s07-mode-btn {
+      width: 82px;
+      height: 34px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #B4BCCF;
+      white-space: nowrap;
+    }
+    [data-scene="s07"] .s07-mode-btn svg {
+      width: 15px;
+      height: 15px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.85;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    [data-scene="s07"] .s07-mode-btn.is-on {
+      background: rgba(138, 180, 255, 0.22);
+      border-color: rgba(138, 180, 255, 0.44);
+      color: #EFF2F8;
+    }
+    [data-scene="s07"] .s07-mode-btn.is-on svg {
+      stroke: #8AB4FF;
+    }
+    [data-scene="s07"] .s07-hint {
+      margin-left: 10px;
+      font-size: 13px;
+      font-weight: 400;
+      color: #98A2BE;
+      white-space: nowrap;
+    }
+    [data-scene="s07"] .s07-delta {
+      margin-left: auto;
+      font-size: 12.5px;
+      color: #7E88A4;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+  </style>
+
+  <div class="dk-scene" data-composition-id="s07-ch06-compare" data-scene="s07" data-width="1920" data-height="1080"></div>
+
+  <script>
+    (function () {
+      const DK = window.DioKit;
+      DK.ensureStyles();
+
+      const root = document.querySelector('[data-scene="s07"]');
+      const q = function (s) { return root.querySelector(s); };
+
+      // Registered 1:1 architectural glass pavilion pair (A: cool twilight blue-hour, B: golden-hour rim & interior lighting)
+      function pavilionSvg(warm) {
+        const p = warm ? "s07b" : "s07a";
+        const sky = warm
+          ? '<stop offset="0%" stop-color="#151C36"/><stop offset="44%" stop-color="#483660"/><stop offset="76%" stop-color="#C96F4C"/><stop offset="100%" stop-color="#F7BC73"/>'
+          : '<stop offset="0%" stop-color="#091020"/><stop offset="48%" stop-color="#14233E"/><stop offset="82%" stop-color="#22385B"/><stop offset="100%" stop-color="#35517A"/>';
+        const water = warm
+          ? '<stop offset="0%" stop-color="#422B36"/><stop offset="50%" stop-color="#1F1A2B"/><stop offset="100%" stop-color="#0D111C"/>'
+          : '<stop offset="0%" stop-color="#14233A"/><stop offset="50%" stop-color="#0D1729"/><stop offset="100%" stop-color="#080E1A"/>';
+        const wall = warm ? "#6E4932" : "#182133";
+        const roofTop = warm ? "#38364A" : "#1E283B";
+        const roofRim = warm ? "#FFCA82" : "#4A6185";
+        const fascia = warm ? "#252131" : "#131B2B";
+        const soffit = warm ? "#5B3D2C" : "#182234";
+        const deck = warm ? "#352A36" : "#161F30";
+        const col = warm ? "#2B2432" : "#161E2E";
+        const sofa = warm ? "#5A4644" : "#222E44";
+        const hill1 = warm ? "#2B223C" : "#0F1A2E";
+        const hill2 = warm ? "#1D182C" : "#0B1324";
+        const lampShade = warm ? "#FFF0C2" : "#6F7F9B";
+        const glassTint = warm ? "rgba(255,190,118,0.10)" : "rgba(130,175,235,0.08)";
+        const reflColor = warm ? "#FFB661" : "#4C75AD";
+
+        const interiorLights = warm
+          ? '<polygon points="370,214 316,440 424,440" fill="url(#' + p + '-cone)" opacity="0.45"/>' +
+            '<polygon points="560,214 506,440 614,440" fill="url(#' + p + '-cone)" opacity="0.48"/>' +
+            '<polygon points="750,214 696,440 804,440" fill="url(#' + p + '-cone)" opacity="0.52"/>' +
+            '<circle cx="718" cy="306" r="140" fill="url(#' + p + '-lamp)" opacity="0.90"/>' +
+            '<circle cx="370" cy="212" r="5" fill="#FFF3C8"/><circle cx="560" cy="212" r="5" fill="#FFF3C8"/><circle cx="750" cy="212" r="5" fill="#FFF3C8"/><circle cx="910" cy="212" r="4.5" fill="#FFF3C8"/>' +
+            '<rect x="218" y="422" width="10" height="22" rx="2" fill="#2A2433"/><circle cx="223" cy="424" r="18" fill="url(#' + p + '-lamp)" opacity="0.72"/><rect x="220" y="423" width="6" height="4" fill="#FFE8A8"/>' +
+            '<rect x="1082" y="422" width="10" height="22" rx="2" fill="#2A2433"/><circle cx="1087" cy="424" r="18" fill="url(#' + p + '-lamp)" opacity="0.72"/><rect x="1084" y="423" width="6" height="4" fill="#FFE8A8"/>'
+          : "";
+        const skyCelestial = warm
+          ? '<circle cx="980" cy="346" r="248" fill="url(#' + p + '-sun)" opacity="0.92"/>'
+          : '<circle cx="1032" cy="112" r="28" fill="#D5E4FF" opacity="0.88"/><circle cx="1044" cy="105" r="25" fill="#0B1325"/>' +
+            '<circle cx="210" cy="96" r="2" fill="#BFD7FF" opacity="0.7"/><circle cx="428" cy="78" r="1.8" fill="#BFD7FF" opacity="0.55"/><circle cx="812" cy="86" r="2" fill="#BFD7FF" opacity="0.65"/><circle cx="1166" cy="154" r="1.8" fill="#BFD7FF" opacity="0.5"/>';
+
+        return (
+          '<svg viewBox="0 0 1344 684" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+            "<defs>" +
+              '<linearGradient id="' + p + '-sky" x1="0" y1="0" x2="0" y2="1">' + sky + "</linearGradient>" +
+              '<linearGradient id="' + p + '-wat" x1="0" y1="0" x2="0" y2="1">' + water + "</linearGradient>" +
+              '<radialGradient id="' + p + '-sun" cx="0.5" cy="0.5" r="0.5"><stop offset="0%" stop-color="#FFE7AE"/><stop offset="48%" stop-color="#F69B56" stop-opacity="0.52"/><stop offset="100%" stop-color="#F69B56" stop-opacity="0"/></radialGradient>' +
+              '<radialGradient id="' + p + '-lamp" cx="0.5" cy="0.5" r="0.5"><stop offset="0%" stop-color="#FFF2C2"/><stop offset="45%" stop-color="#FFB152" stop-opacity="0.48"/><stop offset="100%" stop-color="#FF9C38" stop-opacity="0"/></radialGradient>' +
+              '<linearGradient id="' + p + '-cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#FFE9AD" stop-opacity="0.72"/><stop offset="100%" stop-color="#FFA94D" stop-opacity="0"/></linearGradient>' +
+            "</defs>" +
+            '<rect width="1344" height="476" fill="url(#' + p + '-sky)"/>' +
+            skyCelestial +
+            '<path d="M0 404 L210 318 L430 374 L670 304 L930 360 L1150 294 L1344 358 L1344 476 L0 476 Z" fill="' + hill1 + '"/>' +
+            '<path d="M0 434 L170 376 L390 416 L610 368 L880 410 L1110 356 L1344 402 L1344 476 L0 476 Z" fill="' + hill2 + '"/>' +
+            '<rect y="476" width="1344" height="208" fill="url(#' + p + '-wat)"/>' +
+            '<path d="M128 446 C128 360 144 268 156 218 C168 268 184 360 184 446 Z" fill="' + hill2 + '"/>' +
+            '<path d="M84 446 C84 388 96 322 104 286 C112 322 124 388 124 446 Z" fill="' + hill2 + '"/>' +
+            '<rect x="296" y="210" width="736" height="234" fill="' + wall + '"/>' +
+            '<rect x="330" y="210" width="110" height="234" fill="rgba(0,0,0,0.16)"/>' +
+            '<rect x="858" y="210" width="142" height="234" fill="rgba(0,0,0,0.22)"/>' +
+            '<rect x="444" y="264" width="118" height="74" rx="2" fill="' + (warm ? "#2E2326" : "#131C2D") + '" stroke="' + (warm ? "#C99B6B" : "#354868") + '" stroke-width="2.5"/>' +
+            '<circle cx="496" cy="301" r="20" fill="' + (warm ? "#E8A262" : "#2D4263") + '" opacity="0.8"/>' +
+            '<rect x="380" y="382" width="218" height="44" rx="8" fill="' + sofa + '"/>' +
+            '<rect x="394" y="362" width="190" height="26" rx="6" fill="' + (warm ? "#735852" : "#2B3952") + '"/>' +
+            '<rect x="442" y="424" width="116" height="10" rx="2" fill="' + (warm ? "#9B7558" : "#2F3D57") + '"/>' +
+            '<g fill="' + (warm ? "#4A362E" : "#1C273B") + '"><rect x="854" y="410" width="96" height="8"/><rect x="872" y="384" width="96" height="8"/><rect x="890" y="358" width="96" height="8"/><rect x="908" y="332" width="96" height="8"/></g>' +
+            interiorLights +
+            '<rect x="702" y="438" width="32" height="6" rx="2" fill="' + (warm ? "#D9C4A4" : "#566784") + '"/>' +
+            '<rect x="716" y="318" width="4" height="122" fill="' + (warm ? "#E4CFAF" : "#687A98") + '"/>' +
+            '<path d="M694 322 L704 282 L732 282 L742 322 Z" fill="' + lampShade + '" stroke="' + (warm ? "#FFF6DC" : "#8FA3C4") + '" stroke-width="2"/>' +
+            '<rect x="296" y="210" width="736" height="234" fill="' + glassTint + '"/>' +
+            '<polygon points="318,210 382,210 310,444 296,444" fill="#FFFFFF" opacity="0.06"/>' +
+            '<polygon points="784,210 832,210 760,444 712,444" fill="#FFFFFF" opacity="0.05"/>' +
+            '<g fill="' + col + '"><rect x="292" y="208" width="10" height="238"/><rect x="474" y="208" width="8" height="238"/><rect x="660" y="208" width="8" height="238"/><rect x="846" y="208" width="8" height="238"/><rect x="1026" y="208" width="10" height="238"/></g>' +
+            '<rect x="228" y="176" width="874" height="32" rx="2" fill="' + fascia + '"/>' +
+            '<rect x="228" y="174" width="874" height="5" fill="' + roofRim + '"/>' +
+            '<rect x="242" y="204" width="846" height="8" fill="' + soffit + '"/>' +
+            '<rect x="228" y="180" width="874" height="10" fill="' + roofTop + '" opacity="0.6"/>' +
+            '<rect x="192" y="444" width="946" height="26" rx="2" fill="' + deck + '"/>' +
+            '<rect x="192" y="444" width="946" height="3" fill="' + (warm ? "#B88462" : "#374B6E") + '"/>' +
+            '<rect x="172" y="468" width="986" height="8" fill="' + (warm ? "#1B1624" : "#0D1524") + '"/>' +
+            '<g opacity="' + (warm ? "0.42" : "0.22") + '">' +
+              '<rect x="310" y="492" width="690" height="10" rx="5" fill="' + reflColor + '"/>' +
+              '<rect x="354" y="514" width="610" height="8" rx="4" fill="' + reflColor + '" opacity="0.82"/>' +
+              '<rect x="418" y="538" width="490" height="7" rx="3.5" fill="' + reflColor + '" opacity="0.65"/>' +
+              '<rect x="520" y="564" width="336" height="6" rx="3" fill="' + reflColor + '" opacity="0.52"/>' +
+              '<rect x="612" y="592" width="196" height="5" rx="2.5" fill="' + reflColor + '" opacity="0.38"/>' +
+              '<rect x="668" y="620" width="110" height="4" rx="2" fill="' + reflColor + '" opacity="0.28"/>' +
+            "</g>" +
+          "</svg>"
+        );
+      }
+
+      const innerHTML =
+        '<div class="s07-hdr-row">' +
+          '<div class="s07-title">' +
+            '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="1.8"/><path d="m21 15-4.5-4.5a2 2 0 0 0-2.8 0L5 19"/></svg>' +
+            '<span>Compare</span>' +
+          '</div>' +
+          '<div class="s07-close">' +
+            '<svg viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18"/></svg>' +
+            '<span>Close</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="s07-meta">' +
+          '<div>' +
+            '<div class="s07-fname">render_v07.png</div>' +
+            '<div class="s07-fspec">2048 &#215; 1536 &#183; 3.8 MB &#183; 17 Nov 2026, 17:40</div>' +
+          '</div>' +
+          '<div class="s07-meta-r">' +
+            '<div class="s07-fname">render_v08.png</div>' +
+            '<div class="s07-fspec">2048 &#215; 1536 &#183; 4.1 MB &#183; 17 Nov 2026, 18:12</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="s07-stage">' +
+          '<div class="s07-layer" data-s07-a="true">' + pavilionSvg(false) + '</div>' +
+          '<div class="s07-layer" data-s07-b="true">' + pavilionSvg(true) + '</div>' +
+          '<div class="s07-badge s07-badge-a" data-s07-ba="true">A &#183; older</div>' +
+          '<div class="s07-badge s07-badge-b" data-s07-bb="true">B &#183; newer</div>' +
+          '<div class="s07-div-line" data-s07-div="true">' +
+            '<div class="s07-handle">' +
+              '<svg viewBox="0 0 24 24"><path d="m9 8-4 4 4 4M15 8l4 4-4 4"/></svg>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="s07-bar">' +
+          '<div class="s07-mode-btn is-on" data-s07-split="true">' +
+            '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>' +
+            '<span>Split</span>' +
+          '</div>' +
+          '<div class="s07-mode-btn" data-s07-blink="true">' +
+            '<svg viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>' +
+            '<span>Blink</span>' +
+          '</div>' +
+          '<span class="s07-hint">Space: hold to see B</span>' +
+          '<span class="s07-delta">B is 310 KB larger &#183; 32 min later</span>' +
+        '</div>';
+
+      root.innerHTML =
+        DK.buildSpineHTML(5) +
+        '<div class="dk-ui-stage" data-dk-ui="true">' +
+          DK.buildCamRig(innerHTML, {
+            selected: "Local Disk (R:)",
+            pathSegments: ["R:", "Work", "Renders"],
+            viewMode: "grid",
+            jmCount: null,
+            trashCount: 3,
+            showGrowthChips: false
+          }) +
+        '</div>' +
+        DK.buildWipeEdgeHTML() +
+        DK.buildReturnWipeHTML();
+
+      DK.setCam(root, { scale: 1.52 });
+
+      const layerB = q('[data-s07-b="true"]');
+      const badgeA = q('[data-s07-ba="true"]');
+      const badgeB = q('[data-s07-bb="true"]');
+      const divider = q('[data-s07-div="true"]');
+      const btnSplit = q('[data-s07-split="true"]');
+      const btnBlink = q('[data-s07-blink="true"]');
+      const cursor = q(".dk-cursor");
+
+      // Native 1160x648 coordinates inside .dk-win:
+      // Stage: x=256..1144 (width 888), y=130..592 (center y=361)
+      // Blink button: x=346..428 (center 387), y=603..637 (center 620)
+      const STAGE_W = 888;
+      const STAGE_LEFT = 256;
+      const HANDLE_Y = 361;
+      const BLINK_X = 387;
+      const BLINK_Y = 620;
+      const PARK_X = 434;
+      const PARK_Y = 626;
+
+      function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+      function easeInOut(u) { u = clamp01(u); return 0.5 * (1 - Math.cos(Math.PI * u)); }
+
+      function splitPctAt(t) {
+        if (t <= 1.38) return 0.22;
+        if (t <= 2.12) return 0.22 + (0.78 - 0.22) * easeInOut((t - 1.38) / 0.74);
+        if (t <= 2.66) return 0.78 + (0.46 - 0.78) * easeInOut((t - 2.12) / 0.54);
+        return 0.46;
+      }
+
+      function renderCompare(t) {
+        const isBlink = t >= 2.95;
+        btnSplit.classList.toggle("is-on", !isBlink);
+        btnBlink.classList.toggle("is-on", isBlink);
+
+        if (!isBlink) {
+          const frac = splitPctAt(t);
+          const px = Math.round(STAGE_W * frac);
+          divider.style.display = "block";
+          divider.style.transform = "translateX(" + px + "px)";
+          layerB.style.opacity = "1";
+          layerB.style.clipPath = "inset(0px 0px 0px " + px + "px)";
+          badgeA.style.opacity = "1";
+          badgeB.style.opacity = "1";
+          badgeA.classList.remove("is-hi");
+          badgeB.classList.remove("is-hi");
+        } else {
+          // 4 crisp 0.42s A/B alternations locked to audio rim ticks (2.95 A, 3.37 B, 3.79 A, 4.21 B)
+          const showB = (t >= 3.37 && t < 3.79) || t >= 4.21;
+          divider.style.display = "none";
+          layerB.style.clipPath = "inset(0px 0px 0px 0px)";
+          layerB.style.opacity = showB ? "1" : "0";
+          badgeA.style.opacity = showB ? "0" : "1";
+          badgeB.style.opacity = showB ? "1" : "0";
+          badgeA.classList.toggle("is-hi", !showB);
+          badgeB.classList.toggle("is-hi", showB);
+        }
+
+        // Cursor drags split handle 22% -> 78% -> 46%, glides to Blink, clicks at 2.95s, then dead-still during Blink
+        const handleX = STAGE_LEFT + STAGE_W * splitPctAt(t);
+        let cx = handleX;
+        let cy = HANDLE_Y;
+        let co = 1;
+        if (t < 1.25) {
+          cx = STAGE_LEFT + 340;
+          cy = HANDLE_Y + 60;
+          co = 0;
+        } else if (t < 1.38) {
+          const u = easeInOut((t - 1.25) / 0.13);
+          cx = (STAGE_LEFT + 340) + (handleX - (STAGE_LEFT + 340)) * u;
+          cy = (HANDLE_Y + 60) + (HANDLE_Y - (HANDLE_Y + 60)) * u;
+          co = Math.min(1, (t - 1.25) / 0.06);
+        } else if (t <= 2.74) {
+          cx = handleX;
+          cy = HANDLE_Y;
+          co = 1;
+        } else if (t < 2.92) {
+          const u = easeInOut((t - 2.74) / 0.18);
+          cx = handleX + (BLINK_X - handleX) * u;
+          cy = HANDLE_Y + (BLINK_Y - HANDLE_Y) * u;
+          co = 1;
+        } else if (t < 2.97) {
+          cx = BLINK_X;
+          cy = BLINK_Y + 3;
+          co = 1;
+        } else if (t < 3.00) {
+          const u = easeInOut((t - 2.97) / 0.03);
+          cx = BLINK_X + (PARK_X - BLINK_X) * u;
+          cy = BLINK_Y + (PARK_Y - BLINK_Y) * u;
+          co = 1;
+        } else {
+          cx = PARK_X;
+          cy = PARK_Y;
+          co = 1;
+        }
+        cursor.style.opacity = co.toFixed(3);
+        cursor.style.transform = "translate(" + (cx - 2).toFixed(1) + "px," + (cy - 2).toFixed(1) + "px)";
+      }
+
+      const tl = gsap.timeline({
+        paused: true,
+        onUpdate: function () { renderCompare(tl.time()); }
+      });
+
+      // P06 (0.00 - 1.25s): Pill 06/08 Blink Compare -> cobalt wipe into UI
+      DK.animateSpineIntoUI(tl, root, 5);
+
+      // 4.85 - 5.00s: Opaque Light Studio return wipe into P07
+      DK.animateReturnWipe(tl, root, 5.00, 0.15);
+
+      tl.to({}, { duration: 5.00 }, 0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s07-ch06-compare"] = tl;
+      tl.seek(0);
+      renderCompare(0);
+    })();
+  </script>
+</template>

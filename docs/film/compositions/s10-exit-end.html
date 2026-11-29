@@ -1,0 +1,228 @@
+<template>
+  <style>
+    /* Pre-rendered End Card sitting directly behind the exiting Pill-Spine layer (ZERO blank frames!) */
+    [data-scene="s10"] .s10-end {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 0 80px;
+      clip-path: inset(0px 0px 0px 1920px);
+    }
+    [data-scene="s10"] .s10-brand {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+    }
+    [data-scene="s10"] .s10-icon {
+      width: 92px;
+      height: 92px;
+      flex: none;
+      filter: drop-shadow(0 12px 24px rgba(14, 20, 36, 0.16));
+    }
+    [data-scene="s10"] .s10-title {
+      font-family: "DM Sans", "Segoe UI Variable", sans-serif;
+      font-weight: 800;
+      font-size: 84px;
+      line-height: 1.04;
+      letter-spacing: -0.035em;
+      color: #0E1424;
+      white-space: nowrap;
+    }
+    [data-scene="s10"] .s10-dot {
+      color: #5A6DF5;
+    }
+    [data-scene="s10"] .s10-tag {
+      margin-top: 22px;
+      font-family: "DM Sans", "Segoe UI Variable", sans-serif;
+      font-weight: 600;
+      font-size: 52px;
+      line-height: 1.22;
+      letter-spacing: -0.02em;
+      color: #1E2538;
+      text-align: center;
+      white-space: nowrap;
+    }
+    [data-scene="s10"] .s10-tag-acc {
+      color: #5A6DF5;
+    }
+    [data-scene="s10"] .s10-repo {
+      margin-top: 34px;
+      font-family: "DM Sans", "Segoe UI Variable", sans-serif;
+      font-weight: 700;
+      font-size: 62px;
+      line-height: 1.18;
+      letter-spacing: -0.025em;
+      color: #101628;
+      text-align: center;
+      white-space: nowrap;
+    }
+    [data-scene="s10"] .s10-cmd-card {
+      margin-top: 28px;
+      width: 1760px;
+      padding: 32px;
+      border-radius: 22px;
+      background: #0E1424;
+      border: 1.5px solid rgba(90, 109, 245, 0.30);
+      box-shadow: 0 28px 68px rgba(14, 20, 36, 0.20);
+      font-family: "Cascadia Mono", "Consolas", monospace;
+      font-weight: 700;
+      font-size: 30px;
+      line-height: 1.38;
+      color: #F1F5FF;
+      text-align: center;
+      white-space: nowrap;
+    }
+    [data-scene="s10"] .s10-foot {
+      margin-top: 32px;
+      font-family: "DM Sans", "Segoe UI Variable", sans-serif;
+      font-weight: 500;
+      font-size: 36px;
+      line-height: 1.28;
+      letter-spacing: 0.01em;
+      color: #4E5974;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    /* Exiting Pill-Spine Layer over shared steady Light Studio grid */
+    [data-scene="s10"] .s10-exit-slot {
+      position: absolute;
+      inset: 0;
+      width: 1920px;
+      height: 1080px;
+      z-index: 10;
+    }
+    [data-scene="s10"] .s10-exit-slot .dk-spine-stage {
+      background: transparent;
+    }
+    [data-scene="s10"] .s10-exit-slot .dk-studio-bg,
+    [data-scene="s10"] .s10-exit-slot .dk-studio-grid {
+      display: none;
+    }
+    [data-scene="s10"] .s10-exit-slot .dk-rail-wrap {
+      overflow: visible;
+    }
+  </style>
+
+  <div class="dk-scene" data-composition-id="s10-exit-end" data-scene="s10" data-width="1920" data-height="1080"></div>
+
+  <script>
+    (function () {
+      const DK = window.DioKit;
+      DK.ensureStyles();
+
+      const root = document.querySelector('[data-scene="s10"]');
+      const q = function (s) { return root.querySelector(s); };
+
+      root.innerHTML =
+        '<div class="dk-studio-bg" data-layout-ignore="true"></div>' +
+        '<div class="dk-studio-grid" data-layout-ignore="true"></div>' +
+        '<div class="s10-end" data-s10-end="true">' +
+          '<div class="s10-brand">' +
+            '<div class="s10-icon">' + DK.iconSVG("s10", 92) + '</div>' +
+            '<div class="s10-title">Dio File Manager<span class="s10-dot">.</span></div>' +
+          '</div>' +
+          '<div class="s10-tag">Give it back <span class="s10-tag-acc">when you want.</span></div>' +
+          '<div class="s10-repo">github.com/omid3098/dio-file-manager</div>' +
+          '<div class="s10-cmd-card">irm https://github.com/omid3098/dio-file-manager/releases/latest/download/install.ps1 | iex</div>' +
+          '<div class="s10-foot">&lt; 800 KB &middot; Pure C &middot; Windows 11 &middot; MIT</div>' +
+        '</div>' +
+        '<div class="s10-exit-slot" data-s10-exit="true">' +
+          DK.buildSpineHTML(7, { forExit: true }) +
+        '</div>';
+
+      const exitSlot = q('[data-s10-exit="true"]');
+      const chrome = q('[data-dk-chrome="true"]');
+      const rail = q('[data-dk-rail="true"]');
+      const railWrap = q(".dk-rail-wrap");
+      const railBlur = q('[data-dk-rail-blur="true"]');
+      const pill7 = q('[data-dk-pill="7"]');
+      const pill7Cobalt = q('[data-dk-cobalt="7"]');
+      const pill7Text = q('[data-dk-text="7"]');
+      const pill7TextAct = q('[data-dk-text-act="7"]');
+      const pill7Sub = q('[data-dk-sub="true"]');
+      const endCard = q('[data-s10-end="true"]');
+
+      // Match active cobalt Local CLI AI (08/08) with completed ✓ pills left
+      const settledRailX = DK.CENTER_X - DK.PILLS[7].cx;
+      gsap.set(rail, { x: settledRailX, y: 0, opacity: 1 });
+      gsap.set(pill7, {
+        y: -4,
+        borderColor: "#5A6DF5",
+        boxShadow: "0 18px 42px rgba(90, 109, 245, 0.28)"
+      });
+      if (pill7Cobalt) gsap.set(pill7Cobalt, { opacity: 1 });
+      if (pill7TextAct) gsap.set(pill7TextAct, { opacity: 1 });
+      if (pill7Text) gsap.set(pill7Text, { opacity: 0 });
+      if (pill7Sub) gsap.set(pill7Sub, { opacity: 0 });
+
+      // Apply the same SVG directional motion blur filter to chrome (Toolkit + 08/08) as well
+      const blurFilterStyle = railWrap ? railWrap.style.filter : "";
+
+      const TOTAL_S = 3.80;
+      const clock = { t: 0 };
+
+      function syncExit() {
+        const t = clock.t;
+
+        // 0.00 - 0.45s: Crisp dead-still beat on 08/08 Local CLI AI + completed ✓ chain
+        if (t < 0.45) {
+          rail.style.transform = "translate3d(" + settledRailX + "px, 0px, 0px)";
+          chrome.style.transform = "translate3d(0px, 0px, 0px)";
+          chrome.style.filter = "none";
+          exitSlot.style.opacity = "1";
+          exitSlot.style.visibility = "visible";
+          if (railBlur) railBlur.setAttribute("stdDeviation", "0 0");
+          endCard.style.clipPath = "inset(0px 0px 0px 1920px)";
+          return;
+        }
+
+        // 0.45 - 1.10s: ENTIRE 8-pill chain + Toolkit + 08/08 accelerates off-screen left with 0->22 horizontal blur
+        if (t < 1.10) {
+          const u = (t - 0.45) / 0.65;
+          const p = u * u * u; // power3.in acceleration
+          const dx = -2800 * p;
+          const blurX = Math.min(22, 22 * Math.pow(u, 1.85));
+
+          rail.style.transform = "translate3d(" + (settledRailX + dx).toFixed(1) + "px, 0px, 0px)";
+          chrome.style.transform = "translate3d(" + dx.toFixed(1) + "px, 0px, 0px)";
+          chrome.style.filter = blurX > 0.2 ? blurFilterStyle : "none";
+          exitSlot.style.opacity = "1";
+          exitSlot.style.visibility = "visible";
+          if (railBlur) railBlur.setAttribute("stdDeviation", blurX.toFixed(2) + " 0");
+
+          // End Card uncovers cleanly directly behind Pill 8 right edge (1194 + dx), ZERO blank frames
+          const uEnd = Math.max(0, Math.min(1, (t - 0.56) / 0.50));
+          const easeEnd = 1 - Math.pow(1 - uEnd, 2.2);
+          const sweepLeft = Math.round((1 - easeEnd) * 1920);
+          const pillTrail = Math.round(1232 + dx);
+          const clipLeft = Math.max(0, Math.min(1920, Math.max(sweepLeft, pillTrail)));
+          endCard.style.clipPath = "inset(0px 0px 0px " + clipLeft + "px)";
+          return;
+        }
+
+        // 1.10 - 3.80s: End Card 100% revealed and held dead-still to 3.80s
+        rail.style.transform = "translate3d(" + (settledRailX - 2800) + "px, 0px, 0px)";
+        chrome.style.transform = "translate3d(-2800px, 0px, 0px)";
+        chrome.style.filter = "none";
+        exitSlot.style.opacity = "0";
+        exitSlot.style.visibility = "hidden";
+        if (railBlur) railBlur.setAttribute("stdDeviation", "0 0");
+        endCard.style.clipPath = "inset(0px 0px 0px 0px)";
+      }
+
+      const tl = gsap.timeline({ paused: true });
+      syncExit();
+      tl.to(clock, { t: TOTAL_S, duration: TOTAL_S, ease: "none", onUpdate: syncExit }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s10-exit-end"] = tl;
+      tl.seek(0);
+    })();
+  </script>
+</template>

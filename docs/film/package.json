@@ -1,11 +1,11 @@
 {
-  "name": "s07",
+  "name": "project",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npx --yes hyperframes@0.9.58 preview",
-    "check": "npx --yes hyperframes@0.9.58 check",
-    "render": "npx --yes hyperframes@0.9.58 render",
-    "publish": "npx --yes hyperframes@0.9.58 publish"
+    "dev": "npx --yes hyperframes@0.9.104 preview",
+    "check": "npx --yes hyperframes@0.9.104 check",
+    "render": "npx --yes hyperframes@0.9.104 render",
+    "publish": "npx --yes hyperframes@0.9.104 publish"
   }
 }

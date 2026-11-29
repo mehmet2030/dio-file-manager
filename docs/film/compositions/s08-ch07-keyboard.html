@@ -1,0 +1,287 @@
+<template>
+  <style>
+    [data-scene="s08"] .dk-path {
+      flex: 0 0 396px;
+      max-width: 396px;
+      background: #0F1320;
+      border: 1.5px solid #5A6DF5;
+      box-shadow: 0 0 0 2px rgba(90, 109, 245, 0.22);
+      padding: 0 10px 0 11px;
+      justify-content: space-between;
+    }
+    [data-scene="s08"] .s08-search-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    [data-scene="s08"] .s08-search-ico {
+      width: 15px;
+      height: 15px;
+      flex: none;
+      fill: none;
+      stroke: #8AB4FF;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    [data-scene="s08"] .s08-typed-wrap {
+      display: inline-flex;
+      align-items: center;
+      font-family: "Segoe UI Variable", "DM Sans", sans-serif;
+      font-size: 14px;
+      font-weight: 400;
+      line-height: 18px;
+      color: #EFF2F8;
+    }
+    [data-scene="s08"] .s08-caret {
+      display: inline-block;
+      width: 1.5px;
+      height: 16px;
+      margin-left: 1px;
+      background: #8AB4FF;
+    }
+    [data-scene="s08"] .s08-clear {
+      width: 18px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      flex: none;
+    }
+    [data-scene="s08"] .s08-clear svg {
+      width: 13px;
+      height: 13px;
+      fill: none;
+      stroke: #8D97B2;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+    }
+    [data-scene="s08"] [data-dk-hsearch] {
+      background: rgba(138, 180, 255, 0.20);
+      border: 1px solid rgba(138, 180, 255, 0.34);
+    }
+    [data-scene="s08"] [data-dk-hsearch] svg {
+      stroke: #8AB4FF;
+    }
+    [data-scene="s08"] .s08-canvas {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      padding: 10px 16px;
+    }
+    [data-scene="s08"] .s08-also-strip {
+      height: 36px;
+      display: flex;
+      align-items: center;
+    }
+    [data-scene="s08"] .s08-also {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 10px;
+      background: #171B27;
+      border: 1px solid rgba(138, 180, 255, 0.30);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.44);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      opacity: 0;
+      white-space: nowrap;
+    }
+    [data-scene="s08"] .s08-also-lbl {
+      font-family: "Segoe UI Variable", "DM Sans", sans-serif;
+      font-size: 13px;
+      font-weight: 400;
+      color: #A6B0CA;
+    }
+    [data-scene="s08"] .s08-also-fa {
+      font-family: "Vazirmatn", "Segoe UI Variable", sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+      color: #EFF2F8;
+    }
+    [data-scene="s08"] .s08-also-x {
+      width: 12px;
+      height: 12px;
+      margin-left: 4px;
+      fill: none;
+      stroke: #949EB8;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+    }
+    [data-scene="s08"] .s08-grid-wrap {
+      position: relative;
+      margin-top: 10px;
+      height: 130px;
+    }
+    [data-scene="s08"] .s08-init-row {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: flex;
+      gap: 16px;
+    }
+    [data-scene="s08"] .s08-tile {
+      width: 96px;
+      padding: 6px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      text-align: center;
+    }
+    [data-scene="s08"] .s08-tile svg {
+      width: 60px;
+      height: 60px;
+      flex: none;
+    }
+    [data-scene="s08"] .s08-tile-name {
+      font-family: "Segoe UI Variable", "Vazirmatn", sans-serif;
+      font-size: 13.5px;
+      font-weight: 400;
+      line-height: 18px;
+      color: #EFF2F8;
+      white-space: nowrap;
+    }
+    [data-scene="s08"] .s08-match-tile {
+      position: absolute;
+      left: 0;
+      top: 0;
+      opacity: 0;
+    }
+    [data-scene="s08"] .s08-fa-name {
+      display: inline-flex;
+      direction: ltr;
+      align-items: baseline;
+      font-family: "Vazirmatn", "Segoe UI Variable", sans-serif;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: #EFF2F8;
+    }
+    [data-scene="s08"] .s08-fa-ext {
+      font-family: "Segoe UI Variable", "DM Sans", sans-serif;
+      font-weight: 400;
+      color: #DCE2F2;
+    }
+  </style>
+
+  <div class="dk-scene" data-composition-id="s08-ch07-keyboard" data-scene="s08" data-width="1920" data-height="1080"></div>
+
+  <script>
+    (function () {
+      const DK = window.DioKit;
+      DK.ensureStyles();
+
+      const root = document.querySelector('[data-scene="s08"]');
+      const q = function (s) { return root.querySelector(s); };
+
+      const initFiles = [
+        { n: "Budget.xlsx", k: "doc", ext: "XLSX", c: "#4ED9B2" },
+        { n: "Contract.docx", k: "doc", ext: "DOCX", c: "#F7879E" },
+        { n: "Plan.pdf", k: "doc", ext: "PDF", c: "#F7879E" },
+        { n: "Report.md", k: "doc", ext: "MD", c: "#B1B8CF" }
+      ];
+      const initHTML = initFiles.map(function (it, i) {
+        return '<div class="s08-tile">' + DK.fileTileSvg(it, "s08i" + i) + '<div class="s08-tile-name">' + it.n + '</div></div>';
+      }).join("");
+
+      const txtIcon = DK.fileTileSvg({ k: "doc", ext: "TXT", c: "#B8C2DA" }, "s08match");
+      const innerHTML =
+        '<div class="s08-canvas">' +
+          '<div class="s08-also-strip">' +
+            '<div class="s08-also" data-s08-also="true">' +
+              '<span class="s08-also-lbl">Also read as</span>' +
+              '<bdi class="s08-also-fa" dir="rtl">&#1587;&#1604;&#1575;&#1605;</bdi>' +
+              '<svg class="s08-also-x" viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18"/></svg>' +
+            '</div>' +
+          '</div>' +
+          '<div class="s08-grid-wrap">' +
+            '<div class="s08-init-row" data-s08-init="true">' + initHTML + '</div>' +
+            '<div class="s08-tile s08-match-tile" data-s08-match="true">' +
+              txtIcon +
+              '<div class="s08-tile-name"><span class="s08-fa-name" dir="ltr"><bdi dir="rtl">&#1587;&#1604;&#1575;&#1605;</bdi><span class="s08-fa-ext">.txt</span></span></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+      root.innerHTML =
+        DK.buildSpineHTML(6) +
+        '<div class="dk-ui-stage" data-dk-ui="true">' +
+          DK.buildCamRig(innerHTML, {
+            selected: "Documents",
+            pathSegments: ["Documents"],
+            viewMode: "grid",
+            jmCount: 3,
+            trashCount: 6,
+            showGrowthChips: false
+          }) +
+        '</div>' +
+        DK.buildWipeEdgeHTML() +
+        DK.buildReturnWipeHTML();
+
+      // Replace path bar contents with authentic 1:1 34px focused search input
+      const pathEl = q('[data-dk-path="true"]');
+      pathEl.innerHTML =
+        '<span class="s08-search-left">' +
+          '<svg class="s08-search-ico" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15.2 15.2 4.8 4.8"/></svg>' +
+          '<span class="s08-typed-wrap"><span data-s08-typed="true"></span><span class="s08-caret" data-s08-caret="true"></span></span>' +
+        '</span>' +
+        '<span class="s08-clear" data-s08-clear="true"><svg viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18"/></svg></span>';
+
+      DK.setCam(root, { scale: 1.52 });
+      gsap.set(q(".dk-cursor"), { opacity: 0 });
+
+      const typedEl = q('[data-s08-typed="true"]');
+      const caretEl = q('[data-s08-caret="true"]');
+      const clearEl = q('[data-s08-clear="true"]');
+      const initRow = q('[data-s08-init="true"]');
+      const alsoEl = q('[data-s08-also="true"]');
+      const matchEl = q('[data-s08-match="true"]');
+
+      gsap.set(alsoEl, { opacity: 0, y: -6 });
+      gsap.set(matchEl, { opacity: 0, y: 6 });
+
+      function syncTyping(t) {
+        let s = "";
+        if (t >= 1.95) s = "sghl";
+        else if (t >= 1.79) s = "sgh";
+        else if (t >= 1.62) s = "sg";
+        else if (t >= 1.45) s = "s";
+        typedEl.textContent = s;
+        clearEl.style.opacity = s.length > 0 ? "1" : "0";
+        const steady = t >= 2.15;
+        const blink = steady ? true : Math.floor(Math.max(0, t - 1.25) / 0.24) % 2 === 0;
+        caretEl.style.opacity = blink ? "1" : "0.2";
+      }
+
+      const tl = gsap.timeline({
+        paused: true,
+        onUpdate: function () { syncTyping(tl.time()); }
+      });
+
+      // P07 (0.00 - 1.25s): Pill 07/08 Either Keyboard -> cobalt wipe into UI
+      DK.animateSpineIntoUI(tl, root, 6);
+
+      // Rapid uniform camera push 1.52 -> 2.55 framing Documents sidebar, 34px search bar, Also read as pill, and canvas
+      DK.tweenCam(tl, root, { scale: 2.55, focusX: 396, focusY: 168 }, 1.26, 0.30);
+
+      // Non-matching English files filter away on first keystroke 's' (1.45s)
+      tl.to(initRow, { opacity: 0, duration: 0.10, ease: "power2.in" }, 1.45);
+
+      // Immediately after 'l' (1.95s): compact 'Also read as سلام ×' pill drops below search bar + سلام.txt tile matches
+      tl.to(alsoEl, { opacity: 1, y: 0, duration: 0.12, ease: "power3.out" }, 1.98);
+      tl.to(matchEl, { opacity: 1, y: 0, duration: 0.12, ease: "power3.out" }, 1.98);
+
+      // Crisp dead-still hold 2.10 - 4.05s, then 0.15s opaque return wipe
+      DK.animateReturnWipe(tl, root, 4.20, 0.15);
+
+      tl.to({}, { duration: 4.20 }, 0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s08-ch07-keyboard"] = tl;
+      tl.seek(0);
+      syncTyping(0);
+    })();
+  </script>
+</template>

@@ -1,0 +1,35 @@
+<template>
+<style>
+[data-scene="s01"] .box{position:absolute;left:430px;top:350px;width:1060px;height:300px;border:3px solid #5A6DF5;display:flex;align-items:center;justify-content:center}
+[data-scene="s01"] .word{font:800 204px/1 'DM Sans';letter-spacing:-12px}[data-scene="s01"] .word em{color:#5A6DF5;font-style:normal}
+[data-scene="s01"] .handle{position:absolute;width:16px;height:16px;border:3px solid #5A6DF5;background:white}
+[data-scene="s01"] .tag{position:absolute;left:-3px;top:-48px;background:#5A6DF5;color:white;padding:4px 16px;font:600 28px 'DM Sans'}
+[data-scene="s01"] .trace-stage{position:absolute;inset:0;opacity:0}[data-scene="s01"] .trace-stage > svg{width:1920px;height:1080px}
+[data-scene="s01"] .ko{position:absolute;left:520px;top:430px;color:white;font:800 116px/.98 'DM Sans';letter-spacing:-6px;opacity:0}
+[data-scene="s01"] .ko small{display:block;margin-top:36px;font:600 28px 'DM Sans';letter-spacing:1px;color:#DEE3F8}
+[data-scene="s01"] .pen{position:absolute;width:56px;height:56px;left:460px;top:326px}
+[data-scene="s01"] .pen svg{width:56px;height:56px}
+[data-scene="s01"] .design-cursor{position:absolute;left:1400px;top:650px;width:44px;height:48px}
+</style>
+<div id="s01-hook" data-scene="s01" class="dk-scene" data-composition-id="s01-hook" data-width="1920" data-height="1080"><div class="dk-studio-bg"></div><div class="dk-studio-grid"></div><div class="hook"></div></div>
+<script>(function(){
+const DK=window.DioKit; DK.ensureStyles(); const root=document.querySelector('[data-scene="s01"]');
+const q=s=>root.querySelector(s), qa=s=>root.querySelectorAll(s);
+
+q('.hook').innerHTML='<div class="box"><div class="tag">&lt; 800 KB</div><div class="word">WIN+E<em>.</em></div>'+[[0,0],[1,0],[0,1],[1,1]].map(p=>'<i class="handle" style="'+(p[0]?'right':'left')+':-9px;'+(p[1]?'bottom':'top')+':-9px"></i>').join('')+'</div><div class="design-cursor">'+DK.cursorSVG(false)+'</div><div class="trace-stage"><svg viewBox="0 0 1920 1080"><path class="folder-trace" d="M62 76 H100 Q108 76 113 83 L118 90 H194 Q202 90 202 98 V172 Q202 180 194 180 H62 Q54 180 54 172 V84 Q54 76 62 76 Z" transform="translate(122 -166) scale(6.55)" fill="transparent" stroke="#5A6DF5" stroke-width=".7" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><div class="pen"><svg viewBox="0 0 24 24" fill="#5A6DF5"><path d="m3 21 3-9L17 1l6 6-11 11z"/></svg></div><div class="ko">&lt; 800 KB<br>PURE C.<small>NO ELECTRON · NO WEBVIEW</small></div></div>'+DK.buildReturnWipeHTML();
+const tl=gsap.timeline({paused:true});
+tl.to(q('.design-cursor'),{x:80,y:0,duration:.20,ease:'power3.inOut'},.10);
+tl.to(q('.box'),{width:1080,x:-10,duration:.20,ease:'power3.inOut'},.10);
+tl.to(q('.design-cursor'),{opacity:0,duration:.12},.45);
+tl.to(q('.box'),{opacity:0,y:-100,duration:.14,ease:'power3.in'},1.30);
+tl.set(q('.trace-stage'),{opacity:1},1.44);
+tl.to(q('.folder-trace'),{attr:{'stroke-dashoffset':0},duration:.42,ease:'power2.inOut'},1.45);
+const trace={p:0}, path=q('.folder-trace');
+tl.to(trace,{p:1,duration:.42,ease:'power2.inOut',onUpdate:()=>{const p=path.getPointAtLength(trace.p*path.getTotalLength());gsap.set(q('.pen'),{left:122+p.x*6.55,top:-166+p.y*6.55});}},1.45);
+tl.to(q('.pen'),{opacity:0,duration:.08},1.85);
+tl.to(q('.folder-trace'),{fill:'#0E1424',stroke:'#0E1424',duration:.08},1.87);
+tl.fromTo(q('.ko'),{opacity:0,x:140},{opacity:1,x:0,duration:.18,ease:'power3.out'},1.90);
+DK.animateReturnWipe(tl,root,3.2,.15);
+
+tl.to({},{duration:3.2},0); window.__timelines=window.__timelines||{};window.__timelines['s01-hook']=tl;tl.seek(0);
+})();</script></template>

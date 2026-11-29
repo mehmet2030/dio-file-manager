@@ -1,0 +1,25 @@
+<template>
+<style>
+[data-scene="s04"] .grew-pop{position:absolute;left:232px;top:336px;width:310px;padding:16px;background:#171B27;border:1px solid #343946;border-radius:12px;box-shadow:0 16px 40px #0009;opacity:0;z-index:30}
+[data-scene="s04"] .grew-num{font-size:28px;font-weight:600;line-height:32px}.grew-sub{font-size:12px;color:#ADB6CC;margin-top:8px;margin-bottom:16px}
+[data-scene="s04"] .grew-row{font-size:13px;margin-bottom:12px}.grew-line{display:flex;justify-content:space-between;gap:4px}.grew-line b{font-weight:600;white-space:nowrap}
+[data-scene="s04"] .grew-track{height:3px;background:#313746;margin-top:8px}.grew-track i{display:block;background:#8AB4FF;height:3px}.grew-footer{border-top:1px solid #313746;padding-top:12px;font-size:12px;color:#ADB6CC}
+</style>
+<div id="s04-ch03-grew" data-scene="s04" class="dk-scene" data-composition-id="s04-ch03-grew" data-width="1920" data-height="1080"></div>
+<script>(function(){
+const DK=window.DioKit; DK.ensureStyles(); const root=document.querySelector('[data-scene="s04"]');
+const q=s=>root.querySelector(s), qa=s=>root.querySelectorAll(s);
+
+root.innerHTML=DK.buildSpineHTML(2)+'<div class="dk-ui-stage" data-dk-ui="true">'+DK.buildCamRig(DK.buildDetailsHTML(DK.WORK_ITEMS.slice(0,16)),{pathSegments:["C:"],selected:"Local Disk (C:)",showGrowthChips:true,overlayHTML:'<div class="grew-pop"><div class="grew-num">+38.8 GB</div><div class="grew-sub">new files, last 7 days</div>'+[["Windows\\WinSxS","+14.2 GB",100],["Users\\Demo\\Downloads","+11.6 GB",82],["Projects\\Renders","+8.4 GB",59],["ProgramData\\Docker","+4.6 GB",32]].map(r=>'<div class="grew-row"><div class="grew-line"><span>'+r[0]+'</span><b>'+r[1]+'</b></div><div class="grew-track"><i style="width:'+r[2]+'%"></i></div></div>').join('')+'<div class="grew-footer">Also shrank: Temp -1.2 GB</div></div>'})+'</div>'+DK.buildWipeEdgeHTML()+DK.buildReturnWipeHTML();
+DK.setCam(root,{scale:1.52});
+const tl=gsap.timeline({paused:true}); DK.animateSpineIntoUI(tl,root,2);
+
+const c=q('.dk-cursor'); gsap.set(c,{x:700,y:300});
+DK.tweenCam(tl,root,{scale:2.65,focusX:310,focusY:444},1.45,.30);
+tl.to(c,{x:191,y:391,duration:.30,ease:'power3.inOut'},1.45);
+tl.fromTo(q('.grew-pop'),{opacity:0,x:-6},{opacity:1,x:0,duration:.14,ease:'power3.out'},1.75);
+tl.to(c,{x:210,y:372,duration:.12},1.93);
+DK.animateReturnWipe(tl,root,4.2,.15);
+
+tl.to({},{duration:4.2},0); window.__timelines=window.__timelines||{};window.__timelines['s04-ch03-grew']=tl;tl.seek(0);
+})();</script></template>

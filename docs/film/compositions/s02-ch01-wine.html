@@ -1,0 +1,33 @@
+<template>
+<style>
+[data-scene="s02"] .switch-scene{position:absolute;inset:0;background:#060810;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center}
+[data-scene="s02"] .switch-title{font:600 40px 'DM Sans';border:2px solid #30384F;border-radius:60px;padding:16px 32px;margin-bottom:60px;color:#EFF2F8}
+[data-scene="s02"] .switch{position:relative;width:680px;height:300px;border-radius:150px;background:#191E2C;border:3px solid #444D69;box-shadow:inset 0 12px 28px #0008}
+[data-scene="s02"] .knob{position:absolute;left:26px;top:26px;width:242px;height:242px;border-radius:121px;background:#E7EBF8;box-shadow:0 12px 32px #0009}
+[data-scene="s02"] .switch-label{position:absolute;right:84px;top:104px;font:700 60px 'DM Sans';color:#747E99}
+[data-scene="s02"] .on{left:98px;right:auto;color:#070B15;opacity:0}
+[data-scene="s02"] .macro-cursor{position:absolute;left:770px;top:610px;z-index:6;width:36px;height:44px}[data-scene="s02"] .macro-cursor svg{width:36px;height:44px}
+[data-scene="s02"] .flood{position:absolute;left:900px;top:520px;width:120px;height:120px;border-radius:60px;background:#8AB4FF;opacity:0;z-index:8}
+</style>
+<div id="s02-ch01-wine" data-scene="s02" class="dk-scene" data-composition-id="s02-ch01-wine" data-width="1920" data-height="1080"></div>
+<script>(function(){
+const DK=window.DioKit; DK.ensureStyles(); const root=document.querySelector('[data-scene="s02"]');
+const q=s=>root.querySelector(s), qa=s=>root.querySelectorAll(s);
+
+root.innerHTML=DK.buildSpineHTML(0)+'<div class="dk-ui-stage" data-dk-ui="true">'+DK.buildCamRig(DK.buildDetailsHTML(DK.WORK_ITEMS.slice(0,16)),{pathSegments:["R:","Work"],showGrowthChips:true})+'</div>'+DK.buildWipeEdgeHTML()+DK.buildReturnWipeHTML();
+DK.setCam(root,{scale:1.52});
+const tl=gsap.timeline({paused:true}); DK.animateSpineIntoUI(tl,root,0);
+
+const stage=q('[data-dk-ui]'); stage.insertAdjacentHTML('beforeend','<div class="switch-scene"><div class="switch-title">Use as Default File Manager</div><div class="switch"><span class="switch-label off">OFF</span><span class="switch-label on">ON</span><div class="knob"></div></div><div class="macro-cursor">'+DK.cursorSVG(true)+'</div><div class="flood"></div></div>');
+gsap.set(q('.dk-cursor'),{opacity:0});
+tl.to(q('.macro-cursor'),{x:-80,y:-10,duration:.25,ease:'power3.out'},1.46);
+tl.to(q('.knob'),{x:380,duration:.24,ease:'back.out(1.5)'},1.75);
+tl.to(q('.switch'),{background:'#8AB4FF',borderColor:'#C7D9FF',boxShadow:'0 0 100px #5A6DF580, inset 0 4px 18px #FFFFFF30',duration:.20},1.75);
+tl.to(q('.off'),{opacity:0,duration:.08},1.75);tl.to(q('.on'),{opacity:1,duration:.14},1.80);
+tl.to(q('.macro-cursor'),{opacity:0,duration:.12},2.05);
+tl.fromTo(q('.flood'),{opacity:0,scale:1},{opacity:1,scale:22,duration:.22,ease:'power3.in'},2.70);
+tl.set(q('.switch-scene'),{opacity:0,visibility:'hidden'},2.94);
+DK.animateReturnWipe(tl,root,4.4,.15);
+
+tl.to({},{duration:4.4},0); window.__timelines=window.__timelines||{};window.__timelines['s02-ch01-wine']=tl;tl.seek(0);
+})();</script></template>

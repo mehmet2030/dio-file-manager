@@ -1,0 +1,60 @@
+<template>
+<style>
+[data-scene="s03"] .work-grid{position:absolute;inset:0;opacity:0}[data-scene="s03"] .details{position:absolute;inset:0}
+[data-scene="s03"] .dk-grid-item svg{width:var(--edge);height:var(--edge)}
+[data-scene="s03"] .resize-cursor{position:absolute;left:1150px;top:430px;color:#fff;font-size:24px;opacity:0}
+[data-scene="s03"] .dk-bbar .dk-path,[data-scene="s03"] .dk-bbar .dk-wbs,[data-scene="s03"] .dk-bbar [data-dk-hsearch]{display:none}
+[data-scene="s03"] .dk-bbar .dk-vbtn{margin-left:auto}
+</style>
+<div id="s03-ch02-zoom" data-scene="s03" class="dk-scene" data-composition-id="s03-ch02-zoom" data-width="1920" data-height="1080"></div>
+<script>(function(){
+const DK=window.DioKit; DK.ensureStyles(); const root=document.querySelector('[data-scene="s03"]');
+const q=s=>root.querySelector(s), qa=s=>root.querySelectorAll(s);
+
+root.innerHTML=DK.buildSpineHTML(1)+'<div class="dk-ui-stage" data-dk-ui="true">'+DK.buildCamRig('<div class="details">'+DK.buildDetailsHTML(DK.WORK_ITEMS.slice(0,16))+'</div><div class="work-grid"></div>',{pathSegments:["R:","Work"],viewMode:"list",overlayHTML:DK.buildViewOptionsPopoverHTML({activeTab:"list"})})+'</div>'+DK.buildWipeEdgeHTML()+DK.buildReturnWipeHTML();
+DK.setCam(root,{scale:1.52});
+const tl=gsap.timeline({paused:true}); DK.animateSpineIntoUI(tl,root,1);
+
+const items=DK.WORK_ITEMS, grid=q('.work-grid'), rows=qa('.dk-detail-row');
+grid.innerHTML=items.map((it,i)=>'<div class="dk-grid-item">'+DK.fileTileSvg(it,'zoom'+i)+'<bdi class="name">'+it.n+'</bdi></div>').join('');
+const tiles=qa('.dk-grid-item'), cursor=q('.dk-cursor'),pop=q('.dk-vpop'), win=q('.dk-win');
+gsap.set(cursor,{x:660,y:340});gsap.set(qa('.dk-detail-size'),{opacity:0});
+tl.to(qa('.dk-detail-size'),{opacity:1,duration:.12,stagger:.035},1.30);
+DK.tweenCam(tl,root,{scale:1.62},1.35,.70);
+tl.to(cursor,{x:1010,y:20,duration:.26,ease:'power3.inOut'},2.00);
+tl.fromTo(pop,{opacity:0,y:-6},{opacity:1,y:0,duration:.12},2.25);
+DK.tweenCam(tl,root,{scale:2.30,focusX:868,focusY:222},2.25,.30);
+tl.to(cursor,{x:788,y:151,duration:.16,ease:'power2.inOut'},2.48);
+const state={v:0,width:1160,side:240};
+function draw(){
+ const v=state.v, narrow=state.width<683, cw=state.width-state.side;
+ win.style.width=state.width+'px';q('.dk-hdr').style.left=state.side+'px';q('.dk-content').style.left=state.side+'px';
+ const val=Math.min(5,Math.max(0,v)), stop=['Details','List','Small','Medium','Large','Extra large'][Math.round(val)];
+ q('[data-dk-stop-readout]').textContent=stop;
+ q('[data-dk-vtab="grid"]').classList.toggle('sel',v>=1.5);q('[data-dk-vtab="list"]').classList.toggle('sel',v<1.5);
+ qa('.dk-vi-grid').forEach(el=>el.style.display=v>=1.5?'block':'none');qa('.dk-vi-list').forEach(el=>el.style.display=v<1.5?'block':'none');
+ q('[data-dk-slider-thumb]').style.left=(8+val/5*256)+'px';q('[data-dk-slider-fill]').style.width=(val/5*256)+'px';
+ q('.details').style.opacity=v<.5?1:0;grid.style.opacity=v>=.5?1:0;
+ const list=v<1.5;let edge=list?16:val<3?32+(Math.max(2,val)-2)*32:val<4?64+(val-3)*32:96+(val-4)*48;
+ const cellW=list?Math.max(170,cw/3):edge+48,cellH=list?30:edge+62;
+ const cols=list?3:Math.max(1,Math.floor(cw/cellW));
+ const w=cw/cols;
+ tiles.forEach((tile,i)=>{tile.style.cssText='width:'+w+'px;height:'+cellH+'px;left:'+(i%cols*w)+'px;top:'+(Math.floor(i/cols)*cellH)+'px;--edge:'+edge+'px;'+(list?'flex-direction:row;text-align:left;gap:8px;':'');});
+ if(narrow){q('.dk-bbar').style.display='flex';q('.dk-content').style.bottom='46px';}
+}
+tl.to(state,{v:5,duration:1.65,ease:'none',onUpdate:draw},2.65);
+tl.to(cursor,{x:1044,duration:1.65,ease:'none'},2.65);
+tl.to(pop,{opacity:0,y:-6,duration:.10},4.45);
+DK.tweenCam(tl,root,{scale:1.52},4.50,.30);
+tl.to(cursor,{x:1156,y:430,duration:.20},4.65);
+tl.to(state,{width:660,duration:.40,ease:'power2.inOut',onUpdate:draw},4.85);
+tl.to(cursor,{x:656,y:430,duration:.40,ease:'power2.inOut'},4.85);
+tl.to(state,{side:0,duration:.15,ease:'power3.out',onUpdate:()=>{q('.dk-side-wrap').style.transform='translateX('+(state.side-240)+'px)';draw();}},5.18);
+tl.set([q('[data-dk-hback]'),q('[data-dk-hfwd]'),q('[data-dk-vbtn]')],{display:'none'},5.33);
+tl.set(q('[data-dk-hsb]'),{display:'flex'},5.33);
+tl.to(cursor,{x:680,y:500,duration:.16},5.35);
+DK.tweenCam(tl,root,{scale:1.52,focusX:330,focusY:324},4.85,.40);
+DK.animateReturnWipe(tl,root,6.5,.15);draw();
+
+tl.to({},{duration:6.5},0); window.__timelines=window.__timelines||{};window.__timelines['s03-ch02-zoom']=tl;tl.seek(0);
+})();</script></template>

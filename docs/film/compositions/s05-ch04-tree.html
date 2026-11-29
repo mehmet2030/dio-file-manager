@@ -1,0 +1,32 @@
+<template>
+<style>
+[data-scene="s05"] .tree-view{position:absolute;inset:0;padding:10px;opacity:0;background:#10131C}
+[data-scene="s05"] .tree-caption{height:24px;font-size:12px;color:#ADB6CC}
+[data-scene="s05"] .map{position:relative;height:calc(100% - 24px);font-size:12px;color:#E3E7F2}
+[data-scene="s05"] .block{position:absolute;border:2px solid #10131C;border-radius:4px;background:#212635;overflow:hidden}
+[data-scene="s05"] .block>header{height:20px;padding:2px 4px;display:flex;justify-content:space-between;font-size:12px}
+[data-scene="s05"] .inside{position:absolute;inset:20px 2px 2px;background:#323E59;padding:4px;border-radius:2px;font-size:12px}
+[data-scene="s05"] .inside small{display:block;color:#B2BED6;font-size:12px}
+[data-scene="s05"] .free{background:repeating-linear-gradient(135deg,#1C202B 0px,#1C202B 3px,#323946 3px,#323946 5px)}
+</style>
+<div id="s05-ch04-tree" data-scene="s05" class="dk-scene" data-composition-id="s05-ch04-tree" data-width="1920" data-height="1080"></div>
+<script>(function(){
+const DK=window.DioKit; DK.ensureStyles(); const root=document.querySelector('[data-scene="s05"]');
+const q=s=>root.querySelector(s), qa=s=>root.querySelectorAll(s);
+
+root.innerHTML=DK.buildSpineHTML(3)+'<div class="dk-ui-stage" data-dk-ui="true">'+DK.buildCamRig(DK.buildDetailsHTML(DK.WORK_ITEMS.slice(0,16))+'<div class="tree-view"><div class="tree-caption">184.9 GB of 238.2 GB used · 53.3 GB free</div><div class="map"><div class="block" style="left:0;top:0;width:57%;height:66%"><header>Users <span>35% · 82.3 GB</span></header><div class="inside demo">Demo<small>100% · 82.3 GB</small></div></div><div class="block free" style="left:0;top:66%;width:57%;height:34%;padding:4px">Free space<br>22% · 53.3 GB</div><div class="block" style="left:57%;top:0;width:43%;height:47%"><header>Windows <span>19% · 44.6 GB</span></header><div class="inside" style="right:43%">WinSxS<small>51% · 22.8 GB</small></div><div class="inside" style="left:57%;bottom:48%">System32<small>19% · 8.3 GB</small></div><div class="inside" style="left:57%;top:52%">assembly<small>8.1%</small></div></div><div class="block" style="left:57%;top:47%;width:24%;height:35%"><header>System and unreadable</header><div class="inside" style="background:#222631">9.2% · 22.0 GB</div></div><div class="block" style="left:81%;top:47%;width:19%;height:35%"><header>Program Files</header><div class="inside" style="right:42%">Docker<small>25% · 4.3 GB</small></div><div class="inside" style="left:58%;bottom:42%">Android</div><div class="inside" style="left:58%;top:58%">Google</div></div><div class="block" style="left:57%;top:82%;width:43%;height:18%"><header>Program Files (x86) <span>6% · 14.2 GB</span></header><div class="inside" style="right:55%">Microsoft<small>37% · 5.2 GB</small></div><div class="inside" style="left:45%;right:24%">Windows Kits</div><div class="inside" style="left:76%">Steam</div></div></div></div>',{pathSegments:["C:"],viewMode:"list",selected:"Local Disk (C:)",overlayHTML:DK.buildViewOptionsPopoverHTML({activeTab:"tree"})})+'</div>'+DK.buildWipeEdgeHTML()+DK.buildReturnWipeHTML();
+DK.setCam(root,{scale:1.52});
+const tl=gsap.timeline({paused:true}); DK.animateSpineIntoUI(tl,root,3);
+
+const c=q('.dk-cursor'),p=q('.dk-vpop');gsap.set(c,{x:980,y:170});
+tl.to(c,{x:1010,y:20,duration:.13},1.27);tl.to(p,{opacity:1,duration:.08},1.40);
+tl.to(c,{x:1018,y:75,duration:.12},1.46);
+tl.to(p,{opacity:0,duration:.08},1.60);tl.to(q('.tree-view'),{opacity:1,duration:.12},1.68);
+tl.set(qa('.dk-vi-list'),{display:'none'},1.60);tl.set(qa('.dk-vi-tree'),{display:'block'},1.60);
+tl.to(c,{x:470,y:240,duration:.20,ease:'power3.inOut'},1.80);
+DK.tweenCam(tl,root,{scale:1.66,focusX:580,focusY:324},1.78,.28);
+tl.to(q('.demo'),{backgroundColor:'#3C4D70',boxShadow:'inset 0 0 0 1px #8AB4FF',duration:.12},2.05);
+DK.animateReturnWipe(tl,root,4.2,.15);
+
+tl.to({},{duration:4.2},0); window.__timelines=window.__timelines||{};window.__timelines['s05-ch04-tree']=tl;tl.seek(0);
+})();</script></template>

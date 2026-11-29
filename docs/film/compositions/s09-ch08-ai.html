@@ -1,0 +1,757 @@
+<template>
+  <style>
+    /* Persistent 1:1 6-file C:\Users\Demo\Downloads grid (ordinary tiles, ZERO fake bordered cards) */
+    [data-scene="s09"] .s09-canvas {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    [data-scene="s09"] .s09-grid6 {
+      position: absolute;
+      left: 24px;
+      top: 18px;
+      width: 554px;
+      display: grid;
+      grid-template-columns: repeat(4, 128px);
+      grid-auto-rows: 146px;
+      gap: 10px 14px;
+    }
+    [data-scene="s09"] .s09-tile {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: 0;
+    }
+    [data-scene="s09"] .s09-tile-box {
+      width: 76px;
+      height: 70px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+    [data-scene="s09"] .s09-tile.sel .s09-tile-box {
+      background: rgba(138, 180, 255, 0.20);
+    }
+    [data-scene="s09"] .s09-tile-box svg {
+      width: 56px;
+      height: 56px;
+      display: block;
+    }
+    [data-scene="s09"] .s09-tile-lbl {
+      margin-top: 4px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 13.5px;
+      font-weight: 400;
+      line-height: 18px;
+      color: #DCE2F2;
+      text-align: center;
+      max-width: 100%;
+      overflow-wrap: break-word;
+    }
+    [data-scene="s09"] .s09-tile.sel .s09-tile-lbl {
+      background: #5A6DF5;
+      color: #FFFFFF;
+      font-weight: 500;
+    }
+    [data-scene="s09"] .s09-tile.sel .s09-tile-lbl.is-renamed {
+      background: transparent;
+      color: #EFF2F8;
+      font-weight: 600;
+    }
+    [data-scene="s09"] .s09-gt-ghost {
+      margin-top: 2px;
+      font-family: "Segoe UI Variable", "Vazirmatn", sans-serif;
+      font-size: 12.5px;
+      font-style: italic;
+      font-weight: 400;
+      line-height: 16px;
+      color: #9BA7C4;
+      text-align: center;
+      max-width: 100%;
+      visibility: hidden;
+    }
+    [data-scene="s09"] .s09-gt-ghost.fa {
+      font-family: "Vazirmatn", "Segoe UI Variable", sans-serif;
+      color: #A5B2CE;
+    }
+    [data-scene="s09"] .s09-fa-inline {
+      display: inline-flex;
+      direction: ltr;
+      align-items: baseline;
+      font-family: "Vazirmatn", "Segoe UI Variable", sans-serif;
+    }
+
+    /* Authentic 1:1 Context Menu (200px) + AI Submenu (272px) */
+    [data-scene="s09"] .s09-menu {
+      position: absolute;
+      left: 200px;
+      top: 72px;
+      width: 200px;
+      padding: 5px;
+      border-radius: 10px;
+      background: #171B27;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+      z-index: 20;
+    }
+    [data-scene="s09"] .s09-sub {
+      position: absolute;
+      left: 402px;
+      top: 214px;
+      width: 310px;
+      padding: 5px;
+      border-radius: 10px;
+      background: #171B27;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78);
+      z-index: 22;
+    }
+    [data-scene="s09"] .s09-mrow {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 400;
+      color: #DCE3F2;
+      white-space: nowrap;
+    }
+    [data-scene="s09"] .s09-mrow.hi {
+      background: rgba(138, 180, 255, 0.22);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    [data-scene="s09"] .s09-mrow-l {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    [data-scene="s09"] .s09-mrow svg {
+      width: 14px;
+      height: 14px;
+      flex: none;
+      fill: none;
+      stroke: #A4AEC8;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    [data-scene="s09"] .s09-mrow.hi svg {
+      stroke: #8AB4FF;
+    }
+    [data-scene="s09"] .s09-kbd {
+      font-size: 12px;
+      color: #8892AE;
+      font-weight: 400;
+      white-space: nowrap;
+    }
+    [data-scene="s09"] .s09-mdiv {
+      height: 1px;
+      margin: 4px 6px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    /* Compact 1:1 AI > Submenu for D08c & D08d */
+    [data-scene="s09"] .s09-mini-menu {
+      position: absolute;
+      top: 196px;
+      width: 256px;
+      padding: 5px;
+      border-radius: 10px;
+      background: #171B27;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78);
+      z-index: 22;
+      opacity: 0;
+      visibility: hidden;
+    }
+    [data-scene="s09"] .s09-mini-hdr {
+      height: 24px;
+      padding: 0 9px;
+      margin-bottom: 3px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #8AB4FF;
+    }
+    [data-scene="s09"] .s09-mini-hdr svg {
+      width: 13px;
+      height: 13px;
+      fill: none;
+      stroke: #8AB4FF;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    [data-scene="s09"] [data-s09-cmenu="true"] { left: 132px; }
+    [data-scene="s09"] [data-s09-dmenu="true"] { left: 274px; }
+
+    /* Authentic 1:1 D08b Floating Bottom Bar (38px tall) & Undo Toast */
+    [data-scene="s09"] .s09-gbar {
+      position: absolute;
+      left: 36px;
+      top: 380px;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 10px;
+      background: #171B27;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.68);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+      opacity: 0;
+      visibility: hidden;
+      z-index: 18;
+    }
+    [data-scene="s09"] .s09-gbar-l {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #EFF2F8;
+    }
+    [data-scene="s09"] .s09-gbar-meta {
+      font-size: 13px;
+      font-weight: 600;
+      color: #A4B0CB;
+    }
+    [data-scene="s09"] .s09-gbar-r {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: 6px;
+    }
+    [data-scene="s09"] .s09-btn-acc {
+      height: 26px;
+      padding: 0 11px;
+      border-radius: 7px;
+      background: #5A6DF5;
+      color: #FFFFFF;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+    }
+    [data-scene="s09"] .s09-btn-acc.is-press {
+      background: #4658E0;
+    }
+    [data-scene="s09"] .s09-btn-drop {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 7px;
+      background: #23293C;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #DCE2F2;
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+    }
+    [data-scene="s09"] .s09-bar-k {
+      font-size: 12px;
+      color: #8E9AB6;
+      margin-right: 2px;
+    }
+    [data-scene="s09"] .s09-toast {
+      position: absolute;
+      left: 162px;
+      top: 380px;
+      height: 38px;
+      padding: 0 12px 0 14px;
+      border-radius: 10px;
+      background: #171B27;
+      border: 1px solid rgba(138, 180, 255, 0.36);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.70);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #EFF2F8;
+      white-space: nowrap;
+      opacity: 0;
+      visibility: hidden;
+      z-index: 19;
+    }
+    [data-scene="s09"] .s09-undo-btn {
+      height: 26px;
+      padding: 0 11px;
+      border-radius: 7px;
+      background: #5A6DF5;
+      color: #FFFFFF;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+    }
+    [data-scene="s09"] .s09-undo-btn.is-press {
+      background: #4658E0;
+    }
+    [data-scene="s09"] .s09-toast-kbd {
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 5px;
+      background: #232A40;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 12px;
+      color: #C8D1E6;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    /* Authentic 1:1 310px "What is this" Card (D08c) */
+    [data-scene="s09"] .s09-what-card {
+      position: absolute;
+      left: 24px;
+      top: 316px;
+      width: 310px;
+      padding: 16px;
+      border-radius: 12px;
+      background: #171B27;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.76);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      opacity: 0;
+      visibility: hidden;
+      z-index: 24;
+    }
+    [data-scene="s09"] .s09-card-kicker {
+      font-size: 12px;
+      font-weight: 500;
+      color: #94A0BC;
+      line-height: 16px;
+    }
+    [data-scene="s09"] .s09-what-body {
+      font-size: 13.5px;
+      font-weight: 400;
+      line-height: 1.45;
+      color: #EFF2F8;
+    }
+    [data-scene="s09"] .s09-card-foot {
+      margin-top: 4px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: #8E9AB6;
+    }
+
+    /* Authentic 1:1 340px Amber "Check first" Verdict Card (D08d) */
+    [data-scene="s09"] .s09-why-card {
+      position: absolute;
+      left: 166px;
+      top: 312px;
+      width: 340px;
+      padding: 16px;
+      border-radius: 12px;
+      background: #1F1911;
+      border: 1.5px solid rgba(232, 168, 72, 0.50);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.80);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      opacity: 0;
+      visibility: hidden;
+      z-index: 24;
+    }
+    [data-scene="s09"] .s09-why-title {
+      font-family: "DM Sans", "Segoe UI Variable", sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 20px;
+      color: #F4B859;
+    }
+    [data-scene="s09"] .s09-why-sub {
+      font-size: 12px;
+      color: #BBA88B;
+      margin-top: -4px;
+      line-height: 16px;
+    }
+    [data-scene="s09"] .s09-why-sec {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    [data-scene="s09"] .s09-why-lbl {
+      font-size: 12px;
+      font-weight: 600;
+      color: #B59E7D;
+      line-height: 16px;
+    }
+    [data-scene="s09"] .s09-why-txt {
+      font-size: 13px;
+      font-weight: 400;
+      line-height: 1.38;
+      color: #F5EFE6;
+    }
+    [data-scene="s09"] .s09-why-act {
+      margin-top: 4px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(232, 168, 72, 0.20);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    [data-scene="s09"] .s09-why-btn {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #F2E8DC;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    [data-scene="s09"] .s09-why-btn.done {
+      background: rgba(255, 255, 255, 0.14);
+      color: #FFFFFF;
+    }
+    [data-scene="s09"] .s09-why-model {
+      margin-left: auto;
+      font-size: 12px;
+      font-weight: 500;
+      color: #CBB698;
+      white-space: nowrap;
+    }
+  </style>
+
+  <div class="dk-scene" data-composition-id="s09-ch08-ai" data-scene="s09" data-width="1920" data-height="1080"></div>
+
+  <script>
+    (function () {
+      const DK = window.DioKit;
+      DK.ensureStyles();
+
+      const root = document.querySelector('[data-scene="s09"]');
+      const q = function (s) { return root.querySelector(s); };
+
+      function docSvg(ext, color) {
+        return (
+          '<svg viewBox="0 0 64 64" fill="none">' +
+            '<path d="M15 5h23l13 13v37a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z" fill="#181C29" stroke="#363E58" stroke-width="1.8"/>' +
+            '<path d="M38 5v9a4 4 0 0 0 4 4h9z" fill="#303852"/>' +
+            '<text x="31" y="42" text-anchor="middle" font-family="Segoe UI Variable, DM Sans, sans-serif" font-weight="700" font-size="11" fill="' + color + '">' + ext + '</text>' +
+          '</svg>'
+        );
+      }
+
+      function boatSvg(gid) {
+        return (
+          '<svg viewBox="0 0 64 64" fill="none">' +
+            '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F59E42"/><stop offset="1" stop-color="#E56B6F"/></linearGradient></defs>' +
+            '<rect x="4" y="11" width="56" height="42" rx="7" fill="url(#' + gid + ')"/>' +
+            '<circle cx="44" cy="27" r="5.5" fill="#FFE699"/>' +
+            '<path d="M4 37h56v9a7 7 0 0 1-7 7H11a7 7 0 0 1-7-7v-9z" fill="#1B3B6F"/>' +
+            '<path d="M24 37 L30 21 L36 37 Z" fill="#FFF7EB"/>' +
+            '<path d="M19 37h22l-3 5H22z" fill="#0F172A"/>' +
+          '</svg>'
+        );
+      }
+
+      const ALL_FILES = [
+        { name: "file (12).txt", ico: docSvg("TXT", "#B8C2DA") },
+        { name: "IMG_8421.png", ico: boatSvg("s09-boat-sky") },
+        { name: "doc_final_v3.txt", ico: docSvg("TXT", "#B8C2DA") },
+        { name: "notes_09.txt", ico: docSvg("TXT", "#B8C2DA") },
+        { name: "README.md", ico: docSvg("MD", "#B8C2DA") },
+        { name: "Manual-v2.zip", ico: docSvg("ZIP", "#FBBF24") }
+      ];
+
+      const GHOST_ITEMS = [
+        {
+          orig: "file (12).txt",
+          next: '<span class="s09-fa-inline" dir="ltr"><bdi dir="rtl">&#1585;&#1587;&#1740;&#1583; &#1662;&#1585;&#1583;&#1575;&#1582;&#1578;</bdi><span dir="ltr">.txt</span></span>',
+          fa: true
+        },
+        { orig: "IMG_8421.png", next: "Sailboat at sunset.png", fa: false },
+        { orig: "doc_final_v3.txt", next: "Kitchen renovation.txt", fa: false },
+        { orig: "notes_09.txt", next: "Lentil soup recipe.txt", fa: false }
+      ];
+
+      const sparkPath = '<path d="M12 3l1.7 5.2L19 10l-5.3 1.8L12 17l-1.7-5.2L5 10l5.3-1.8z"/>';
+      const infoPath = '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>';
+
+      const tilesHTML = ALL_FILES.map(function (f, i) {
+        return (
+          '<div class="s09-tile' + (i < 4 ? " sel" : "") + '" data-s09-tile="' + i + '">' +
+            '<div class="s09-tile-box">' + f.ico + '</div>' +
+            '<div class="s09-tile-lbl"' + (i < 4 ? ' data-s09-gn="' + i + '"' : "") + '>' + f.name + '</div>' +
+            (i < 4 ? '<div class="s09-gt-ghost' + (GHOST_ITEMS[i].fa ? " fa" : "") + '" data-s09-gg="' + i + '">' + GHOST_ITEMS[i].next + '</div>' : "") +
+          '</div>'
+        );
+      }).join("");
+
+      const menuHTML =
+        '<div class="s09-menu" data-s09-menu="true" data-layout-allow-overlap>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9l-2.4-2.1A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg><span>Open</span></span><span class="s09-kbd">Enter</span></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span>Open With...</span></span></div>' +
+          '<div class="s09-mdiv"></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg><span>Cut</span></span><span class="s09-kbd">Ctrl X</span></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copy</span></span><span class="s09-kbd">Ctrl C</span></div>' +
+          '<div class="s09-mdiv"></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Rename...</span></span><span class="s09-kbd">F2</span></div>' +
+          '<div class="s09-mrow hi" data-s09-menu-ai="true"><span class="s09-mrow-l"><svg viewBox="0 0 24 24">' + sparkPath + '</svg><span>AI</span></span><span class="s09-kbd" style="color:#8AB4FF">&rsaquo;</span></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5V4.2h5v2.3M6.5 6.5l1 13.5h9l1-13.5"/></svg><span>Move to Trash</span></span><span class="s09-kbd">Delete</span></div>' +
+          '<div class="s09-mdiv"></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24"><path d="m12 3.2 2.6 5.4 6 .8-4.3 4.2 1 6L12 16.8 6.7 19.6l1-6-4.3-4.2 6-.8z"/></svg><span>Star</span></span></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg><span>Properties</span></span><span class="s09-kbd">Alt Enter</span></div>' +
+        '</div>' +
+        '<div class="s09-sub" data-s09-sub="true">' +
+          '<div class="s09-mrow" data-s09-sub-r1="true"><span class="s09-mrow-l"><svg viewBox="0 0 24 24">' + sparkPath + '</svg><span>Suggest names &middot; Claude Code</span></span><span class="s09-kbd">Ctrl Shift R</span></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24">' + infoPath + '</svg><span>What is this</span></span></div>' +
+          '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24">' + sparkPath + '</svg><span>Why is this here?</span></span><span class="s09-kbd">?</span></div>' +
+        '</div>';
+
+      function miniMenuHTML(attrName, rowAttr, kind) {
+        return (
+          '<div class="s09-mini-menu" ' + attrName + '="true">' +
+            '<div class="s09-mini-hdr"><svg viewBox="0 0 24 24">' + sparkPath + '</svg><span>AI &rsaquo;</span></div>' +
+            '<div class="s09-mrow"><span class="s09-mrow-l"><svg viewBox="0 0 24 24">' + sparkPath + '</svg><span>Suggest names &middot; Claude Code</span></span></div>' +
+            '<div class="s09-mrow"' + (kind === "what" ? " " + rowAttr + '="true"' : "") + '><span class="s09-mrow-l"><svg viewBox="0 0 24 24">' + infoPath + '</svg><span>What is this</span></span></div>' +
+            '<div class="s09-mrow"' + (kind === "why" ? " " + rowAttr + '="true"' : "") + '><span class="s09-mrow-l"><svg viewBox="0 0 24 24">' + sparkPath + '</svg><span>Why is this here?</span></span><span class="s09-kbd">?</span></div>' +
+          '</div>'
+        );
+      }
+
+      const innerHTML =
+        '<div class="s09-canvas">' +
+          '<div class="s09-grid6">' + tilesHTML + '</div>' +
+          menuHTML +
+          miniMenuHTML("data-s09-cmenu", "data-s09-cmenu-row", "what") +
+          miniMenuHTML("data-s09-dmenu", "data-s09-dmenu-row", "why") +
+          '<div class="s09-gbar" data-s09-gbar="true">' +
+            '<span class="s09-gbar-l">' +
+              '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8AB4FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + sparkPath + '</svg>' +
+              '<span>4 names suggested</span>' +
+              '<span class="s09-gbar-meta">&middot; Haiku</span>' +
+            '</span>' +
+            '<span class="s09-gbar-r">' +
+              '<span class="s09-btn-acc" data-s09-acc="true">Accept all</span>' +
+              '<span class="s09-bar-k">Tab</span>' +
+              '<span class="s09-btn-drop">Drop</span>' +
+              '<span class="s09-bar-k">Esc</span>' +
+            '</span>' +
+          '</div>' +
+          '<div class="s09-toast" data-s09-toast="true">' +
+            '<span>4 files renamed</span>' +
+            '<span class="s09-undo-btn" data-s09-undo="true">Undo</span>' +
+            '<span class="s09-toast-kbd">Ctrl+Z</span>' +
+          '</div>' +
+          '<div class="s09-what-card" data-s09-what="true">' +
+            '<div class="s09-card-kicker">README.md</div>' +
+            '<div class="s09-what-body">Main README for Dio File Manager: install steps, screenshots, and shortcuts.</div>' +
+            '<div class="s09-card-foot">' +
+              '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8AB4FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + sparkPath + '</svg>' +
+              '<span>Claude Code &middot; Haiku</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="s09-why-card" data-s09-why="true">' +
+            '<div class="s09-why-title">Check first</div>' +
+            '<div class="s09-why-sub">Manual-v2.zip</div>' +
+            '<div class="s09-why-sec">' +
+              '<div class="s09-why-lbl">Made by</div>' +
+              '<div class="s09-why-txt">Browser download saved 2026-11-18.</div>' +
+            '</div>' +
+            '<div class="s09-why-sec">' +
+              '<div class="s09-why-lbl">Still used</div>' +
+              '<div class="s09-why-txt">Full extraction is unconfirmed.</div>' +
+            '</div>' +
+            '<div class="s09-why-act">' +
+              '<span class="s09-why-btn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#F2D8DC" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h15M9.5 6.5V4.2h5v2.3M6.5 6.5l1 13.5h9l1-13.5"/></svg>Move to Trash</span>' +
+              '<span class="s09-why-btn done">Done</span>' +
+              '<span class="s09-why-model">Claude Code &middot; Haiku</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+      root.innerHTML =
+        DK.buildSpineHTML(7) +
+        '<div class="dk-ui-stage" data-dk-ui="true">' +
+          DK.buildCamRig(innerHTML, {
+            selected: "Downloads",
+            pathSegments: ["C:", "Users", "Demo", "Downloads"],
+            viewMode: "grid",
+            jmCount: 3,
+            trashCount: 6,
+            showGrowthChips: false
+          }) +
+        '</div>' +
+        DK.buildWipeEdgeHTML() +
+        DK.buildReturnWipeHTML();
+
+      DK.setCam(root, { scale: 1.52 });
+
+      const tiles = Array.from(root.querySelectorAll("[data-s09-tile]"));
+      const nameEls = Array.from(root.querySelectorAll("[data-s09-gn]"));
+      const ghostEls = Array.from(root.querySelectorAll("[data-s09-gg]"));
+      const menu = q('[data-s09-menu="true"]');
+      const submenu = q('[data-s09-sub="true"]');
+      const subR1 = q('[data-s09-sub-r1="true"]');
+      const cmenu = q('[data-s09-cmenu="true"]');
+      const cmenuRow = q('[data-s09-cmenu-row="true"]');
+      const dmenu = q('[data-s09-dmenu="true"]');
+      const dmenuRow = q('[data-s09-dmenu-row="true"]');
+      const gbar = q('[data-s09-gbar="true"]');
+      const btnAcc = q('[data-s09-acc="true"]');
+      const toast = q('[data-s09-toast="true"]');
+      const btnUndo = q('[data-s09-undo="true"]');
+      const whatCard = q('[data-s09-what="true"]');
+      const whyCard = q('[data-s09-why="true"]');
+      const cur = q(".dk-cursor");
+
+      // Exact native 1160x648 window coordinates (content origin 240, 46):
+      // AI row in main menu: (582, 332); Suggest names in submenu: (744, 279)
+      // Accept all button in bottom bar (left 36+240=276, top 380+46=426): x~508, y=445
+      // Undo button in toast (left 162+240=402, top 426): x~542, y=445
+      // README.md tile 4 center: (328, 256); Manual-v2.zip tile 5 center: (470, 256)
+      // cmenu What is this row: (488, 316); dmenu Why is this here? row: (630, 344)
+      const PT_MENU_AI = { x: 582, y: 332 };
+      const PT_SUB_R1 = { x: 744, y: 279 };
+      const PT_ACC = { x: 516, y: 448 };
+      const PT_UNDO = { x: 544, y: 448 };
+      const PT_TILE4 = { x: 328, y: 256 };
+      const PT_TILE5 = { x: 470, y: 256 };
+      const PT_CMENU_ROW = { x: 488, y: 316 };
+      const PT_DMENU_ROW = { x: 630, y: 344 };
+      const PT_PARK_WHAT = { x: 650, y: 260 };
+      const PT_PARK_WHY = { x: 794, y: 266 };
+
+      gsap.set([menu, submenu], { opacity: 1, visibility: "visible" });
+      gsap.set([cmenu, dmenu, gbar, toast, whatCard, whyCard], { opacity: 0, visibility: "hidden" });
+      gsap.set(cur, { x: PT_MENU_AI.x, y: PT_MENU_AI.y, opacity: 1 });
+
+      function syncState(t) {
+        // Persistent 6-file selection across all 4 beats
+        for (let i = 0; i < tiles.length; i++) {
+          let sel = false;
+          if (t < 6.28) sel = i < 4;
+          else if (t >= 6.35 && t < 9.58) sel = i === 4;
+          else if (t >= 9.60) sel = i === 5;
+          tiles[i].classList.toggle("sel", sel);
+        }
+
+        // D08b Ghost Names: 2.80..4.10 ghost suggestions; 4.10..5.30 clean white renamed; >= 5.30 restored originals
+        const showGhost = t >= 2.80 && t < 4.10;
+        const accepted = t >= 4.10 && t < 5.30;
+        for (let i = 0; i < GHOST_ITEMS.length; i++) {
+          nameEls[i].innerHTML = accepted ? GHOST_ITEMS[i].next : GHOST_ITEMS[i].orig;
+          nameEls[i].classList.toggle("is-renamed", accepted);
+          ghostEls[i].style.visibility = showGhost ? "visible" : "hidden";
+        }
+
+        // Deterministic button/row highlight states
+        subR1.classList.toggle("hi", t >= 2.38 && t < 2.70);
+        btnAcc.classList.toggle("is-press", t >= 4.07 && t < 4.14);
+        btnUndo.classList.toggle("is-press", t >= 5.27 && t < 5.34);
+        cmenuRow.classList.toggle("hi", t >= 6.62 && t < 7.01);
+        dmenuRow.classList.toggle("hi", t >= 9.88 && t < 10.26);
+      }
+
+      const TOTAL_S = 12.80;
+      const tl = gsap.timeline({
+        paused: true,
+        onUpdate: function () { syncState(tl.time()); }
+      });
+
+      // P08 (0.00 - 1.45s): Pill 08/08 Local CLI AI (spineDur 1.45s) -> cobalt wipe into D08a
+      DK.animateSpineIntoUI(tl, root, 7, { spineDur: 1.45 });
+
+      // ===== D08a (1.45 - 2.80s): Right-click menu + AI submenu, uniform push 1.52 -> 2.15 =====
+      DK.tweenCam(tl, root, { scale: 2.15, focusX: 604, focusY: 266 }, 1.50, 0.30);
+      tl.to(cur, { x: PT_SUB_R1.x, y: PT_SUB_R1.y, duration: 0.24, ease: "power3.out" }, 2.22);
+      // 2.55s (exact audio key): click Suggest names -> both menus 100% hidden by 2.72s
+      tl.to(cur, { y: PT_SUB_R1.y + 3, duration: 0.03, ease: "power2.in" }, 2.53);
+      tl.to(cur, { y: PT_SUB_R1.y, duration: 0.04, ease: "power2.out" }, 2.56);
+      tl.to([menu, submenu], { opacity: 0, duration: 0.12, ease: "power2.in" }, 2.57);
+      tl.set([menu, submenu], { opacity: 0, visibility: "hidden" }, 2.70);
+
+      // ===== D08b (2.80 - 6.35s): Uniform 2.20 zoom framing all 6 files + bottom bar -> Accept -> Undo -> pull-back =====
+      DK.tweenCam(tl, root, { scale: 2.20, focusX: 540, focusY: 248 }, 2.74, 0.28);
+      tl.fromTo(gbar, { opacity: 0, y: 8, visibility: "visible" }, { opacity: 1, y: 0, duration: 0.12, ease: "power3.out", immediateRender: false }, 2.80);
+      tl.to(cur, { x: PT_ACC.x, y: PT_ACC.y, duration: 0.28, ease: "power3.inOut" }, 3.74);
+
+      // 4.10s (exact audio key): Click Accept all -> clean white names commit + Undo toast holds to 5.30s
+      tl.to(cur, { y: PT_ACC.y + 3, duration: 0.03, ease: "power2.in" }, 4.08);
+      tl.set(gbar, { opacity: 0, visibility: "hidden" }, 4.10);
+      tl.fromTo(toast, { opacity: 0, y: 8, visibility: "visible" }, { opacity: 1, y: 0, duration: 0.10, ease: "power3.out", immediateRender: false }, 4.10);
+      tl.to(cur, { x: PT_UNDO.x + 110, y: PT_UNDO.y + 14, duration: 0.14, ease: "power2.out" }, 4.12);
+
+      // Glide onto Undo -> click at 5.30s (exact audio key+chime) -> original names restore
+      tl.to(cur, { x: PT_UNDO.x, y: PT_UNDO.y, duration: 0.22, ease: "power3.inOut" }, 5.02);
+      tl.to(cur, { y: PT_UNDO.y + 3, duration: 0.03, ease: "power2.in" }, 5.28);
+      tl.to(toast, { opacity: 0, y: 6, duration: 0.09, ease: "power2.in" }, 5.30);
+      tl.set(toast, { opacity: 0, visibility: "hidden" }, 5.40);
+      tl.to(cur, { x: PT_UNDO.x + 80, y: PT_UNDO.y + 12, duration: 0.14, ease: "power2.out" }, 5.32);
+
+      // 6.05 - 6.35s: Smooth uniform pull-back to 1.52 & cursor moves to README.md
+      DK.tweenCam(tl, root, { scale: 1.52, focusX: 580, focusY: 324 }, 6.05, 0.28);
+      tl.to(cur, { x: PT_TILE4.x, y: PT_TILE4.y, duration: 0.26, ease: "power3.inOut" }, 6.07);
+
+      // ===== D08c (6.35 - 9.60s): README.md -> AI > What is this -> >=2 clean grid-only frames (7.03-7.10) -> 310px card @ 2.45 =====
+      tl.to(cur, { y: PT_TILE4.y + 3, duration: 0.03, ease: "power2.in" }, 6.34);
+      tl.to(cur, { y: PT_TILE4.y, duration: 0.03, ease: "power2.out" }, 6.37);
+      tl.fromTo(cmenu, { opacity: 0, y: -6, visibility: "visible" }, { opacity: 1, y: 0, duration: 0.09, ease: "power3.out", immediateRender: false }, 6.45);
+      tl.to(cur, { x: PT_CMENU_ROW.x, y: PT_CMENU_ROW.y, duration: 0.18, ease: "power3.out" }, 6.48);
+
+      // Click What is this -> menu 100% hidden by 7.01s -> clean grid-only gap 7.03..7.10s -> card opens 7.12s
+      tl.to(cur, { y: PT_CMENU_ROW.y + 3, duration: 0.02, ease: "power2.in" }, 6.92);
+      tl.to(cmenu, { opacity: 0, duration: 0.06, ease: "power2.in" }, 6.94);
+      tl.set(cmenu, { opacity: 0, visibility: "hidden" }, 7.01);
+      tl.to(cur, { x: PT_PARK_WHAT.x, y: PT_PARK_WHAT.y, duration: 0.18, ease: "power2.out" }, 6.96);
+
+      tl.fromTo(whatCard, { opacity: 0, y: 8, visibility: "visible" }, { opacity: 1, y: 0, duration: 0.10, ease: "power3.out", immediateRender: false }, 7.12);
+      DK.tweenCam(tl, root, { scale: 2.45, focusX: 418, focusY: 382 }, 7.12, 0.28);
+
+      // Close What is this cleanly & pull back to 1.52 (9.35 - 9.60s)
+      tl.to(whatCard, { opacity: 0, y: 6, duration: 0.08, ease: "power2.in" }, 9.35);
+      tl.set(whatCard, { opacity: 0, visibility: "hidden" }, 9.44);
+      DK.tweenCam(tl, root, { scale: 1.52, focusX: 580, focusY: 324 }, 9.35, 0.24);
+      tl.to(cur, { x: PT_TILE5.x, y: PT_TILE5.y, duration: 0.22, ease: "power3.inOut" }, 9.36);
+
+      // ===== D08d (9.60 - 12.80s): Manual-v2.zip -> AI > Why is this here? ? -> >=2 clean grid-only frames (10.28-10.35) -> 340px amber card @ 2.45 =====
+      tl.to(cur, { y: PT_TILE5.y + 3, duration: 0.03, ease: "power2.in" }, 9.59);
+      tl.to(cur, { y: PT_TILE5.y, duration: 0.03, ease: "power2.out" }, 9.62);
+      tl.fromTo(dmenu, { opacity: 0, y: -6, visibility: "visible" }, { opacity: 1, y: 0, duration: 0.09, ease: "power3.out", immediateRender: false }, 9.70);
+      tl.to(cur, { x: PT_DMENU_ROW.x, y: PT_DMENU_ROW.y, duration: 0.18, ease: "power3.out" }, 9.73);
+
+      // Click Why is this here? -> menu 100% hidden by 10.26s -> clean grid-only gap 10.28..10.35s -> amber card opens 10.37s
+      tl.to(cur, { y: PT_DMENU_ROW.y + 3, duration: 0.02, ease: "power2.in" }, 10.17);
+      tl.to(dmenu, { opacity: 0, duration: 0.06, ease: "power2.in" }, 10.19);
+      tl.set(dmenu, { opacity: 0, visibility: "hidden" }, 10.26);
+      tl.to(cur, { x: PT_PARK_WHY.x, y: PT_PARK_WHY.y, duration: 0.18, ease: "power2.out" }, 10.21);
+
+      tl.fromTo(whyCard, { opacity: 0, y: 8, visibility: "visible" }, { opacity: 1, y: 0, duration: 0.10, ease: "power3.out", immediateRender: false }, 10.37);
+      DK.tweenCam(tl, root, { scale: 2.45, focusX: 576, focusY: 416 }, 10.37, 0.28);
+
+      // 12.65 - 12.80s: Opaque Light Studio return wipe into X01
+      DK.animateReturnWipe(tl, root, TOTAL_S, 0.15);
+
+      tl.to({}, { duration: TOTAL_S }, 0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s09-ch08-ai"] = tl;
+      tl.seek(0);
+      syncState(0);
+    })();
+  </script>
+</template>

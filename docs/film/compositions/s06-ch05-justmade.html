@@ -1,0 +1,359 @@
+<template>
+  <style>
+    [data-scene="s06"] .s06-top {
+      height: 48px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #10131C;
+    }
+    [data-scene="s06"] .s06-sub {
+      font-size: 13.5px;
+      font-weight: 400;
+      color: #9BA4BC;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    [data-scene="s06"] .s06-trash-btn {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 8px;
+      background: #F597A5;
+      color: #1E0B10;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    [data-scene="s06"] .s06-trash-btn svg {
+      width: 15px;
+      height: 15px;
+      flex: none;
+      fill: none;
+      stroke: #1E0B10;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    [data-scene="s06"] .s06-trash-btn.is-press {
+      background: #E87B8E;
+    }
+    [data-scene="s06"] .s06-trash-btn.is-dim {
+      background: #1C2130;
+      border-color: rgba(255, 255, 255, 0.10);
+      color: #7E87A0;
+    }
+    [data-scene="s06"] .s06-trash-btn.is-dim svg {
+      stroke: #7E87A0;
+    }
+    [data-scene="s06"] .s06-thead {
+      height: 30px;
+      padding: 0 16px;
+      display: grid;
+      grid-template-columns: 220px minmax(200px, 1fr) 76px 104px 80px;
+      gap: 12px;
+      align-items: center;
+      background: #0A0C15;
+      border-top: 1px solid #222736;
+      border-bottom: 1px solid #222736;
+      font-size: 12px;
+      font-weight: 500;
+      color: #9BA4BC;
+    }
+    [data-scene="s06"] .s06-th-sort {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    [data-scene="s06"] .s06-num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    [data-scene="s06"] .s06-rows {
+      position: relative;
+      height: 140px;
+    }
+    [data-scene="s06"] .s06-row {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 34px;
+      padding: 0 16px;
+      display: grid;
+      grid-template-columns: 220px minmax(200px, 1fr) 76px 104px 80px;
+      gap: 12px;
+      align-items: center;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      font-size: 14px;
+      color: #D2D9EB;
+      white-space: nowrap;
+    }
+    [data-scene="s06"] .s06-row.is-sel {
+      background: rgba(138, 180, 255, 0.22);
+      border-bottom-color: rgba(138, 180, 255, 0.16);
+      color: #EFF2F8;
+    }
+    [data-scene="s06"] .s06-rname {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #EFF2F8;
+      font-weight: 400;
+      min-width: 0;
+    }
+    [data-scene="s06"] .s06-row.is-sel .s06-rname {
+      font-weight: 500;
+    }
+    [data-scene="s06"] .s06-rname svg {
+      width: 16px;
+      height: 16px;
+      flex: none;
+    }
+    [data-scene="s06"] .s06-rloc {
+      font-size: 13.5px;
+      color: #9BA4BC;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    [data-scene="s06"] .s06-row.is-sel .s06-rloc {
+      color: #CFD7EC;
+    }
+    [data-scene="s06"] .s06-rsz {
+      font-size: 13.5px;
+      color: #8AB4FF;
+    }
+    [data-scene="s06"] .s06-rtime {
+      font-size: 13.5px;
+      color: #9BA4BC;
+      font-variant-numeric: tabular-nums;
+    }
+    [data-scene="s06"] .s06-row.is-sel .s06-rtime {
+      color: #CFD7EC;
+    }
+    [data-scene="s06"] .s06-sel-pill {
+      position: absolute;
+      right: 16px;
+      bottom: 24px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 10px;
+      background: #171B27;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+      display: inline-flex;
+      align-items: center;
+      font-size: 13px;
+      color: #DCE2F0;
+      white-space: nowrap;
+    }
+    [data-scene="s06"] .s06-toast {
+      position: absolute;
+      right: 16px;
+      bottom: 24px;
+      height: 42px;
+      padding: 0 12px 0 14px;
+      border-radius: 10px;
+      background: #171B27;
+      border: 1px solid rgba(138, 180, 255, 0.36);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.66);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      opacity: 0;
+      white-space: nowrap;
+    }
+    [data-scene="s06"] .s06-toast-msg {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: #EFF2F8;
+    }
+    [data-scene="s06"] .s06-undo-btn {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 7px;
+      background: #4658E0;
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    [data-scene="s06"] .s06-undo-btn.is-press {
+      background: #4658E0;
+    }
+    [data-scene="s06"] .s06-kbd {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 5px;
+      background: #232A40;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 500;
+      color: #C8D1E6;
+    }
+  </style>
+
+  <div class="dk-scene" data-composition-id="s06-ch05-justmade" data-scene="s06" data-width="1920" data-height="1080"></div>
+
+  <script>
+    (function () {
+      const DK = window.DioKit;
+      DK.ensureStyles();
+
+      const root = document.querySelector('[data-scene="s06"]');
+      const q = function (s) { return root.querySelector(s); };
+
+      const GROUPS = [
+        { id: "s06-r0", name: "Exports", loc: "R:\\Work\\Renders", files: "14", sz: "412 MB", tm: "14:22", sel: true },
+        { id: "s06-r1", name: "Design-Assets", loc: "C:\\Users\\Demo\\Downloads", files: "6", sz: "12.4 MB", tm: "13:45", sel: false },
+        { id: "s06-r2", name: "Screenshots", loc: "C:\\Users\\Demo\\Pictures", files: "9", sz: "4.1 MB", tm: "12:18", sel: false }
+      ];
+      const folderSvg = DK.fileLineSvg({ k: "folder" });
+      const rowsHTML = GROUPS.map(function (g, i) {
+        return (
+          '<div class="s06-row' + (g.sel ? " is-sel" : "") + '" data-s06-row="' + i + '" style="top:' + (i * 34) + 'px">' +
+            '<span class="s06-rname">' + folderSvg + '<span>' + g.name + '</span></span>' +
+            '<span class="s06-rloc">' + g.loc + '</span>' +
+            '<span class="s06-num">' + g.files + '</span>' +
+            '<span class="s06-num s06-rsz">' + g.sz + '</span>' +
+            '<span class="s06-rtime">' + g.tm + '</span>' +
+          '</div>'
+        );
+      }).join("");
+
+      const innerHTML =
+        '<div class="s06-top">' +
+          '<div class="s06-sub" data-s06-sub="true">3 groups, last 24 hours</div>' +
+          '<div class="s06-trash-btn" data-s06-trash="true">' +
+            '<svg viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5V4.2h5v2.3M6.5 6.5l1 13.5h9l1-13.5"/></svg>' +
+            '<span>Move to Trash</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="s06-thead">' +
+          '<span class="s06-th-sort">Folder</span>' +
+          '<span>Location</span>' +
+          '<span class="s06-num">Files</span>' +
+          '<span class="s06-num">Size</span>' +
+          '<span>Started &#8595;</span>' +
+        '</div>' +
+        '<div class="s06-rows">' + rowsHTML + '</div>' +
+        '<div class="s06-sel-pill" data-s06-pill="true">&ldquo;Exports&rdquo; selected</div>' +
+        '<div class="s06-toast" data-s06-toast="true">' +
+          '<span class="s06-toast-msg">&ldquo;Exports&rdquo; moved to Trash</span>' +
+          '<span class="s06-undo-btn" data-s06-undo="true">Undo</span>' +
+          '<span class="s06-kbd">Ctrl+Z</span>' +
+        '</div>';
+
+      root.innerHTML =
+        DK.buildSpineHTML(4) +
+        '<div class="dk-ui-stage" data-dk-ui="true">' +
+          DK.buildCamRig(innerHTML, {
+            selected: "Just Made",
+            pathSegments: ["Just Made"],
+            viewMode: "list",
+            jmCount: 3,
+            trashCount: 6,
+            showGrowthChips: false
+          }) +
+        '</div>' +
+        DK.buildWipeEdgeHTML() +
+        DK.buildReturnWipeHTML();
+
+      DK.setCam(root, { scale: 1.52 });
+
+      const jmCnt = q('[data-dk-jm-cnt="true"]');
+      const trashCnt = q('[data-dk-sbr="Trash"] .dk-sb-cnt');
+      const subEl = q('[data-s06-sub="true"]');
+      const trashBtn = q('[data-s06-trash="true"]');
+      const undoBtn = q('[data-s06-undo="true"]');
+      const r0 = q('[data-s06-row="0"]');
+      const r1 = q('[data-s06-row="1"]');
+      const r2 = q('[data-s06-row="2"]');
+      const selPill = q('[data-s06-pill="true"]');
+      const toast = q('[data-s06-toast="true"]');
+      const cur = q(".dk-cursor");
+
+      // Exact native 1160x648 coordinates inside .dk-win (content starts at 240, 46):
+      // Move to Trash button: right edge 1144, width ~134 -> center (1077, 70)
+      // Undo button inside bottom-right toast: bottom 624, height 42 -> center y=603; Undo right edge ~1072 -> click (1052, 608)
+      const TRASH_X = 1076;
+      const TRASH_Y = 70;
+      const UNDO_X = 1054;
+      const UNDO_Y = 606;
+      const PARK_X = 1134;
+      const PARK_Y = 626;
+
+      gsap.set(r0, { opacity: 1, x: 0 });
+      gsap.set([r1, r2], { y: 0 });
+      gsap.set(selPill, { opacity: 1 });
+      gsap.set(toast, { opacity: 0, y: 12 });
+      gsap.set(cur, { x: 860, y: 210, opacity: 0 });
+
+      function syncState(t) {
+        const trashed = t >= 2.15 && t < 3.65;
+        if (jmCnt) jmCnt.textContent = trashed ? "2" : "3";
+        if (trashCnt) trashCnt.textContent = trashed ? "7" : "6";
+        subEl.textContent = trashed ? "2 groups, last 24 hours" : "3 groups, last 24 hours";
+        trashBtn.classList.toggle("is-press", t >= 2.12 && t < 2.20);
+        trashBtn.classList.toggle("is-dim", trashed);
+        undoBtn.classList.toggle("is-press", t >= 3.62 && t < 3.70);
+      }
+
+      const tl = gsap.timeline({
+        paused: true,
+        onUpdate: function () { syncState(tl.time()); }
+      });
+
+      // P05 (0.00 - 1.25s): Pill 05/08 Just Made -> cobalt wipe into UI
+      DK.animateSpineIntoUI(tl, root, 4);
+
+      // Smooth uniform camera push 1.52 -> 1.95 framing table, Move to Trash, and Just Made badge
+      DK.tweenCam(tl, root, { scale: 1.95, focusX: 676, focusY: 280 }, 1.36, 0.34);
+
+      // Cursor glides onto Move to Trash
+      tl.fromTo(cur, { x: 860, y: 210, opacity: 0 }, { x: TRASH_X, y: TRASH_Y, opacity: 1, duration: 0.32, ease: "power3.out" }, 1.72);
+
+      // 2.15s (exact audio key+thud): Click Move to Trash -> Exports leaves, badge 3->2, Undo toast pops
+      tl.to(cur, { y: TRASH_Y + 3, duration: 0.03, ease: "power2.in" }, 2.13);
+      tl.to(cur, { x: TRASH_X - 18, y: TRASH_Y + 84, duration: 0.22, ease: "power2.out" }, 2.18);
+      tl.to(selPill, { opacity: 0, duration: 0.05 }, 2.15);
+      tl.to(r0, { opacity: 0, x: -24, duration: 0.18, ease: "power2.in" }, 2.15);
+      tl.to([r1, r2], { y: -34, duration: 0.20, ease: "power3.out" }, 2.16);
+      tl.to(toast, { opacity: 1, y: 0, duration: 0.16, ease: "power3.out" }, 2.18);
+
+      // Smooth vertical pan at uniform 1.95 framing remaining rows + bottom-right Undo toast
+      DK.tweenCam(tl, root, { scale: 1.95, focusX: 676, focusY: 366 }, 2.18, 0.28);
+
+      // Cursor glides down onto Undo button (bottom-right off label text) -> clicks at 3.65s
+      tl.to(cur, { x: UNDO_X, y: UNDO_Y, duration: 0.24, ease: "power3.inOut" }, 3.34);
+      tl.to(cur, { y: UNDO_Y + 3, duration: 0.03, ease: "power2.in" }, 3.63);
+      tl.to(cur, { x: PARK_X, y: PARK_Y, duration: 0.16, ease: "power2.out" }, 3.67);
+
+      // 3.65s (exact audio key+chime): Toast dismisses, Exports restores cleanly to Row 1 (badge 2->3)
+      tl.to(toast, { opacity: 0, y: 10, duration: 0.10, ease: "power2.in" }, 3.65);
+      tl.to([r1, r2], { y: 0, duration: 0.18, ease: "power3.out" }, 3.66);
+      tl.fromTo(r0, { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.18, ease: "power3.out", immediateRender: false }, 3.67);
+      tl.to(selPill, { opacity: 1, duration: 0.10 }, 3.78);
+
+      // Pan cleanly back up to frame restored Row 1 + Just Made 3 + Move to Trash through 5.55s hold
+      DK.tweenCam(tl, root, { scale: 1.95, focusX: 676, focusY: 280 }, 3.68, 0.28);
+
+      // 5.55 - 5.70s: Opaque Light Studio return wipe into P06
+      DK.animateReturnWipe(tl, root, 5.70, 0.15);
+
+      tl.to({}, { duration: 5.70 }, 0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s06-ch05-justmade"] = tl;
+      tl.seek(0);
+      syncState(0);
+    })();
+  </script>
+</template>
