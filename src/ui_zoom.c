@@ -40,11 +40,20 @@ static void force_fresh(void) {
     else if (fresh_forced) { fresh_forced = false; A.zoom = stop_of(A.zv); A.view = A.zoom == Z_DETAILS ? VIEW_LIST : VIEW_GRID; }
 }
 
+static struct { bool on; float from, to; double t0; } glide;
+#define GLIDE_S 0.15
+#define FADE_S 0.12
+
 static void refresh_flags(const char *loc_key) {
     if (!loc_key) { A.view_own = false; A.view_diff_default = false; return; }
     fv_resolved r = fv_resolve(loc_key);
+    fv_state def = fv_defaults();
+    float zv = glide.on ? glide.to : A.zv;
+    bool date_virtual = (loc_key[0] == '@' && (loc_key[1] == '1' || loc_key[1] == '3') && loc_key[2] == 0);
+    bool vdiff = fabsf(zv - def.zv) >= 0.005f;
+    bool sdiff = !date_virtual && (A.sort_key != def.sort_key || A.sort_desc != def.sort_desc);
     A.view_own = r.own_view || r.own_sort;
-    A.view_diff_default = r.diff_default;
+    A.view_diff_default = vdiff || sdiff;
 }
 
 static void set_value(float v, bool persist) {
@@ -79,10 +88,6 @@ static void set_value(float v, bool persist) {
         }
     }
 }
-
-static struct { bool on; float from, to; double t0; } glide;
-#define GLIDE_S 0.15
-#define FADE_S 0.12
 
 bool app_zoom_busy(void) { return glide.on; }
 

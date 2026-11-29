@@ -452,7 +452,9 @@ the budgets of `docs/design.md` "What grew".
 `tests/test_folderview.c` (CTest target `dfm-folderview-tests`) checks `src/folderview.c` alone: defaults, independent
 per-folder view and sort overrides, nearest-ancestor inheritance, prefix-boundary isolation (`Pic` vs `Pictures`), drive
 roots, case/slash/dot canonicalization, special places (`@1`–`@3`), `Reset`, `Set as Default`, Persian UTF-8 paths,
-`view.txt` / `folder-views.txt` round trips, malformed/overlong line skipping, CLI override preservation and the 512-entry
-LRU cap. `tests/use/folderview_hidden_smoke.py` runs 6 real-input checks on the private desktop: hidden folder, file and
-thumbnail dimming in Grid and Details (dark and light), selected hidden item contrast, search dotfile consistency, the full
-per-folder view/sort/inheritance/restart/Reset/Set-as-Default flow, and whole-window captures under `final/`.
+`view.txt` / `folder-views.txt` round trips, malformed/NaN/overlong line skipping, CLI override preservation, the 512-entry
+LRU cap with read-side recency refresh, and two-process concurrent write merging. `tests/use/folderview_hidden_smoke.py`
+runs 7 real-input checks on the private desktop: hidden folder, file and thumbnail dimming in Grid and Details (dark and
+light), selected hidden item contrast, search dotfile consistency, the full per-folder view/sort/inheritance/restart/Reset/
+Set-as-Default/Details-double-click flow, top-level and nested hidden dimming in Disk Tree, and whole-window captures under
+`final/`.

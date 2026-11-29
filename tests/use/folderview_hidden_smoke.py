@@ -298,6 +298,93 @@ def inside():
             for child in folder.iterdir():
                 assert not child.name.startswith('.'), f'Unexpected dotfile created in user folder: {child}'
 
+        # 10. S1 regression: double-clicking a subfolder from Details must NOT overwrite destination's saved sort
+        dc_parent = WORK / 'fv' / 'DcParent'
+        dc_child = dc_parent / 'DcChild'
+        # Customize parent first (Details + Name asc), then child (Large + Modified desc) so child saves its own sort override
+        s = navigate_via_ctrl_l(a, dc_parent)
+        a.key(50, (17,))   # Ctrl+2 -> Details
+        a.until('DcParent not Details', lambda: a.snap()['zoom'] == 0 and a.snap()['view'] == 1)
+        a.click(*a.header_icon(0))
+        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
+        a.key(40); a.key(13)   # Name
+        a.until('DcParent sort not Name', lambda: a.snap()['sort_key'] == 0 and a.snap()['popups'] == 0)
+        if a.snap()['sort_desc'] != 0:
+            a.click(*a.header_icon(0))
+            a.until('View options did not reopen', lambda: a.snap()['popups'] >= 1)
+            a.key(40); a.key(40); a.key(40); a.key(40); a.key(40); a.key(13)
+        a.until('DcParent sort not Name asc', lambda: a.snap()['sort_key'] == 0 and a.snap()['sort_desc'] == 0)
+
+        s = navigate_via_ctrl_l(a, dc_child)
+        vs.set_stop(a, 4)
+        a.click(*a.header_icon(0))
+        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
+        a.key(40); a.key(40); a.key(40); a.key(13)   # Modified
+        a.until('DcChild sort not Modified', lambda: a.snap()['sort_key'] == 2 and a.snap()['popups'] == 0)
+        if a.snap()['sort_desc'] != 1:
+            a.click(*a.header_icon(0))
+            a.until('View options did not reopen', lambda: a.snap()['popups'] >= 1)
+            a.key(40); a.key(40); a.key(40); a.key(40); a.key(40); a.key(13)
+        a.until('DcChild sort not Modified desc', lambda: a.snap()['sort_key'] == 2 and a.snap()['sort_desc'] == 1)
+
+        s = navigate_via_ctrl_l(a, dc_parent)
+        assert s['zoom'] == 0 and s['sort_key'] == 0 and s['sort_desc'] == 0, s
+
+        # Double-click DcChild row (row 0) in Details view
+        row = a.snap()['row']
+        rx, ry = row[0] + 60, row[1] + 18
+        a.click(rx, ry)
+        time.sleep(.08)
+        a.click(rx, ry)
+        a.until('Double-click did not open DcChild',
+                lambda: a.snap()['path'].lower() == str(dc_child).lower() and a.snap()['state'] == 1)
+        time.sleep(.2)
+        s = a.snap()
+        assert s['zoom'] == 4 and s['sort_key'] == 2 and s['sort_desc'] == 1, f'Double-click from Details clobbered destination sort: {s}'
+        # Navigate away and back to confirm saved sort survived on disk too
+        navigate_via_ctrl_l(a, dc_parent)
+        s = navigate_via_ctrl_l(a, dc_child)
+        assert s['zoom'] == 4 and s['sort_key'] == 2 and s['sort_desc'] == 1, f'DcChild saved sort was lost after double-click: {s}'
+
+    def check_hidden_tree(a):
+        a.key(72, (17,))   # Ctrl+H -> show hidden
+        def settled():
+            s = a.snap()
+            t = s['tree']
+            if not (s['hidden'] == 1 and t['shown'] and t['open'] == 0):
+                return False
+            for it in t['items']:
+                if it['n'] == 'NormalBig' and len(it['nr']) >= 2:
+                    return True
+            return False
+        a.until('Disk Tree nested hidden items did not settle', settled, 15)
+        time.sleep(.25)
+        s = a.snap()
+        shutil.copyfile(str(a.base) + '.png', FINAL / 'hidden-tree-dark.png')
+        img = Image.open(str(a.base) + '.png')
+        img.load()
+        t = s['tree']
+        bg = img.convert('RGB').getpixel((int(t['ox'] + 2), int(t['oy'] + 2)))
+
+        def block_dist(rx, ry, rw, rh):
+            # Sample the bottom half of the rect (away from top text label) to measure pure fill dimming
+            box = (int(t['ox'] + rx + 8), int(t['oy'] + ry + rh * 0.55), int(t['ox'] + rx + rw - 8), int(t['oy'] + ry + rh - 8))
+            return mean_bg_distance(img, box, bg)
+
+        top_norm = next(it for it in t['items'] if it['n'] == 'top-normal.txt')
+        top_hid = next(it for it in t['items'] if it['n'] == '.top-hidden.txt')
+        d_tn = block_dist(top_norm['x'], top_norm['y'], top_norm['w'], top_norm['h'])
+        d_th = block_dist(top_hid['x'], top_hid['y'], top_hid['w'], top_hid['h'])
+
+        nb = next(it for it in t['items'] if it['n'] == 'NormalBig')
+        n_vis = next(nr for nr in nb['nr'] if nr[4] == 300000)
+        n_hid = next(nr for nr in nb['nr'] if nr[4] == 200000)
+        d_nv = block_dist(n_vis[0], n_vis[1], n_vis[2], n_vis[3])
+        d_nh = block_dist(n_hid[0], n_hid[1], n_hid[2], n_hid[3])
+        img.close()
+        assert d_th < d_tn * 0.80, f'Top-level hidden tree block not dimmed: {d_th:.1f} vs {d_tn:.1f}'
+        assert d_nh < d_nv * 0.80, f'Nested hidden tree block not dimmed: {d_nh:.1f} vs {d_nv:.1f}'
+
     def check_popover_light(a):
         vs.set_stop(a, 4)
         a.click(*a.header_icon(0))
@@ -320,6 +407,8 @@ def inside():
     check('5-folder-views-flow', WORK / 'fv' / 'Pictures', check_folder_views, view='saved', theme='dark')
     clear_settings()
     check('6-popover-light', WORK / 'fv' / 'Pictures', check_popover_light, view='saved', theme='light')
+    clear_settings()
+    check('7-hidden-tree-dark', WORK / 'tree_hid', check_hidden_tree, view='tree', theme='dark')
 
     (WORK / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
     return int(any(r['result'] != 'passed' for r in results))
@@ -333,7 +422,8 @@ def main():
         shutil.rmtree(WORK, ignore_errors=True)
     for d in ('tmp', 'appdata', 'final',
               'hidden/NormalFolder', 'hidden/.git', 'hidden/HiddenWinFolder',
-              'fv/Pictures/Vacation', 'fv/Projects/App/src', 'fv/Projects/App/Textures', 'fv/Other'):
+              'fv/Pictures/Vacation', 'fv/Projects/App/src', 'fv/Projects/App/Textures', 'fv/Other',
+              'fv/DcParent/DcChild', 'tree_hid/NormalBig'):
         (WORK / d).mkdir(parents=True, exist_ok=True)
     os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
 
@@ -368,6 +458,14 @@ def main():
     make_png(fv / 'Projects' / 'App' / 'Textures' / 'stone.png', (120, 130, 140))
     (fv / 'Other' / 'a.txt').write_text('a', encoding='utf-8')
     (fv / 'Other' / 'b.txt').write_text('b' * 2000, encoding='utf-8')
+    (fv / 'DcParent' / 'DcChild' / 'one.txt').write_text('1', encoding='utf-8')
+    (fv / 'DcParent' / 'DcChild' / 'two.txt').write_text('2' * 2000, encoding='utf-8')
+
+    th = WORK / 'tree_hid'
+    (th / 'top-normal.txt').write_bytes(b'n' * 350000)
+    (th / '.top-hidden.txt').write_bytes(b'h' * 250000)
+    (th / 'NormalBig' / 'visible-big.txt').write_bytes(b'v' * 300000)
+    (th / 'NormalBig' / '.hidden-big.txt').write_bytes(b's' * 200000)
 
     sys.path.insert(0, str(agents_dir / 'source' / 'correct'))
     from hidden import popen

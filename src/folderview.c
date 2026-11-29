@@ -1,8 +1,9 @@
 /* Global default view/sort and per-folder overrides with nearest-ancestor inheritance.
- * Pure Win32 + C (no CUI) so console tests can exercise every path, inheritance and persistence edge case. */
+ * Pure Win32 + C (no CUI) so console tests can exercise every path, inheritance, multi-process merge and LRU edge case. */
 #include <windows.h>
 #include <process.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,9 @@ enum {
     FV_MAX = 512,
     FV_FLAG_VIEW = 1,
     FV_FLAG_SORT = 2,
+    FV_OP_NONE = 0,
+    FV_OP_SET = 1,
+    FV_OP_CLEAR = 2,
     FV_Z_COUNT = 6,
     FV_Z_SMALL = 2,
     FV_Z_MEDIUM = 3,
@@ -30,19 +34,40 @@ typedef struct fv_entry {
     bool sort_desc;
 } fv_entry;
 
+typedef struct fv_table {
+    fv_entry entries[FV_MAX];
+    int count;
+} fv_table;
+
+typedef struct fv_delta {
+    char *path;
+    wchar_t *wpath;
+    int wlen;
+    uint8_t view_op, sort_op;
+    bool touch;
+    float zv, last_icon_v;
+    int sort_key;
+    bool sort_desc;
+} fv_delta;
+
+typedef struct fv_delta_list {
+    fv_delta *items;
+    int count, cap;
+} fv_delta_list;
+
 static CRITICAL_SECTION g_lock;
 static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
 
 static fv_state g_persisted = { (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
 static fv_state g_active = { (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
 static int g_sidebar_w = FV_SB_DEFAULT;
-static fv_entry g_entries[FV_MAX];
-static int g_count;
+static fv_table g_tab;
+static fv_delta_list g_deltas;
 
 static struct {
     HANDLE thread, wake;
     volatile LONG stop, failed;
-    bool dirty_view, dirty_folders;
+    bool dirty_def_view, dirty_def_sort, dirty_sb, dirty_folders;
 } g_writer;
 
 static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c) {
@@ -164,6 +189,142 @@ static bool is_strict_ancestor(const wchar_t *anc, int alen, const wchar_t *p, i
     return p[alen] == L'\\';
 }
 
+/* ---- fv_table helpers (used by both live g_tab and disk-merge table) ---- */
+
+static void free_entry(fv_entry *e) {
+    free(e->path);
+    free(e->wpath);
+    memset(e, 0, sizeof *e);
+}
+
+static void tab_clear(fv_table *t) {
+    for (int i = 0; i < t->count; i++) free_entry(&t->entries[i]);
+    t->count = 0;
+}
+
+static int tab_find(const fv_table *t, const wchar_t *w, int wlen) {
+    for (int i = 0; i < t->count; i++)
+        if (same_wide(t->entries[i].wpath, t->entries[i].wlen, w, wlen)) return i;
+    return -1;
+}
+
+static void tab_remove_at(fv_table *t, int idx) {
+    if (idx < 0 || idx >= t->count) return;
+    free_entry(&t->entries[idx]);
+    if (idx < t->count - 1)
+        memmove(&t->entries[idx], &t->entries[idx + 1], (size_t)(t->count - idx - 1) * sizeof t->entries[0]);
+    t->count--;
+}
+
+static int tab_move_to_tail(fv_table *t, int idx) {
+    if (idx < 0 || idx >= t->count) return idx;
+    if (idx < t->count - 1) {
+        fv_entry tmp = t->entries[idx];
+        memmove(&t->entries[idx], &t->entries[idx + 1], (size_t)(t->count - idx - 1) * sizeof t->entries[0]);
+        t->entries[t->count - 1] = tmp;
+        idx = t->count - 1;
+    }
+    return idx;
+}
+
+static int tab_touch_or_add(fv_table *t, const wchar_t *w, int wlen, const char *u8) {
+    int idx = tab_find(t, w, wlen);
+    if (idx >= 0) return tab_move_to_tail(t, idx);
+    if (t->count == FV_MAX) tab_remove_at(t, 0);
+    char *up = _strdup(u8);
+    wchar_t *wp = _wcsdup(w);
+    if (!up || !wp) { free(up); free(wp); return -1; }
+    fv_entry *e = &t->entries[t->count];
+    memset(e, 0, sizeof *e);
+    e->path = up;
+    e->wpath = wp;
+    e->wlen = wlen;
+    e->zv = (float)FV_Z_MEDIUM;
+    e->last_icon_v = (float)FV_Z_MEDIUM;
+    e->sort_key = FS_SORT_NAME;
+    return t->count++;
+}
+
+/* ---- coalesced delta queue for cross-process merge ---- */
+
+static void free_delta(fv_delta *d) {
+    free(d->path);
+    free(d->wpath);
+    memset(d, 0, sizeof *d);
+}
+
+static void deltas_clear(fv_delta_list *dl) {
+    for (int i = 0; i < dl->count; i++) free_delta(&dl->items[i]);
+    free(dl->items);
+    dl->items = NULL;
+    dl->count = dl->cap = 0;
+}
+
+static void record_delta_locked(const wchar_t *w, int wlen, const char *u8,
+                                uint8_t view_op, float zv, float icon,
+                                uint8_t sort_op, int sk, bool sd, bool touch) {
+    int idx = -1;
+    for (int i = 0; i < g_deltas.count; i++) {
+        if (same_wide(g_deltas.items[i].wpath, g_deltas.items[i].wlen, w, wlen)) { idx = i; break; }
+    }
+    if (idx >= 0) {
+        if (idx < g_deltas.count - 1) {
+            fv_delta tmp = g_deltas.items[idx];
+            memmove(&g_deltas.items[idx], &g_deltas.items[idx + 1], (size_t)(g_deltas.count - idx - 1) * sizeof g_deltas.items[0]);
+            g_deltas.items[g_deltas.count - 1] = tmp;
+            idx = g_deltas.count - 1;
+        }
+        fv_delta *d = &g_deltas.items[idx];
+        if (view_op != FV_OP_NONE) { d->view_op = view_op; d->zv = zv; d->last_icon_v = icon; }
+        if (sort_op != FV_OP_NONE) { d->sort_op = sort_op; d->sort_key = sk; d->sort_desc = sd; }
+        if (touch) d->touch = true;
+        return;
+    }
+    if (g_deltas.count >= FV_MAX * 2) {
+        int drop = 0;
+        for (int i = 0; i < g_deltas.count; i++) {
+            if (g_deltas.items[i].view_op == FV_OP_NONE && g_deltas.items[i].sort_op == FV_OP_NONE) { drop = i; break; }
+        }
+        free_delta(&g_deltas.items[drop]);
+        if (drop < g_deltas.count - 1)
+            memmove(&g_deltas.items[drop], &g_deltas.items[drop + 1], (size_t)(g_deltas.count - drop - 1) * sizeof g_deltas.items[0]);
+        g_deltas.count--;
+    }
+    if (g_deltas.count == g_deltas.cap) {
+        int nc = g_deltas.cap ? g_deltas.cap * 2 : 16;
+        fv_delta *ni = realloc(g_deltas.items, (size_t)nc * sizeof *ni);
+        if (!ni) { InterlockedExchange(&g_writer.failed, 1); return; }
+        g_deltas.items = ni;
+        g_deltas.cap = nc;
+    }
+    char *up = _strdup(u8);
+    wchar_t *wp = _wcsdup(w);
+    if (!up || !wp) { free(up); free(wp); InterlockedExchange(&g_writer.failed, 1); return; }
+    fv_delta *d = &g_deltas.items[g_deltas.count++];
+    memset(d, 0, sizeof *d);
+    d->path = up;
+    d->wpath = wp;
+    d->wlen = wlen;
+    d->view_op = view_op;
+    d->sort_op = sort_op;
+    d->touch = touch;
+    d->zv = zv;
+    d->last_icon_v = icon;
+    d->sort_key = sk;
+    d->sort_desc = sd;
+}
+
+static void touch_entry_locked(int idx) {
+    if (idx < 0 || idx >= g_tab.count) return;
+    if (idx < g_tab.count - 1) {
+        idx = tab_move_to_tail(&g_tab, idx);
+        const fv_entry *e = &g_tab.entries[idx];
+        record_delta_locked(e->wpath, e->wlen, e->path, FV_OP_NONE, 0, 0, FV_OP_NONE, 0, false, true);
+    }
+}
+
+/* ---- resolution & inheritance ---- */
+
 static fv_state place_default_locked(const wchar_t *w, bool use_active) {
     fv_state d = use_active ? g_active : g_persisted;
     if (is_date_virtual_w(w)) {
@@ -173,103 +334,75 @@ static fv_state place_default_locked(const wchar_t *w, bool use_active) {
     return d;
 }
 
-static int find_exact_locked(const wchar_t *w, int wlen) {
-    for (int i = 0; i < g_count; i++)
-        if (same_wide(g_entries[i].wpath, g_entries[i].wlen, w, wlen)) return i;
-    return -1;
-}
-
-static void inherit_view_locked(const wchar_t *w, int wlen, bool use_active, float *zv, float *last_icon_v) {
+static int inherit_view_locked(const wchar_t *w, int wlen, bool use_active, float *zv, float *last_icon_v) {
     int best = -1, best_len = -1;
-    for (int i = 0; i < g_count; i++) {
-        if ((g_entries[i].flags & FV_FLAG_VIEW) && g_entries[i].wlen > best_len &&
-            is_strict_ancestor(g_entries[i].wpath, g_entries[i].wlen, w, wlen)) {
-            best = i; best_len = g_entries[i].wlen;
+    for (int i = 0; i < g_tab.count; i++) {
+        if ((g_tab.entries[i].flags & FV_FLAG_VIEW) && g_tab.entries[i].wlen > best_len &&
+            is_strict_ancestor(g_tab.entries[i].wpath, g_tab.entries[i].wlen, w, wlen)) {
+            best = i; best_len = g_tab.entries[i].wlen;
         }
     }
     if (best >= 0) {
-        *zv = g_entries[best].zv;
-        *last_icon_v = g_entries[best].last_icon_v;
+        *zv = g_tab.entries[best].zv;
+        *last_icon_v = g_tab.entries[best].last_icon_v;
     } else {
         fv_state d = place_default_locked(w, use_active);
         *zv = d.zv;
         *last_icon_v = d.last_icon_v;
     }
+    return best;
 }
 
-static void inherit_sort_locked(const wchar_t *w, int wlen, bool use_active, int *key, bool *desc) {
+static int inherit_sort_locked(const wchar_t *w, int wlen, bool use_active, int *key, bool *desc) {
     int best = -1, best_len = -1;
-    for (int i = 0; i < g_count; i++) {
-        if ((g_entries[i].flags & FV_FLAG_SORT) && g_entries[i].wlen > best_len &&
-            is_strict_ancestor(g_entries[i].wpath, g_entries[i].wlen, w, wlen)) {
-            best = i; best_len = g_entries[i].wlen;
+    for (int i = 0; i < g_tab.count; i++) {
+        if ((g_tab.entries[i].flags & FV_FLAG_SORT) && g_tab.entries[i].wlen > best_len &&
+            is_strict_ancestor(g_tab.entries[i].wpath, g_tab.entries[i].wlen, w, wlen)) {
+            best = i; best_len = g_tab.entries[i].wlen;
         }
     }
     if (best >= 0) {
-        *key = g_entries[best].sort_key;
-        *desc = g_entries[best].sort_desc;
+        *key = g_tab.entries[best].sort_key;
+        *desc = g_tab.entries[best].sort_desc;
     } else {
         fv_state d = place_default_locked(w, use_active);
         *key = d.sort_key;
         *desc = d.sort_desc;
     }
+    return best;
 }
 
-static void free_entry(fv_entry *e) {
-    free(e->path);
-    free(e->wpath);
-    memset(e, 0, sizeof *e);
-}
-
-static void remove_at_locked(int idx) {
-    if (idx < 0 || idx >= g_count) return;
-    free_entry(&g_entries[idx]);
-    if (idx < g_count - 1) memmove(&g_entries[idx], &g_entries[idx + 1], (size_t)(g_count - idx - 1) * sizeof g_entries[0]);
-    g_count--;
-}
-
-static int touch_or_add_locked(const wchar_t *w, int wlen, const char *u8) {
-    int idx = find_exact_locked(w, wlen);
-    if (idx >= 0) {
-        if (idx < g_count - 1) {
-            fv_entry tmp = g_entries[idx];
-            memmove(&g_entries[idx], &g_entries[idx + 1], (size_t)(g_count - idx - 1) * sizeof g_entries[0]);
-            g_entries[g_count - 1] = tmp;
-            idx = g_count - 1;
-        }
-        return idx;
-    }
-    if (g_count == FV_MAX) remove_at_locked(0);
-    char *up = _strdup(u8);
-    wchar_t *wp = _wcsdup(w);
-    if (!up || !wp) { free(up); free(wp); return -1; }
-    fv_entry *e = &g_entries[g_count];
-    memset(e, 0, sizeof *e);
-    e->path = up;
-    e->wpath = wp;
-    e->wlen = wlen;
-    e->zv = (float)FV_Z_MEDIUM;
-    e->last_icon_v = (float)FV_Z_MEDIUM;
-    e->sort_key = FS_SORT_NAME;
-    return g_count++;
-}
-
-static fv_resolved resolve_locked(const wchar_t *w, int wlen) {
+static fv_resolved resolve_locked(const wchar_t *w, int wlen, bool touch_lru) {
     fv_resolved r;
     memset(&r, 0, sizeof r);
-    inherit_view_locked(w, wlen, true, &r.state.zv, &r.state.last_icon_v);
-    inherit_sort_locked(w, wlen, true, &r.state.sort_key, &r.state.sort_desc);
-    int idx = find_exact_locked(w, wlen);
-    if (idx >= 0) {
-        if (g_entries[idx].flags & FV_FLAG_VIEW) {
-            r.state.zv = g_entries[idx].zv;
-            r.state.last_icon_v = g_entries[idx].last_icon_v;
+    int best_view = inherit_view_locked(w, wlen, true, &r.state.zv, &r.state.last_icon_v);
+    int best_sort = inherit_sort_locked(w, wlen, true, &r.state.sort_key, &r.state.sort_desc);
+    int exact = tab_find(&g_tab, w, wlen);
+    if (exact >= 0) {
+        if (g_tab.entries[exact].flags & FV_FLAG_VIEW) {
+            r.state.zv = g_tab.entries[exact].zv;
+            r.state.last_icon_v = g_tab.entries[exact].last_icon_v;
             r.own_view = true;
         }
-        if (g_entries[idx].flags & FV_FLAG_SORT) {
-            r.state.sort_key = g_entries[idx].sort_key;
-            r.state.sort_desc = g_entries[idx].sort_desc;
+        if (g_tab.entries[exact].flags & FV_FLAG_SORT) {
+            r.state.sort_key = g_tab.entries[exact].sort_key;
+            r.state.sort_desc = g_tab.entries[exact].sort_desc;
             r.own_sort = true;
+        }
+    }
+    if (touch_lru) {
+        int uv = r.own_view ? exact : best_view;
+        int us = r.own_sort ? exact : best_sort;
+        if (uv >= 0 && us >= 0 && us != uv) {
+            if (uv < g_tab.count - 1) {
+                touch_entry_locked(uv);
+                if (us > uv) us--;
+            }
+            touch_entry_locked(us);
+        } else if (uv >= 0) {
+            touch_entry_locked(uv);
+        } else if (us >= 0) {
+            touch_entry_locked(us);
         }
     }
     fv_state def = place_default_locked(w, true);
@@ -279,7 +412,7 @@ static fv_resolved resolve_locked(const wchar_t *w, int wlen) {
     return r;
 }
 
-/* ---- disk I/O on one debounced background writer thread ---- */
+/* ---- disk I/O with cross-process merge on one debounced background writer thread ---- */
 
 static bool settings_path(wchar_t *path, size_t cap, const wchar_t *name) {
     wchar_t root[FS_PATH_MAX];
@@ -289,6 +422,34 @@ static bool settings_path(wchar_t *path, size_t cap, const wchar_t *name) {
     CreateDirectoryW(path, NULL);
     swprintf_s(path, cap, L"%s\\dio-file-manager\\%s", root, name);
     return true;
+}
+
+static HANDLE io_mutex_lock(void) {
+    wchar_t root[FS_PATH_MAX];
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", root, FS_PATH_MAX);
+    if (!n || n >= FS_PATH_MAX) return NULL;
+    while (n > 1 && (root[n - 1] == L'\\' || root[n - 1] == L'/')) root[--n] = 0;
+    uint64_t h = 14695981039346656037ULL;
+    for (DWORD i = 0; i < n; i++) {
+        wchar_t c = root[i];
+        if (c == L'/') c = L'\\';
+        if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+        h ^= (uint64_t)(uint16_t)c;
+        h *= 1099511628211ULL;
+    }
+    wchar_t name[64];
+    swprintf_s(name, 64, L"Local\\DFM-FV-%016llx", (unsigned long long)h);
+    HANDLE mx = CreateMutexW(NULL, FALSE, name);
+    if (!mx) return NULL;
+    DWORD w = WaitForSingleObject(mx, 5000);
+    if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) { CloseHandle(mx); return NULL; }
+    return mx;
+}
+
+static void io_mutex_unlock(HANDLE mx) {
+    if (!mx) return;
+    ReleaseMutex(mx);
+    CloseHandle(mx);
 }
 
 static bool write_text_atomic(const wchar_t *file_name, const wchar_t *tmp_name, const char *buf, size_t len) {
@@ -303,136 +464,41 @@ static bool write_text_atomic(const wchar_t *file_name, const wchar_t *tmp_name,
     return ok;
 }
 
-static char *serialize_folders_locked(size_t *out_len) {
-    size_t cap = 64 + (size_t)g_count * 128;
-    char *buf = malloc(cap);
-    if (!buf) return NULL;
-    size_t len = (size_t)snprintf(buf, cap, "fv-v1\n");
-    for (int i = 0; i < g_count; i++) {
-        const fv_entry *e = &g_entries[i];
-        if (!e->flags || !e->path) continue;
-        size_t need = len + strlen(e->path) + 64;
-        if (need > cap) {
-            size_t nc = cap * 2;
-            while (nc < need) nc *= 2;
-            char *nb = realloc(buf, nc);
-            if (!nb) { free(buf); return NULL; }
-            buf = nb; cap = nc;
-        }
-        int wrote = snprintf(buf + len, cap - len, "%u %.3f %.3f %d %d\t%s\n",
-                             e->flags, e->zv, e->last_icon_v, e->sort_key, e->sort_desc ? 1 : 0, e->path);
-        if (wrote < 0) { free(buf); return NULL; }
-        len += (size_t)wrote;
-    }
-    *out_len = len;
-    return buf;
-}
-
-static unsigned __stdcall writer_proc(void *unused) {
-    (void)unused;
-    for (;;) {
-        WaitForSingleObject(g_writer.wake, INFINITE);
-        /* A slider drag updates every frame: write once, 300 ms after it stops moving (or immediately on exit). */
-        while (!InterlockedCompareExchange(&g_writer.stop, 0, 0) &&
-               WaitForSingleObject(g_writer.wake, 300) != WAIT_TIMEOUT) {}
-        for (;;) {
-            bool do_view = false, do_folders = false;
-            char view_buf[128] = "";
-            size_t view_len = 0, fold_len = 0;
-            char *fold_buf = NULL;
-            bool oom = false;
-
-            lock_enter();
-            do_view = g_writer.dirty_view;
-            do_folders = g_writer.dirty_folders;
-            if (do_view) {
-                g_writer.dirty_view = false;
-                int n = snprintf(view_buf, sizeof view_buf, "view-v2 %.3f %.3f %d\nsort %d %d\n",
-                                 g_persisted.zv, g_persisted.last_icon_v, g_sidebar_w,
-                                 g_persisted.sort_key, g_persisted.sort_desc ? 1 : 0);
-                view_len = n > 0 ? (size_t)n : 0;
-            }
-            if (do_folders) {
-                g_writer.dirty_folders = false;
-                fold_buf = serialize_folders_locked(&fold_len);
-                if (!fold_buf) oom = true;
-            }
-            lock_leave();
-
-            if (!do_view && !do_folders) break;
-            if (oom) { InterlockedExchange(&g_writer.failed, 1); continue; }
-
-            char delay[16];
-            if (GetEnvironmentVariableA("DFM_TEST_VIEW_SAVE_DELAY_MS", delay, sizeof delay)) Sleep((DWORD)atoi(delay));
-
-            bool ok = true;
-            if (do_view) {
-                bool vok = false;
-                for (int t = 0; t < 4 && !vok; t++) {
-                    if (t) Sleep(40);
-                    vok = write_text_atomic(L"view.txt", L"view.tmp", view_buf, view_len);
-                }
-                if (!vok) ok = false;
-            }
-            if (do_folders) {
-                bool fok = false;
-                for (int t = 0; t < 4 && !fok; t++) {
-                    if (t) Sleep(40);
-                    fok = write_text_atomic(L"folder-views.txt", L"folder-views.tmp", fold_buf, fold_len);
-                }
-                free(fold_buf);
-                if (!fok) ok = false;
-            }
-            if (!ok) InterlockedExchange(&g_writer.failed, 1);
-        }
-        lock_enter();
-        bool done = InterlockedCompareExchange(&g_writer.stop, 0, 0) != 0 && !g_writer.dirty_view && !g_writer.dirty_folders;
-        lock_leave();
-        if (done) return 0;
-    }
-}
-
-static void queue_save_locked(bool view_file, bool folders_file) {
-    if (view_file) g_writer.dirty_view = true;
-    if (folders_file) g_writer.dirty_folders = true;
-    if (!g_writer.thread) {
-        InterlockedExchange(&g_writer.stop, 0);
-        g_writer.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-        if (g_writer.wake) g_writer.thread = (HANDLE)_beginthreadex(NULL, 0, writer_proc, NULL, 0, NULL);
-        if (!g_writer.thread) {
-            if (g_writer.wake) CloseHandle(g_writer.wake);
-            g_writer.wake = NULL;
-            InterlockedExchange(&g_writer.failed, 1);
-            return;
+static void read_view_file(fv_state *st, int *sb) {
+    *st = (fv_state){ (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
+    *sb = FV_SB_DEFAULT;
+    wchar_t path[FS_PATH_MAX];
+    if (!settings_path(path, FS_PATH_MAX, L"view.txt")) return;
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) return;
+    char line[256];
+    if (fgets(line, sizeof line, f)) {
+        float zv = 0, icon = 0;
+        int stop = 0, istop = 0, sw = 0;
+        int got = sscanf_s(line, "view-v2 %f %f %d", &zv, &icon, &sw);
+        if (got >= 2 && zv >= 0.0f && zv <= (float)(FV_Z_COUNT - 1) &&
+            icon >= (float)FV_Z_SMALL && icon <= (float)(FV_Z_COUNT - 1)) {
+            st->zv = zv;
+            st->last_icon_v = icon;
+            if (got == 3 && sw >= FV_SB_MIN && sw <= FV_SB_MAX) *sb = sw;
+        } else if (sscanf_s(line, "view-v1 %d %d", &stop, &istop) == 2 &&
+                   stop >= 0 && stop < FV_Z_COUNT && istop >= FV_Z_SMALL && istop < FV_Z_COUNT) {
+            st->zv = (float)stop;
+            st->last_icon_v = (float)istop;
         }
     }
-    SetEvent(g_writer.wake);
+    if (fgets(line, sizeof line, f)) {
+        int sk = 0, sd = 0;
+        if (sscanf_s(line, "sort %d %d", &sk, &sd) == 2 && sk >= FS_SORT_NAME && sk <= FS_SORT_TYPE && (sd == 0 || sd == 1)) {
+            st->sort_key = sk;
+            st->sort_desc = sd != 0;
+        }
+    }
+    fclose(f);
 }
 
-void fv_flush(void) {
-    lock_enter();
-    HANDLE th = g_writer.thread;
-    HANDLE wk = g_writer.wake;
-    if (th) InterlockedExchange(&g_writer.stop, 1);
-    lock_leave();
-    if (!th) return;
-    SetEvent(wk);
-    WaitForSingleObject(th, INFINITE);
-    CloseHandle(th);
-    CloseHandle(wk);
-    lock_enter();
-    g_writer.thread = NULL;
-    g_writer.wake = NULL;
-    InterlockedExchange(&g_writer.stop, 0);
-    lock_leave();
-}
-
-static void clear_entries_locked(void) {
-    for (int i = 0; i < g_count; i++) free_entry(&g_entries[i]);
-    g_count = 0;
-}
-
-static void load_folder_views_locked(void) {
+static void tab_load_file(fv_table *t) {
+    tab_clear(t);
     wchar_t path[FS_PATH_MAX];
     if (!settings_path(path, FS_PATH_MAX, L"folder-views.txt")) return;
     FILE *f = _wfopen(path, L"rb");
@@ -456,7 +522,7 @@ static void load_folder_views_locked(void) {
         unsigned flags = 0;
         float zv = 0, icon = 0;
         int sk = 0, sd = 0;
-        if (sscanf(line, "%u %f %f %d %d", &flags, &zv, &icon, &sk, &sd) != 5) continue;
+        if (sscanf_s(line, "%u %f %f %d %d", &flags, &zv, &icon, &sk, &sd) != 5) continue;
         flags &= (FV_FLAG_VIEW | FV_FLAG_SORT);
         if (!flags) continue;
         if (!(zv >= 0.0f && zv <= (float)(FV_Z_COUNT - 1))) continue;
@@ -466,58 +532,218 @@ static void load_folder_views_locked(void) {
         char u8[FS_PATH_MAX * 3];
         int wlen = 0;
         if (!canon_key(tab + 1, w, FS_WPATH_MAX, &wlen, u8, sizeof u8)) continue;
-        int idx = touch_or_add_locked(w, wlen, u8);
+        int idx = tab_touch_or_add(t, w, wlen, u8);
         if (idx < 0) continue;
-        g_entries[idx].flags = flags;
-        g_entries[idx].zv = zv;
-        g_entries[idx].last_icon_v = icon;
-        g_entries[idx].sort_key = sk;
-        g_entries[idx].sort_desc = sd != 0;
+        t->entries[idx].flags = flags;
+        t->entries[idx].zv = zv;
+        t->entries[idx].last_icon_v = icon;
+        t->entries[idx].sort_key = sk;
+        t->entries[idx].sort_desc = sd != 0;
     }
     fclose(f);
+}
+
+static char *tab_serialize(const fv_table *t, size_t *out_len) {
+    size_t cap = 64 + (size_t)t->count * 128;
+    char *buf = malloc(cap);
+    if (!buf) return NULL;
+    size_t len = (size_t)snprintf(buf, cap, "fv-v1\n");
+    for (int i = 0; i < t->count; i++) {
+        const fv_entry *e = &t->entries[i];
+        if (!e->flags || !e->path) continue;
+        size_t need = len + strlen(e->path) + 64;
+        if (need > cap) {
+            size_t nc = cap * 2;
+            while (nc < need) nc *= 2;
+            char *nb = realloc(buf, nc);
+            if (!nb) { free(buf); return NULL; }
+            buf = nb; cap = nc;
+        }
+        int wrote = snprintf(buf + len, cap - len, "%u %.3f %.3f %d %d\t%s\n",
+                             e->flags, e->zv, e->last_icon_v, e->sort_key, e->sort_desc ? 1 : 0, e->path);
+        if (wrote < 0) { free(buf); return NULL; }
+        len += (size_t)wrote;
+    }
+    *out_len = len;
+    return buf;
+}
+
+static void apply_deltas(fv_table *t, const fv_delta_list *dl) {
+    for (int i = 0; i < dl->count; i++) {
+        const fv_delta *d = &dl->items[i];
+        int idx = tab_find(t, d->wpath, d->wlen);
+        if (d->view_op == FV_OP_SET || d->sort_op == FV_OP_SET) {
+            idx = tab_touch_or_add(t, d->wpath, d->wlen, d->path);
+            if (idx >= 0) {
+                if (d->view_op == FV_OP_SET) {
+                    t->entries[idx].flags |= FV_FLAG_VIEW;
+                    t->entries[idx].zv = d->zv;
+                    t->entries[idx].last_icon_v = d->last_icon_v;
+                }
+                if (d->sort_op == FV_OP_SET) {
+                    t->entries[idx].flags |= FV_FLAG_SORT;
+                    t->entries[idx].sort_key = d->sort_key;
+                    t->entries[idx].sort_desc = d->sort_desc;
+                }
+            }
+        }
+        if (idx >= 0) {
+            if (d->view_op == FV_OP_CLEAR) t->entries[idx].flags &= ~(unsigned)FV_FLAG_VIEW;
+            if (d->sort_op == FV_OP_CLEAR) t->entries[idx].flags &= ~(unsigned)FV_FLAG_SORT;
+            if (!t->entries[idx].flags) tab_remove_at(t, idx);
+            else if (d->touch) tab_move_to_tail(t, idx);
+        }
+    }
+}
+
+static unsigned __stdcall writer_proc(void *unused) {
+    (void)unused;
+    unsigned long pid = (unsigned long)GetCurrentProcessId();
+    wchar_t view_tmp[64], fold_tmp[64];
+    swprintf_s(view_tmp, 64, L"view.%lu.tmp", pid);
+    swprintf_s(fold_tmp, 64, L"folder-views.%lu.tmp", pid);
+
+    for (;;) {
+        WaitForSingleObject(g_writer.wake, INFINITE);
+        /* A slider drag updates every frame: write once, 300 ms after it stops moving (or immediately on exit). */
+        while (!InterlockedCompareExchange(&g_writer.stop, 0, 0) &&
+               WaitForSingleObject(g_writer.wake, 300) != WAIT_TIMEOUT) {}
+        for (;;) {
+            bool d_view = false, d_sort = false, d_sb = false, do_folders = false;
+            fv_state snap_s;
+            int snap_sb = FV_SB_DEFAULT;
+            fv_delta_list batch = { NULL, 0, 0 };
+
+            lock_enter();
+            d_view = g_writer.dirty_def_view;
+            d_sort = g_writer.dirty_def_sort;
+            d_sb = g_writer.dirty_sb;
+            do_folders = g_writer.dirty_folders;
+            snap_s = g_persisted;
+            snap_sb = g_sidebar_w;
+            g_writer.dirty_def_view = false;
+            g_writer.dirty_def_sort = false;
+            g_writer.dirty_sb = false;
+            if (do_folders) {
+                g_writer.dirty_folders = false;
+                batch = g_deltas;
+                g_deltas.items = NULL;
+                g_deltas.count = g_deltas.cap = 0;
+            }
+            lock_leave();
+
+            bool do_view = d_view || d_sort || d_sb;
+            if (!do_view && !do_folders) break;
+
+            char delay[16];
+            if (GetEnvironmentVariableA("DFM_TEST_VIEW_SAVE_DELAY_MS", delay, sizeof delay)) Sleep((DWORD)atoi(delay));
+
+            HANDLE mx = io_mutex_lock();
+            bool ok = true;
+            if (do_view) {
+                fv_state disk_s;
+                int disk_sb = FV_SB_DEFAULT;
+                read_view_file(&disk_s, &disk_sb);
+                if (d_view) { disk_s.zv = snap_s.zv; disk_s.last_icon_v = snap_s.last_icon_v; }
+                if (d_sort) { disk_s.sort_key = snap_s.sort_key; disk_s.sort_desc = snap_s.sort_desc; }
+                if (d_sb) disk_sb = snap_sb;
+                char view_buf[128] = "";
+                int n = snprintf(view_buf, sizeof view_buf, "view-v2 %.3f %.3f %d\nsort %d %d\n",
+                                 disk_s.zv, disk_s.last_icon_v, disk_sb, disk_s.sort_key, disk_s.sort_desc ? 1 : 0);
+                size_t view_len = n > 0 ? (size_t)n : 0;
+                bool vok = false;
+                for (int t = 0; t < 4 && !vok; t++) {
+                    if (t) Sleep(40);
+                    vok = write_text_atomic(L"view.txt", view_tmp, view_buf, view_len);
+                }
+                if (!vok) ok = false;
+            }
+            if (do_folders) {
+                fv_table disk;
+                memset(&disk, 0, sizeof disk);
+                tab_load_file(&disk);
+                apply_deltas(&disk, &batch);
+                size_t fold_len = 0;
+                char *fold_buf = tab_serialize(&disk, &fold_len);
+                tab_clear(&disk);
+                deltas_clear(&batch);
+                if (!fold_buf) {
+                    ok = false;
+                } else {
+                    bool fok = false;
+                    for (int t = 0; t < 4 && !fok; t++) {
+                        if (t) Sleep(40);
+                        fok = write_text_atomic(L"folder-views.txt", fold_tmp, fold_buf, fold_len);
+                    }
+                    free(fold_buf);
+                    if (!fok) ok = false;
+                }
+            }
+            io_mutex_unlock(mx);
+            if (!ok) InterlockedExchange(&g_writer.failed, 1);
+        }
+        lock_enter();
+        bool any_dirty = g_writer.dirty_def_view || g_writer.dirty_def_sort || g_writer.dirty_sb || g_writer.dirty_folders;
+        bool done = InterlockedCompareExchange(&g_writer.stop, 0, 0) != 0 && !any_dirty;
+        lock_leave();
+        if (done) return 0;
+    }
+}
+
+static void wake_writer_locked(void) {
+    if (!g_writer.thread) {
+        InterlockedExchange(&g_writer.stop, 0);
+        g_writer.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (g_writer.wake) g_writer.thread = (HANDLE)_beginthreadex(NULL, 0, writer_proc, NULL, 0, NULL);
+        if (!g_writer.thread) {
+            if (g_writer.wake) CloseHandle(g_writer.wake);
+            g_writer.wake = NULL;
+            InterlockedExchange(&g_writer.failed, 1);
+            return;
+        }
+    }
+    SetEvent(g_writer.wake);
+}
+
+void fv_flush(void) {
+    lock_enter();
+    if (g_deltas.count > 0 && !g_writer.dirty_folders) {
+        g_writer.dirty_folders = true;
+        wake_writer_locked();
+    }
+    HANDLE th = g_writer.thread;
+    HANDLE wk = g_writer.wake;
+    if (th) InterlockedExchange(&g_writer.stop, 1);
+    lock_leave();
+    if (!th) return;
+    SetEvent(wk);
+    WaitForSingleObject(th, INFINITE);
+    CloseHandle(th);
+    CloseHandle(wk);
+    lock_enter();
+    g_writer.thread = NULL;
+    g_writer.wake = NULL;
+    InterlockedExchange(&g_writer.stop, 0);
+    lock_leave();
 }
 
 void fv_load(int *sidebar_w) {
     fv_flush();
     lock_enter();
-    clear_entries_locked();
-    g_persisted = (fv_state){ (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
-    g_sidebar_w = FV_SB_DEFAULT;
-    g_writer.dirty_view = false;
+    tab_clear(&g_tab);
+    deltas_clear(&g_deltas);
+    g_writer.dirty_def_view = false;
+    g_writer.dirty_def_sort = false;
+    g_writer.dirty_sb = false;
     g_writer.dirty_folders = false;
     InterlockedExchange(&g_writer.failed, 0);
 
-    wchar_t path[FS_PATH_MAX];
-    if (settings_path(path, FS_PATH_MAX, L"view.txt")) {
-        FILE *f = _wfopen(path, L"rb");
-        if (f) {
-            char line[256];
-            if (fgets(line, sizeof line, f)) {
-                float zv = 0, icon = 0;
-                int stop = 0, istop = 0, sw = 0;
-                int got = sscanf(line, "view-v2 %f %f %d", &zv, &icon, &sw);
-                if (got >= 2 && zv >= 0.0f && zv <= (float)(FV_Z_COUNT - 1) && icon >= (float)FV_Z_SMALL && icon <= (float)(FV_Z_COUNT - 1)) {
-                    g_persisted.zv = zv;
-                    g_persisted.last_icon_v = icon;
-                    if (got == 3 && sw >= FV_SB_MIN && sw <= FV_SB_MAX) g_sidebar_w = sw;
-                } else if (sscanf(line, "view-v1 %d %d", &stop, &istop) == 2 &&
-                           stop >= 0 && stop < FV_Z_COUNT && istop >= FV_Z_SMALL && istop < FV_Z_COUNT) {
-                    g_persisted.zv = (float)stop;
-                    g_persisted.last_icon_v = (float)istop;
-                }
-            }
-            if (fgets(line, sizeof line, f)) {
-                int sk = 0, sd = 0;
-                if (sscanf(line, "sort %d %d", &sk, &sd) == 2 && sk >= FS_SORT_NAME && sk <= FS_SORT_TYPE && (sd == 0 || sd == 1)) {
-                    g_persisted.sort_key = sk;
-                    g_persisted.sort_desc = sd != 0;
-                }
-            }
-            fclose(f);
-        }
-    }
+    HANDLE mx = io_mutex_lock();
+    read_view_file(&g_persisted, &g_sidebar_w);
     g_active = g_persisted;
-    load_folder_views_locked();
+    tab_load_file(&g_tab);
+    io_mutex_unlock(mx);
+
     if (sidebar_w) *sidebar_w = g_sidebar_w;
     lock_leave();
 }
@@ -534,7 +760,8 @@ void fv_set_sidebar_w(int w) {
     lock_enter();
     if (w != g_sidebar_w) {
         g_sidebar_w = w;
-        queue_save_locked(true, false);
+        g_writer.dirty_sb = true;
+        wake_writer_locked();
     }
     lock_leave();
 }
@@ -558,7 +785,7 @@ fv_resolved fv_resolve(const char *loc_key) {
         return r;
     }
     lock_enter();
-    fv_resolved r = resolve_locked(w, wlen);
+    fv_resolved r = resolve_locked(w, wlen, true);
     lock_leave();
     return r;
 }
@@ -576,22 +803,28 @@ void fv_set_view(const char *loc_key, float zv, float last_icon_v) {
     inherit_view_locked(w, wlen, false, &iz_p, &il_p);
     inherit_view_locked(w, wlen, true, &iz_a, &il_a);
     bool matches_inh = near_f(zv, iz_p) && near_f(zv, iz_a);
-    int idx = find_exact_locked(w, wlen);
+    int idx = tab_find(&g_tab, w, wlen);
     if (matches_inh) {
-        if (idx >= 0 && (g_entries[idx].flags & FV_FLAG_VIEW)) {
-            g_entries[idx].flags &= ~(unsigned)FV_FLAG_VIEW;
-            if (!g_entries[idx].flags) remove_at_locked(idx);
-            queue_save_locked(false, true);
+        if (idx >= 0 && (g_tab.entries[idx].flags & FV_FLAG_VIEW)) {
+            g_tab.entries[idx].flags &= ~(unsigned)FV_FLAG_VIEW;
+            if (!g_tab.entries[idx].flags) tab_remove_at(&g_tab, idx);
+            record_delta_locked(w, wlen, u8, FV_OP_CLEAR, 0, 0, FV_OP_NONE, 0, false, false);
+            g_writer.dirty_folders = true;
+            wake_writer_locked();
         }
     } else {
-        idx = touch_or_add_locked(w, wlen, u8);
+        idx = tab_touch_or_add(&g_tab, w, wlen, u8);
         if (idx >= 0) {
-            bool changed = !(g_entries[idx].flags & FV_FLAG_VIEW) ||
-                           !near_f(g_entries[idx].zv, zv) || !near_f(g_entries[idx].last_icon_v, last_icon_v);
-            g_entries[idx].flags |= FV_FLAG_VIEW;
-            g_entries[idx].zv = zv;
-            g_entries[idx].last_icon_v = last_icon_v;
-            if (changed) queue_save_locked(false, true);
+            bool changed = !(g_tab.entries[idx].flags & FV_FLAG_VIEW) ||
+                           !near_f(g_tab.entries[idx].zv, zv) || !near_f(g_tab.entries[idx].last_icon_v, last_icon_v);
+            g_tab.entries[idx].flags |= FV_FLAG_VIEW;
+            g_tab.entries[idx].zv = zv;
+            g_tab.entries[idx].last_icon_v = last_icon_v;
+            if (changed) {
+                record_delta_locked(w, wlen, u8, FV_OP_SET, zv, last_icon_v, FV_OP_NONE, 0, false, true);
+                g_writer.dirty_folders = true;
+                wake_writer_locked();
+            }
         }
     }
     lock_leave();
@@ -609,22 +842,28 @@ void fv_set_sort(const char *loc_key, int sort_key, bool sort_desc) {
     bool id = false;
     inherit_sort_locked(w, wlen, false, &ik, &id);
     bool matches_inh = (sort_key == ik && sort_desc == id);
-    int idx = find_exact_locked(w, wlen);
+    int idx = tab_find(&g_tab, w, wlen);
     if (matches_inh) {
-        if (idx >= 0 && (g_entries[idx].flags & FV_FLAG_SORT)) {
-            g_entries[idx].flags &= ~(unsigned)FV_FLAG_SORT;
-            if (!g_entries[idx].flags) remove_at_locked(idx);
-            queue_save_locked(false, true);
+        if (idx >= 0 && (g_tab.entries[idx].flags & FV_FLAG_SORT)) {
+            g_tab.entries[idx].flags &= ~(unsigned)FV_FLAG_SORT;
+            if (!g_tab.entries[idx].flags) tab_remove_at(&g_tab, idx);
+            record_delta_locked(w, wlen, u8, FV_OP_NONE, 0, 0, FV_OP_CLEAR, 0, false, false);
+            g_writer.dirty_folders = true;
+            wake_writer_locked();
         }
     } else {
-        idx = touch_or_add_locked(w, wlen, u8);
+        idx = tab_touch_or_add(&g_tab, w, wlen, u8);
         if (idx >= 0) {
-            bool changed = !(g_entries[idx].flags & FV_FLAG_SORT) ||
-                           g_entries[idx].sort_key != sort_key || g_entries[idx].sort_desc != sort_desc;
-            g_entries[idx].flags |= FV_FLAG_SORT;
-            g_entries[idx].sort_key = sort_key;
-            g_entries[idx].sort_desc = sort_desc;
-            if (changed) queue_save_locked(false, true);
+            bool changed = !(g_tab.entries[idx].flags & FV_FLAG_SORT) ||
+                           g_tab.entries[idx].sort_key != sort_key || g_tab.entries[idx].sort_desc != sort_desc;
+            g_tab.entries[idx].flags |= FV_FLAG_SORT;
+            g_tab.entries[idx].sort_key = sort_key;
+            g_tab.entries[idx].sort_desc = sort_desc;
+            if (changed) {
+                record_delta_locked(w, wlen, u8, FV_OP_NONE, 0, 0, FV_OP_SET, sort_key, sort_desc, true);
+                g_writer.dirty_folders = true;
+                wake_writer_locked();
+            }
         }
     }
     lock_leave();
@@ -632,60 +871,67 @@ void fv_set_sort(const char *loc_key, int sort_key, bool sort_desc) {
 
 void fv_set_as_default(const char *loc_key, fv_state s) {
     wchar_t w[FS_WPATH_MAX];
+    char u8[FS_PATH_MAX * 3];
     int wlen = 0;
-    bool has_loc = canon_key(loc_key, w, FS_WPATH_MAX, &wlen, NULL, 0);
+    bool has_loc = canon_key(loc_key, w, FS_WPATH_MAX, &wlen, u8, sizeof u8);
 
     lock_enter();
     g_persisted.zv = clamp_zv(s.zv);
     g_persisted.last_icon_v = clamp_icon_v(s.last_icon_v);
+    g_writer.dirty_def_view = true;
     if (!has_loc || !is_date_virtual_w(w)) {
         g_persisted.sort_key = clamp_sort_key(s.sort_key);
         g_persisted.sort_desc = s.sort_desc;
+        g_writer.dirty_def_sort = true;
     }
     g_active = g_persisted;
 
-    bool fold_changed = false;
     if (has_loc) {
-        int idx = find_exact_locked(w, wlen);
+        int idx = tab_find(&g_tab, w, wlen);
         if (idx >= 0) {
-            if (g_entries[idx].flags & FV_FLAG_VIEW) {
+            uint8_t vop = FV_OP_NONE, sop = FV_OP_NONE;
+            if (g_tab.entries[idx].flags & FV_FLAG_VIEW) {
                 float iz = 0, il = 0;
                 inherit_view_locked(w, wlen, false, &iz, &il);
-                if (near_f(g_entries[idx].zv, iz)) {
-                    g_entries[idx].flags &= ~(unsigned)FV_FLAG_VIEW;
-                    fold_changed = true;
+                if (near_f(g_tab.entries[idx].zv, iz)) {
+                    g_tab.entries[idx].flags &= ~(unsigned)FV_FLAG_VIEW;
+                    vop = FV_OP_CLEAR;
                 }
             }
-            if (g_entries[idx].flags & FV_FLAG_SORT) {
+            if (g_tab.entries[idx].flags & FV_FLAG_SORT) {
                 int ik = 0;
                 bool id = false;
                 inherit_sort_locked(w, wlen, false, &ik, &id);
-                if (g_entries[idx].sort_key == ik && g_entries[idx].sort_desc == id) {
-                    g_entries[idx].flags &= ~(unsigned)FV_FLAG_SORT;
-                    fold_changed = true;
+                if (g_tab.entries[idx].sort_key == ik && g_tab.entries[idx].sort_desc == id) {
+                    g_tab.entries[idx].flags &= ~(unsigned)FV_FLAG_SORT;
+                    sop = FV_OP_CLEAR;
                 }
             }
-            if (!g_entries[idx].flags) {
-                remove_at_locked(idx);
-                fold_changed = true;
+            if (!g_tab.entries[idx].flags) tab_remove_at(&g_tab, idx);
+            if (vop != FV_OP_NONE || sop != FV_OP_NONE) {
+                record_delta_locked(w, wlen, u8, vop, 0, 0, sop, 0, false, false);
+                g_writer.dirty_folders = true;
             }
         }
     }
-    queue_save_locked(true, fold_changed);
+    wake_writer_locked();
     lock_leave();
 }
 
 fv_resolved fv_reset(const char *loc_key) {
     wchar_t w[FS_WPATH_MAX];
+    char u8[FS_PATH_MAX * 3];
     int wlen = 0;
-    if (!canon_key(loc_key, w, FS_WPATH_MAX, &wlen, NULL, 0)) return fv_resolve(loc_key);
+    if (!canon_key(loc_key, w, FS_WPATH_MAX, &wlen, u8, sizeof u8)) return fv_resolve(loc_key);
     lock_enter();
-    int idx = find_exact_locked(w, wlen);
+    int idx = tab_find(&g_tab, w, wlen);
     if (idx >= 0) {
-        remove_at_locked(idx);
-        queue_save_locked(false, true);
+        tab_remove_at(&g_tab, idx);
+        record_delta_locked(w, wlen, u8, FV_OP_CLEAR, 0, 0, FV_OP_CLEAR, 0, false, false);
+        g_writer.dirty_folders = true;
+        wake_writer_locked();
     }
-    fv_resolved r = resolve_locked(w, wlen);
+    fv_resolved r = resolve_locked(w, wlen, false);
     lock_leave();
     return r;
 }
@@ -694,19 +940,29 @@ bool fv_take_save_error(void) { return InterlockedExchange(&g_writer.failed, 0) 
 
 int fv_entry_count(void) {
     lock_enter();
-    int n = g_count;
+    int n = g_tab.count;
     lock_leave();
     return n;
 }
 
 void fv_clear_all(void) {
+    lock_enter();
+    deltas_clear(&g_deltas);
+    g_writer.dirty_def_view = false;
+    g_writer.dirty_def_sort = false;
+    g_writer.dirty_sb = false;
+    g_writer.dirty_folders = false;
+    lock_leave();
     fv_flush();
     lock_enter();
-    clear_entries_locked();
+    tab_clear(&g_tab);
+    deltas_clear(&g_deltas);
     g_persisted = (fv_state){ (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
     g_active = g_persisted;
     g_sidebar_w = FV_SB_DEFAULT;
-    g_writer.dirty_view = false;
+    g_writer.dirty_def_view = false;
+    g_writer.dirty_def_sort = false;
+    g_writer.dirty_sb = false;
     g_writer.dirty_folders = false;
     InterlockedExchange(&g_writer.failed, 0);
     lock_leave();

@@ -138,6 +138,7 @@ float ui_list_row_y(int row) { return DETAILS_ROW_H * (float)row; }
 
 void ui_list_view(void) {
     cui_ctx *ui = A.ui;
+    unsigned nav = A.nav_gen;
     A.cols = 1; A.cell_h = DETAILS_ROW_H;
     colset cs;
     columns_for(&cs);
@@ -260,7 +261,7 @@ void ui_list_view(void) {
     }
     if (star_click >= 0) app_star_toggle_row(star_click);
     int nk = sort_key_of(cs.kind[sort.column < cs.n ? sort.column : 0]);
-    if (nk >= 0 && (nk != A.sort_key || sort.descending != A.sort_desc)) app_set_sort(nk, sort.descending);
+    if (A.nav_gen == nav && nk >= 0 && (nk != A.sort_key || sort.descending != A.sort_desc)) app_set_sort(nk, sort.descending);
 }
 
 /* Loading placeholders for Details: the frame and header of the real grid, then rows of 36 px with a square and a bar in the

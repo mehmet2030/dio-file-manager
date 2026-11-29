@@ -27,7 +27,7 @@
 
 enum { TK_ITEM, TK_SMALL, TK_FREE, TK_OTHER };
 
-typedef struct tnode { char *name; uint64_t size; uint8_t kind; bool dir; } tnode;   /* size: a file's; a folder's comes from the engine */
+typedef struct tnode { char *name; uint64_t size; uint8_t kind; bool dir; bool hidden; } tnode;   /* size: a file's; a folder's comes from the engine */
 typedef struct sub {
     char path[FS_PATH_MAX];
     fs_list *l;                 /* while it is read */
@@ -95,7 +95,7 @@ static void extract(sub *s) {
             if ((e->flags & FS_HIDDEN) && !A.show_hidden) continue;
             if (e->flags & FS_LINK) { s->rest_n++; continue; }
             if (e->flags & FS_DIR) {
-                if (nd < KEEP_DIRS) { top[KEEP_FILES + nd].name = _strdup(fs_name(l, i)); top[KEEP_FILES + nd].dir = true; top[KEEP_FILES + nd].kind = FS_KIND_FOLDER; nd++; }
+                if (nd < KEEP_DIRS) { top[KEEP_FILES + nd].name = _strdup(fs_name(l, i)); top[KEEP_FILES + nd].dir = true; top[KEEP_FILES + nd].kind = FS_KIND_FOLDER; top[KEEP_FILES + nd].hidden = (e->flags & FS_HIDDEN) != 0; nd++; }
                 else s->rest_n++;
                 continue;
             }
@@ -105,7 +105,7 @@ static void extract(sub *s) {
                 s->rest += top[nf - 1].size; s->rest_n++; free(top[nf - 1].name); nf--; at = nf;
             }
             while (at > 0 && top[at - 1].size < e->size) { top[at] = top[at - 1]; at--; }
-            top[at] = (tnode){ _strdup(fs_name(l, i)), e->size, e->kind, false };
+            top[at] = (tnode){ _strdup(fs_name(l, i)), e->size, e->kind, false, (e->flags & FS_HIDDEN) != 0 };
             nf++;
         }
         s->nodes = calloc((size_t)(nf + nd) + 1, sizeof *s->nodes);
@@ -350,7 +350,7 @@ static void hatch(cui_ctx *ui, cui_rect b) {
     cui_pop_clip(ui);
 }
 
-static void draw_nested(cui_ctx *ui, const titem *t, cui_rect ox, const sub *s) {
+static void draw_nested(cui_ctx *ui, const titem *t, cui_rect ox, const sub *s, bool parent_dim) {
     for (int i = 0; i < t->ncnt; i++) {
         const nrect *n = &NP[t->noff + i];
         cui_rect b = { ox.x + n->r.x + 0.5f, ox.y + n->r.y + 0.5f, n->r.w - 1, n->r.h - 1 };
@@ -364,9 +364,12 @@ static void draw_nested(cui_ctx *ui, const titem *t, cui_rect ox, const sub *s) 
             label(ui, b, nm, meta, 12.0f);
         } else {
             const tnode *nd = &s->nodes[n->node];
+            bool ndim = !parent_dim && nd->hidden;
+            if (ndim) ui_push_alpha(0.62f);
             cui_color base = nd->dir ? CUI_COLOR_ACCENT : ui_kind_color(nd->kind);
             cui_draw_rect(ui, b, CUI_CORNERS(3), tint(ui, base, nd->dir ? 0.30f : 0.40f));
             label(ui, b, nd->name, meta, 12.0f);
+            if (ndim) ui_pop_alpha();
         }
     }
 }
@@ -405,7 +408,7 @@ static void draw_item(cui_ctx *ui, const titem *t, cui_rect ox) {
     if (sel) cui_draw_rect_border(ui, b, CUI_CORNERS(6), fill, cui_color_of(ui, CUI_COLOR_ACCENT), 2.0f);
     else cui_draw_rect(ui, b, CUI_CORNERS(6), fill);
     if (t->sub >= 0) {
-        draw_nested(ui, t, ox, &S[t->sub]);
+        draw_nested(ui, t, ox, &S[t->sub], dim);
         label(ui, (cui_rect){ b.x, b.y, b.w, NEST_HEAD + 2 }, app_item_name(t->vis), NULL, 12.5f);
         if (b.w > 220) {   /* the meta on the right of the strip, when the name leaves room */
             float mw = ui_body_text_w(meta) * 12.0f / 14.0f + 16;

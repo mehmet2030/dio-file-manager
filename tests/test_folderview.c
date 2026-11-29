@@ -34,7 +34,47 @@ static void write_file(const wchar_t *path, const char *text) {
     if (f) { fwrite(text, 1, strlen(text), f); fclose(f); }
 }
 
-int main(void) {
+static int run_child_save(const char *ready_name, const char *go_name, const char *path, float zv, int sb_w) {
+    int sb = 0;
+    fv_load(&sb);
+    HANDLE ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, ready_name);
+    HANDLE go = OpenEventA(SYNCHRONIZE, FALSE, go_name);
+    if (!ready || !go) {
+        if (ready) CloseHandle(ready);
+        if (go) CloseHandle(go);
+        return 2;
+    }
+    SetEvent(ready);
+    DWORD w = WaitForSingleObject(go, 15000);
+    CloseHandle(ready);
+    CloseHandle(go);
+    if (w != WAIT_OBJECT_0) return 3;
+    fv_set_view(path, zv, zv >= 2.0f ? zv : 3.0f);
+    if (sb_w > 0) fv_set_sidebar_w(sb_w);
+    fv_flush();
+    return fv_take_save_error() ? 4 : 0;
+}
+
+static HANDLE spawn_child(const wchar_t *exe, const char *ready_name, const char *go_name, const char *path, const char *zv, int sb_w) {
+    wchar_t wready[128], wgo[128], wpath[256], wzv[32], cmd[1024];
+    MultiByteToWideChar(CP_UTF8, 0, ready_name, -1, wready, 128);
+    MultiByteToWideChar(CP_UTF8, 0, go_name, -1, wgo, 128);
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 256);
+    MultiByteToWideChar(CP_UTF8, 0, zv, -1, wzv, 32);
+    swprintf_s(cmd, 1024, L"\"%s\" --child-save %s %s \"%s\" %s %d", exe, wready, wgo, wpath, wzv, sb_w);
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return NULL;
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 7 && strcmp(argv[1], "--child-save") == 0)
+        return run_child_save(argv[2], argv[3], argv[4], (float)atof(argv[5]), atoi(argv[6]));
     wchar_t base[FS_PATH_MAX], appdata[FS_PATH_MAX], cfgdir[FS_PATH_MAX];
     MultiByteToWideChar(CP_UTF8, 0, DFM_TEST_WORK, -1, base, FS_PATH_MAX);
     CreateDirectoryW(base, NULL);
@@ -190,22 +230,77 @@ int main(void) {
     fv_set_view("C:\\Bad\tPath", 4.0f, 4.0f);
     CHECK(fv_entry_count() == cnt_before);
 
-    /* 9. LRU cap at 512 entries: adding 520 evicts oldest 8 and keeps newest 512 */
+    /* 9. LRU cap at 512 entries + read-side revisit preserves recently opened folder */
     fv_clear_all();
-    for (int i = 0; i < 520; i++) {
+    for (int i = 0; i < 512; i++) {
         char p[64];
         snprintf(p, sizeof p, "C:\\Cap\\f%04d", i);
         fv_set_view(p, 4.0f, 4.0f);
     }
+    fv_flush();
+    fv_load(&sb);
     CHECK(fv_entry_count() == 512);
-    CHECK(!fv_resolve("C:\\Cap\\f0000").own_view);
-    CHECK(!fv_resolve("C:\\Cap\\f0007").own_view);
-    CHECK(fv_resolve("C:\\Cap\\f0008").own_view);
-    CHECK(fv_resolve("C:\\Cap\\f0519").own_view);
+    /* Revisit f0000 so it moves to the most-recent end, then add f0512 -> f0001 must evict, f0000 must survive */
+    CHECK(fv_resolve("C:\\Cap\\f0000").own_view);
+    fv_set_view("C:\\Cap\\f0512", 4.5f, 4.5f);
+    fv_flush();
+    fv_load(&sb);
+    CHECK(fv_entry_count() == 512);
+    CHECK(fv_resolve("C:\\Cap\\f0000").own_view);
+    CHECK(!fv_resolve("C:\\Cap\\f0001").own_view);
+    CHECK(fv_resolve("C:\\Cap\\f0002").own_view);
+    CHECK(fv_resolve("C:\\Cap\\f0512").own_view);
+
+    /* 10. Two separate processes sharing empty APPDATA merge their writes without clobbering each other */
+    fv_clear_all();
+    DeleteFileW(vpath);
+    DeleteFileW(fpath);
+    wchar_t exe[FS_WPATH_MAX];
+    CHECK(GetModuleFileNameW(NULL, exe, FS_WPATH_MAX) > 0);
+    unsigned long pid = (unsigned long)GetCurrentProcessId();
+    char ra_name[64], ga_name[64], rb_name[64], gb_name[64];
+    snprintf(ra_name, sizeof ra_name, "Local\\dfm-fv-ra-%lu", pid);
+    snprintf(ga_name, sizeof ga_name, "Local\\dfm-fv-ga-%lu", pid);
+    snprintf(rb_name, sizeof rb_name, "Local\\dfm-fv-rb-%lu", pid);
+    snprintf(gb_name, sizeof gb_name, "Local\\dfm-fv-gb-%lu", pid);
+    HANDLE ra = CreateEventA(NULL, TRUE, FALSE, ra_name);
+    HANDLE ga = CreateEventA(NULL, TRUE, FALSE, ga_name);
+    HANDLE rb = CreateEventA(NULL, TRUE, FALSE, rb_name);
+    HANDLE gb = CreateEventA(NULL, TRUE, FALSE, gb_name);
+    CHECK(ra && ga && rb && gb);
+    HANDLE pa = spawn_child(exe, ra_name, ga_name, "C:\\ProcA\\Pictures", "4.0", 296);
+    HANDLE pb = spawn_child(exe, rb_name, gb_name, "C:\\ProcB\\Projects", "5.0", 0);
+    CHECK(pa != NULL && pb != NULL);
+    if (pa && pb) {
+        /* Both processes load empty APPDATA before either writes */
+        CHECK(WaitForSingleObject(ra, 15000) == WAIT_OBJECT_0);
+        CHECK(WaitForSingleObject(rb, 15000) == WAIT_OBJECT_0);
+        SetEvent(ga);
+        CHECK(WaitForSingleObject(pa, 15000) == WAIT_OBJECT_0);
+        DWORD eca = 1, ecb = 1;
+        GetExitCodeProcess(pa, &eca);
+        CHECK(eca == 0);
+        SetEvent(gb);
+        CHECK(WaitForSingleObject(pb, 15000) == WAIT_OBJECT_0);
+        GetExitCodeProcess(pb, &ecb);
+        CHECK(ecb == 0);
+        CloseHandle(pa);
+        CloseHandle(pb);
+    }
+    if (ra) CloseHandle(ra);
+    if (ga) CloseHandle(ga);
+    if (rb) CloseHandle(rb);
+    if (gb) CloseHandle(gb);
+    fv_load(&sb);
+    CHECK(sb == 296);
+    r = fv_resolve("C:\\ProcA\\Pictures");
+    CHECK(r.own_view && CLOSE_F(r.state.zv, 4.0f));
+    r = fv_resolve("C:\\ProcB\\Projects");
+    CHECK(r.own_view && CLOSE_F(r.state.zv, 5.0f));
     fv_flush();
 
     rm_tree(appdata);
     if (fails) { fprintf(stderr, "%d checks failed\n", fails); return 1; }
-    puts("PASS folderview: defaults, per-folder view/sort, inheritance, prefix bounds, Reset, Set as Default, Persian, CLI override, malformed lines, LRU cap");
+    puts("PASS folderview: defaults, per-folder view/sort, inheritance, prefix bounds, Reset, Set as Default, Persian, CLI override, malformed/NaN lines, LRU revisit, two-process merge");
     return 0;
 }
