@@ -814,14 +814,9 @@ time.sleep(600)
         assert len(got) == 1 and got[0].startswith('arrive-folder\t' + str(sandbox)), \
             f'The long folder did not arrive as a folder: {got!r}'   # the log is ANSI: its CJK letters are "?"
         assert off() == 0
-        real = base.subprocess.Popen
         base.EXE = APP_EXE
-        base.subprocess.Popen = lambda cmd, **kw: real([cmd[0], '--view', cmd[4], '--test-state', cmd[6], '--theme', cmd[8],
-                                                         '/select,' + str(sandbox / longname)], **kw)
-        try:
-            a = base.App('default-fm-long', sandbox, 'grid', 'light')
-        finally:
-            base.subprocess.Popen = real
+        # Let Explorer's /select request supply the folder instead of the driver's --path.
+        a = base.App('default-fm-long', sandbox, 'grid', 'light', extra=('--path', '', '/select,' + str(sandbox / longname)))
         try:
             a.until('The long file name was not selected', lambda: a.snap()['selected'] == 1, seconds=10)
         finally:
