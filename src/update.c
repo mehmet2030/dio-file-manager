@@ -334,7 +334,7 @@ static void recover(const wchar_t *app) {
 HANDLE update_lock_install(const wchar_t *app) {
     wchar_t name[64]; gate_name(app, L"", name);
     HANDLE h = CreateMutexW(NULL, FALSE, name); if (!h) return NULL;
-    DWORD r = WaitForSingleObject(h, 3000);
+    DWORD r = WaitForSingleObject(h, 12000);
     if (r != WAIT_OBJECT_0 && r != WAIT_ABANDONED) { CloseHandle(h); return NULL; }
     recover(app); return h;
 }

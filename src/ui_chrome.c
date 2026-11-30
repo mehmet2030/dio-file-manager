@@ -201,8 +201,8 @@ static void main_menu(const header_plan *hp) {
             cui_menu_end(ui);
         }
         dfm_menu.was_open = menu_open;
-        chrome_veil();
         ui_update_dot();
+        chrome_veil();
     }
 }
 

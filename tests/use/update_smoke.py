@@ -205,6 +205,7 @@ def readonly_guard():
 
 
 def swap_window_guard():
+    import psutil
     a = new_app('swap-window')
     held = base.EXE.with_suffix('.held')
     gate = None
@@ -223,7 +224,10 @@ def swap_window_guard():
         base.EXE.rename(held)
         renamed = True
         launcher = Path(os.environ['DFM_TEST_LOCAL']) / 'dio-file-manager-launcher.exe'
-        child = subprocess.Popen([str(launcher), '--test-state', str(a.base)], creationflags=subprocess.CREATE_NO_WINDOW)
+        requested = base.WORK / 'requested folder'
+        requested.mkdir()
+        launch_state = base.WORK / 'launcher-open'
+        child = subprocess.Popen([str(launcher), '--test-state', str(launch_state), '--path', str(requested)], creationflags=subprocess.CREATE_NO_WINDOW)
         base.U.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
         base.U.FindWindowW.restype = W.HWND
         title = 'DioFmResident' + ''.join(c if c.isalnum() else '_' for c in os.environ['DFM_TEST_REGROOT'] + r'\State')
@@ -234,17 +238,39 @@ def swap_window_guard():
             time.sleep(.02)
         assert resident, title
         base.U.PostMessageW(resident, 0x0312, 1, 0)
-        time.sleep(.3)
+        time.sleep(3.5)
         assert child.poll() is None, 'launcher did not wait on swap mutex'
         held.rename(base.EXE)
         renamed = False
         base.K.ReleaseMutex(gate)
         base.K.CloseHandle(gate)
         gate = None
-        child.wait(timeout=5)
-        time.sleep(.5)
+        assert child.wait(timeout=5) == 0
+        def opened_windows():
+            windows = []
+            def find(hwnd, _):
+                pid = W.DWORD()
+                base.U.GetWindowThreadProcessId(hwnd, C.byref(pid))
+                title = C.create_unicode_buffer(256)
+                base.U.GetWindowTextW(hwnd, title, 256)
+                if pid.value != a.proc.pid and title.value == 'Dio File Manager':
+                    try:
+                        if Path(psutil.Process(pid.value).exe()).resolve() == base.EXE.resolve():
+                            windows.append(hwnd)
+                    except (OSError, psutil.Error):
+                        pass
+                return True
+            base.U.EnumWindows(base.ENUM(find), 0)
+            return windows
+        a.until('launcher or hotkey request lost during swap', lambda: len(opened_windows()) == 2)
+        Path(str(launch_state) + '.request').touch()
+        for hwnd in opened_windows():
+            base.U.InvalidateRect(hwnd, None, False)
+        state = Path(str(launch_state) + '.json')
+        a.until('launcher did not open requested folder', lambda: state.exists() and Path(json.loads(state.read_text(encoding='utf-8'))['path']) == requested)
         default_command(a, 'status')
         log = Path(str(a.base) + '.resident').read_text(encoding='utf-8-sig')
+        assert 'hotkey-open' in log, log
         assert 'hotkey-gone' not in log and 'bridge-open' not in log
     finally:
         close_extra_windows(a)
@@ -254,6 +280,24 @@ def swap_window_guard():
             base.K.ReleaseMutex(gate)
             base.K.CloseHandle(gate)
         default_command(a, 'off')
+        a.close()
+
+
+def modal_mouse_guard():
+    a = new_app('modal-mouse')
+    try:
+        folder = Path(a.folder) / 'subfolder'
+        folder.mkdir()
+        a.path(folder)
+        until(a, 2)
+        open_surface(a)
+        a.msg(0x20C, 1 << 16, a.point(100, 100))  # WM_XBUTTONUP, XBUTTON1
+        assert a.snap()['update']['open']
+        a.key(27)
+        s = a.snap()
+        assert not s['update']['open']
+        assert Path(s['path']) == folder, 'mouse Back queued behind the update dialog'
+    finally:
         a.close()
 
 
@@ -487,7 +531,8 @@ def inside():
         active_copy_guard()
         readonly_guard()
         swap_window_guard()
-        results.append('active copy restart refusal, read-only staging refusal, resident and launcher swap-window protection')
+        modal_mouse_guard()
+        results.append('active copy restart refusal, read-only staging refusal, resident and launcher requests survive a 3.5s swap gate, modal mouse Back is dropped')
         for theme in ('light', 'dark'):
             a = new_app('offer-' + theme, theme=theme)
             try:

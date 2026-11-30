@@ -26,7 +26,7 @@ Each GUI holds a shared installation lease. Restart takes the path-hashed Local\
 new windows wait at the same gate. `act_safe_to_restart` covers file jobs, undo, Recent removal, conflict/delete dialogs,
 view dialogs, drag/drop and the Ghost rename worker, while excluding the completion ring's fade.
 A persistent installing dialog and the action/drop guards prevent new work during the swap.
-`defaultfm_quiesce` joins the launcher refresh before applying. Launcher and resident paths wait up to three seconds
+`defaultfm_quiesce` joins the launcher refresh before applying. Launcher and resident paths wait up to twelve seconds
 on the swap gate, then hold it across recovery, testing the app path and CreateProcess. They never disable registration while the gate is busy.
 
 The old GUI supervises the swap on its worker: self becomes .old-PID.exe, verified staging becomes self,

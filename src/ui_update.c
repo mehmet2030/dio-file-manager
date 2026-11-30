@@ -72,7 +72,7 @@ void ui_update_frame(void) {
         cui_column(ui, .width = CUI_FILL, .gap = 8) {
         if (S.preview) cui_text(ui, "Local update preview", .size = 12, .color = CUI_COLOR_TEXT_MUTED);
         if (S.state == UP_DOWNLOADING) {
-            char percent[64]; snprintf(percent, sizeof percent, "Downloading update \xC2\xB7 %lu%%", S.release.size ? S.done * 100 / S.release.size : 0);
+            char percent[64]; snprintf(percent, sizeof percent, "%lu%% downloaded", S.release.size ? S.done * 100 / S.release.size : 0);
             cui_text(ui, percent); cui_progress(ui, S.release.size ? (float)S.done / S.release.size : 0, .width = CUI_FILL);
         }
         cui_row(ui, .gap = 8) {

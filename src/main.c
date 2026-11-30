@@ -519,7 +519,7 @@ static void mouse_nav(void) {
 static void global_keys(void) {
     path_key = false;
     cui_ctx *ui = A.ui;
-    if (act_modal_open() || update_installing()) return;
+    if (act_modal_open() || update_installing()) { nav_n = 0; return; }
     mouse_nav();
     int mods = cui_key_mods(ui);
     /* CUI forgets the field that holds the keyboard when a frame begins and learns it again as the fields are
