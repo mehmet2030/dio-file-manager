@@ -34,12 +34,18 @@ U.SetWindowPos.argtypes = [W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W
 U.GetWindowTextW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
 U.GetDpiForWindow.argtypes = [W.HWND]
 U.IsWindow.argtypes = [W.HWND]
+U.IsIconic.argtypes = [W.HWND]
+U.IsIconic.restype = W.BOOL
 U.SendMessageTimeoutW.restype = C.c_ssize_t
 U.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 U.GetWindowRect.argtypes = [W.HWND, C.POINTER(W.RECT)]
 U.GetClientRect.argtypes = [W.HWND, C.POINTER(W.RECT)]
 U.InvalidateRect.argtypes = [W.HWND, C.c_void_p, W.BOOL]
 
+
+
+class FlapInterrupted(Exception):
+    pass
 
 
 class App:
@@ -74,8 +80,82 @@ class App:
         self.our_tid = K.GetCurrentThreadId()
         assert U.AttachThreadInput(self.our_tid, self.tid, True), C.get_last_error()
         self.mods = ()
+        self.flaps = 0
         self.keys(())
         self.wait_ready()
+
+    def is_minimized(self):
+        if U.IsIconic(self.hwnd):
+            return True
+        rc = W.RECT()
+        if not U.GetClientRect(self.hwnd, C.byref(rc)):
+            return False
+        return (rc.right - rc.left) <= 0 or (rc.bottom - rc.top) <= 0
+
+    def _raw_snap(self):
+        request = Path(str(self.base)+'.request')
+        request.touch()
+        U.InvalidateRect(self.hwnd, None, False)
+        deadline = time.monotonic() + 5
+        while request.exists() and time.monotonic() < deadline:
+            U.PostMessageW(self.hwnd, 0, 0, 0)
+            time.sleep(.03)
+        assert not request.exists(), 'No state dump'
+        s = json.loads(Path(str(self.base)+'.json').read_text(encoding='utf-8'))
+        png = Path(str(self.base)+'.png')
+        png_size = png.stat().st_size if png.exists() else 0
+        return s, png_size
+
+    def wait_unminimized(self, timeout=6.0, force_settle=False):
+        """Wait out transient OS WM_DISPLAYCHANGE minimization flaps without affecting intentional minimize or normal mid-slide snaps."""
+        minimized = self.is_minimized()
+        if not minimized and not force_settle:
+            return False
+        if minimized:
+            self.flaps += 1
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            while time.monotonic() < deadline:
+                assert self.proc.poll() is None, f'App exited during display flap (exit {self.proc.poll()})'
+                if not self.is_minimized():
+                    break
+                time.sleep(.03)
+            assert not self.is_minimized(), 'Window stayed minimized / 0x0'
+            # After a 0x0 restore, main.c animates sidebar_px from 0 back to sidebar_w over ~150 ms.
+            # Wait for that restore glide only when an OS flap actually occurred.
+            time.sleep(.05)
+            settle_end = min(deadline, time.monotonic() + 2.0)
+            re_minimized = False
+            while time.monotonic() < settle_end:
+                if self.is_minimized():
+                    self.flaps += 1
+                    re_minimized = True
+                    break
+                s, png_size = self._raw_snap()
+                vw, vh = s.get('vw', 0), s.get('vh', 0)
+                if vw > 0 and vh > 0 and png_size > 1000:
+                    wide = vw >= s.get('sidebar_w', 240) + 450
+                    if (s.get('docked') if wide else (s.get('docked') or s.get('narrow'))):
+                        return True
+                time.sleep(.03)
+            if not re_minimized:
+                return True
+        assert not self.is_minimized(), 'Window stayed minimized / 0x0'
+        return True
+
+    def retry_on_flap(self, fn, *, cleanup=None, attempts=3):
+        """Retry a multi-step UI interaction only when an OS WM_DISPLAYCHANGE minimization flap was actually observed."""
+        for attempt in range(attempts):
+            self.wait_unminimized()
+            flaps0 = self.flaps
+            try:
+                return fn(flaps0)
+            except (AssertionError, FlapInterrupted):
+                if self.flaps == flaps0 or attempt + 1 == attempts:
+                    raise
+                self.wait_unminimized()
+                if cleanup:
+                    cleanup()
 
     def header_icon(self, from_right):
         """Centre (x, y) in points of a header control on the right: 0 view options, 1 search (the view options button is wider: icon and chevron).
@@ -103,6 +183,7 @@ class App:
         self.mods = mods
 
     def key(self, key, mods=()):
+        self.wait_unminimized()
         self.keys(mods)
         self.msg(0x100, key, 1)
         time.sleep(.06)
@@ -116,6 +197,7 @@ class App:
         return int(x*dpi) | (int(y*dpi) << 16)
 
     def click(self, x, y, mods=()):
+        self.wait_unminimized()
         self.keys(mods)
         p = self.point(x, y)
         self.msg(0x200, 0, p)
@@ -127,6 +209,7 @@ class App:
         self.keys(())
 
     def rclick(self, x, y):
+        self.wait_unminimized()
         p = self.point(x, y)
         self.msg(0x200, 0, p)
         time.sleep(.05)
@@ -159,15 +242,16 @@ class App:
         self.click(x + 16 + (col+.5)*(w-32)/s['cols'], y + row*h + 40, mods)
 
     def snap(self, label=None):
-        request = Path(str(self.base)+'.request')
-        request.touch()
-        U.InvalidateRect(self.hwnd, None, False)
-        deadline = time.monotonic() + 5
-        while request.exists() and time.monotonic() < deadline:
-            U.PostMessageW(self.hwnd, 0, 0, 0)
-            time.sleep(.03)
-        assert not request.exists(), 'No state dump'
-        s = json.loads(Path(str(self.base)+'.json').read_text(encoding='utf-8'))
+        self.wait_unminimized()
+        s, png_size = self._raw_snap()
+        for _ in range(4):
+            if not self.is_minimized() and s.get('vw', 0) > 0 and s.get('vh', 0) > 0 and png_size > 1000:
+                break
+            self.flaps += 1
+            self.wait_unminimized(force_settle=True)
+            s, png_size = self._raw_snap()
+        assert s.get('vw', 0) > 0 and s.get('vh', 0) > 0 and png_size > 1000, (
+            f'Zero-size snapshot after flap recovery: vw={s.get("vw")} vh={s.get("vh")} png={png_size}')
         if label:
             import shutil
             for ext in ('.json', '.png'):

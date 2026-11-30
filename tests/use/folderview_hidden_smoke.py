@@ -17,21 +17,170 @@ WORK = base.WORK
 FINAL = WORK / 'final'
 
 
+EXPECTED_PNGS = (
+    'hidden-grid-dark.png',
+    'hidden-grid-selected-dark.png',
+    'hidden-grid-light.png',
+    'hidden-grid-selected-light.png',
+    'hidden-details-dark.png',
+    'hidden-details-light.png',
+    'popover-custom-dark.png',
+    'popover-custom-light.png',
+    'hidden-tree-dark.png',
+)
+
+
+FlapInterrupted = base.FlapInterrupted
+
+
 def rect_center(r):
     return r[0] + r[2] / 2, r[1] + r[3] / 2
 
 
+def run_on_flap(a, fn, *, cleanup=None, attempts=3):
+    return a.retry_on_flap(fn, cleanup=cleanup, attempts=attempts)
+
+
+def close_view_options(a):
+    def step(_):
+        if a.snap()['popups'] > 0:
+            a.key(27)
+        a.until('View options did not close', lambda: a.snap()['popups'] == 0)
+    run_on_flap(a, step)
+
+
+def inspect_view_options(a, check_fn, save_dest=None):
+    def step(flaps0):
+        a.click(*a.header_icon(0))
+        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
+        if save_dest:
+            time.sleep(.2)
+        s = a.snap()
+        if a.flaps != flaps0:
+            raise FlapInterrupted()
+        check_fn(s)
+        if save_dest:
+            save_png(a, save_dest, snap_state=s)
+        return s
+    s = run_on_flap(a, step, cleanup=lambda: close_view_options(a))
+    close_view_options(a)
+    return s
+
+
+def pick_view_option(a, downs, what, cond):
+    def step(flaps0):
+        a.click(*a.header_icon(0))
+        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
+        if a.flaps != flaps0:
+            raise FlapInterrupted()
+        for _ in range(downs):
+            if a.is_minimized() or a.flaps != flaps0:
+                a.wait_unminimized()
+                raise FlapInterrupted()
+            a.key(40)
+        if a.is_minimized() or a.flaps != flaps0:
+            a.wait_unminimized()
+            raise FlapInterrupted()
+        a.key(13)
+        a.until(what, cond)
+    run_on_flap(a, step, cleanup=lambda: close_view_options(a))
+
+
+def click_view_button(a, btn_key, min_w, what, cond):
+    def step(flaps0):
+        a.click(*a.header_icon(0))
+        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
+        s = a.snap()
+        if a.flaps != flaps0:
+            raise FlapInterrupted()
+        btn = s[btn_key]
+        assert btn[2] > min_w, f'No {btn_key} button: {btn}'
+        a.click(*rect_center(btn))
+        a.until(what, cond)
+    run_on_flap(a, step, cleanup=lambda: close_view_options(a))
+    close_view_options(a)
+
+
+def set_hidden(a, want, what):
+    def step(_):
+        if a.snap()['hidden'] != want:
+            a.key(72, (17,))   # Ctrl+H
+        a.until(what, lambda: a.snap()['hidden'] == want)
+    run_on_flap(a, step)
+
+
+def save_png(a, dest, snap_state=None):
+    from PIL import Image
+    s = a.snap() if snap_state is None else snap_state
+    shutil.copyfile(str(a.base) + '.png', dest)
+    size = dest.stat().st_size
+    assert size > 1000, f'Saved PNG too small ({size} B): {dest.name}'
+    with Image.open(dest) as im:
+        assert im.width > 0 and im.height > 0, f'Zero-dimension PNG ({im.size}): {dest.name}'
+    return s
+
+
 def navigate_via_ctrl_l(a, target_path):
-    a.key(76, (17,))   # Ctrl+L
-    a.until('Path bar did not focus', lambda: a.snap()['typing'])
-    a.key(65, (17,))   # Ctrl+A
-    for ch in str(target_path):
-        a.msg(0x102, ord(ch))
-        time.sleep(.004)
-    a.key(13)   # Enter
-    a.until(f'Did not navigate to {target_path}', lambda: a.snap()['path'].lower() == str(target_path).lower() and a.snap()['state'] == 1)
-    time.sleep(.15)
-    return a.snap()
+    def step(flaps0):
+        a.key(76, (17,))   # Ctrl+L
+        a.until('Path bar did not focus', lambda: a.snap()['typing'])
+        if a.flaps != flaps0:
+            raise FlapInterrupted()
+        a.key(65, (17,))   # Ctrl+A
+        for ch in str(target_path):
+            if a.is_minimized():
+                a.wait_unminimized()
+                raise FlapInterrupted()
+            a.msg(0x102, ord(ch))
+            time.sleep(.004)
+        if a.flaps != flaps0:
+            raise FlapInterrupted()
+        a.key(13)   # Enter
+        a.until(f'Did not navigate to {target_path}',
+                lambda: (s := a.snap())['path'].lower() == str(target_path).lower() and s['state'] == 1)
+        time.sleep(.15)
+        return a.snap()
+
+    def clean():
+        if a.snap()['typing']:
+            a.key(27)
+            a.until('Path bar did not close', lambda: not a.snap()['typing'])
+
+    return run_on_flap(a, step, cleanup=clean)
+
+
+def run_search(a, query, what, cond):
+    def step(flaps0):
+        a.key(70, (17,))   # Ctrl+F
+        a.until('Search box did not open', lambda: a.snap()['search'] == 1 and a.snap()['typing'])
+        if a.flaps != flaps0:
+            raise FlapInterrupted()
+        for ch in query:
+            if a.is_minimized():
+                a.wait_unminimized()
+                raise FlapInterrupted()
+            a.msg(0x102, ord(ch))
+            time.sleep(.01)
+        if a.flaps != flaps0:
+            raise FlapInterrupted()
+        a.until(what, cond, 8)
+        return a.snap()
+
+    def clean():
+        s = a.snap()
+        if s['search'] or s['searching'] or s['typing']:
+            a.key(27)
+            a.until('Search did not close', lambda: not a.snap()['search'] and not a.snap()['searching'])
+
+    return run_on_flap(a, step, cleanup=clean)
+
+
+def close_search(a):
+    def step(_):
+        if a.snap()['search'] or a.snap()['searching']:
+            a.key(27)
+        a.until('Search did not close', lambda: not a.snap()['search'] and not a.snap()['searching'])
+    run_on_flap(a, step)
 
 
 def mean_bg_distance(image, box, bg):
@@ -80,11 +229,14 @@ def inside():
         try:
             a = base.App(name, folder, view, theme, extra=extra)
             fn(a)
-            results.append(dict(check=name, result='passed'))
+            results.append(dict(check=name, result='passed', flaps=a.flaps))
         except Exception as e:
             if a and a.proc.poll() is None:
-                a.snap(name + '-failed')
-            results.append(dict(check=name, result='FAILED', reason=str(e)))
+                try:
+                    a.snap(name + '-failed')
+                except Exception:
+                    pass
+            results.append(dict(check=name, result='FAILED', reason=str(e), flaps=a.flaps if a else 0))
         finally:
             if a:
                 a.close()
@@ -94,12 +246,11 @@ def inside():
         vs.set_stop(a, 4)   # Large icons (96 px)
         s0 = a.snap()
         assert '.git' not in s0['names'] and 'HiddenWinFolder' not in s0['names'] and '.env' not in s0['names'], s0['names']
-        a.key(72, (17,))   # Ctrl+H -> show hidden
-        a.until('Hidden items did not appear', lambda: a.snap()['hidden'] == 1 and '.git' in a.snap()['names'] and '.hidden-photo.png' in a.snap()['names'])
+        set_hidden(a, 1, 'Hidden items did not turn on')
+        a.until('Hidden items did not appear', lambda: (s := a.snap())['hidden'] == 1 and '.git' in s['names'] and '.hidden-photo.png' in s['names'])
         time.sleep(.6)   # allow thumbnails to decode
-        s = a.snap()
-        shutil.copyfile(str(a.base) + '.png', FINAL / f'hidden-grid-{a.theme}.png')
-        img = Image.open(str(a.base) + '.png')
+        s = save_png(a, FINAL / f'hidden-grid-{a.theme}.png')
+        img = Image.open(str(FINAL / f'hidden-grid-{a.theme}.png'))
         img.load()
         bg = img.convert('RGB').getpixel((int(s['row'][0] + 6), int(s['row'][1] + 6)))
 
@@ -126,19 +277,19 @@ def inside():
 
         # Select hidden item and capture screenshot so selected pill contrast is visible too
         env_idx = names.index('.env')
-        a.click(*vs.cell_xy(a, env_idx))
-        a.until('Hidden file not selected', lambda: a.snap()['selection'] == ['.env'])
-        a.snap()
-        shutil.copyfile(str(a.base) + '.png', FINAL / f'hidden-grid-selected-{a.theme}.png')
+        def select_env(_):
+            a.click(*vs.cell_xy(a, env_idx))
+            a.until('Hidden file not selected', lambda: a.snap()['selection'] == ['.env'])
+        run_on_flap(a, select_env)
+        save_png(a, FINAL / f'hidden-grid-selected-{a.theme}.png')
 
     def check_hidden_details(a):
         vs.set_stop(a, 0)   # Details
-        a.key(72, (17,))    # Ctrl+H
-        a.until('Hidden items did not appear in Details', lambda: a.snap()['hidden'] == 1 and '.env' in a.snap()['names'])
+        set_hidden(a, 1, 'Hidden items did not turn on in Details')
+        a.until('Hidden items did not appear in Details', lambda: (s := a.snap())['hidden'] == 1 and '.env' in s['names'])
         time.sleep(.2)
-        s = a.snap()
-        shutil.copyfile(str(a.base) + '.png', FINAL / f'hidden-details-{a.theme}.png')
-        img = Image.open(str(a.base) + '.png')
+        s = save_png(a, FINAL / f'hidden-details-{a.theme}.png')
+        img = Image.open(str(FINAL / f'hidden-details-{a.theme}.png'))
         img.load()
         names = s['names']
         bg = img.convert('RGB').getpixel((int(s['row'][0] + 6), int(s['row'][1] + 18)))
@@ -157,22 +308,17 @@ def inside():
         assert d_hid_txt < d_norm_txt * 0.80, f'Details hidden file not dimmed ({a.theme}): {d_hid_txt:.1f} vs {d_norm_txt:.1f}'
 
         # Search consistency: hidden dotfile hidden when Ctrl+H off, found when Ctrl+H on
-        a.key(72, (17,))   # hide again
-        a.until('Hidden not turned off', lambda: a.snap()['hidden'] == 0)
-        a.key(70, (17,))   # Ctrl+F
-        for ch in 'env':
-            a.msg(0x102, ord(ch)); time.sleep(.01)
-        time.sleep(.6)
-        assert '.env' not in a.snap()['names'], f'Dotfile leaked into search while hidden off: {a.snap()["names"]}'
-        a.key(27)
-        a.until('Search did not close', lambda: not a.snap()['searching'])
-        a.key(72, (17,))   # show hidden
-        a.until('Hidden not turned on', lambda: a.snap()['hidden'] == 1)
-        a.key(70, (17,))
-        for ch in 'env':
-            a.msg(0x102, ord(ch)); time.sleep(.01)
-        a.until('Dotfile not found in search while hidden on', lambda: '.env' in a.snap()['names'])
-        a.key(27)
+        set_hidden(a, 0, 'Hidden not turned off')
+        run_search(a, 'env', 'Search did not run while hidden off',
+                   lambda: (s := a.snap())['searching'] and s['query'] == 'env' and s['state'] != 0)
+        time.sleep(.3)
+        s_off = a.snap()
+        assert s_off['searching'] and '.env' not in s_off['names'], f'Dotfile leaked into search while hidden off: {s_off["names"]}'
+        close_search(a)
+        set_hidden(a, 1, 'Hidden not turned on')
+        run_search(a, 'env', 'Dotfile not found in search while hidden on',
+                   lambda: (s := a.snap())['searching'] and s['query'] == 'env' and '.env' in s['names'])
+        close_search(a)
 
     def check_folder_views(a):
         pics = WORK / 'fv' / 'Pictures'
@@ -187,50 +333,32 @@ def inside():
         assert s['zoom'] == 3 and s['sort_key'] == 0 and s['sort_desc'] == 0, s
         assert s['view_own'] == 0 and s['view_diff_default'] == 0, s
         # Open View Options on default folder -> neither Set as Default nor Reset shows
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        s = a.snap()
-        assert s['view_default_btn'][2] == 0 and s['view_reset_btn'][2] == 0, s
-        a.key(27)
-        a.until('View options did not close', lambda: a.snap()['popups'] == 0)
+        def assert_no_buttons(sv):
+            assert sv['view_default_btn'][2] == 0 and sv['view_reset_btn'][2] == 0, sv
+        inspect_view_options(a, assert_no_buttons)
 
         # 2. Set Pictures to Large icons (stop 4) -> own=1, diff=1, both buttons visible
         vs.set_stop(a, 4)
         s = a.snap()
         assert s['zoom'] == 4 and s['view_own'] == 1 and s['view_diff_default'] == 1, s
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        time.sleep(.2)
-        s = a.snap()
-        assert s['view_default_btn'][2] > 40 and s['view_reset_btn'][2] > 30, s
-        shutil.copyfile(str(a.base) + '.png', FINAL / f'popover-custom-{a.theme}.png')
-        a.key(27)
-        a.until('View options did not close', lambda: a.snap()['popups'] == 0)
+        def assert_both_buttons(sv):
+            assert sv['view_default_btn'][2] > 40 and sv['view_reset_btn'][2] > 30, sv
+        inspect_view_options(a, assert_both_buttons, save_dest=FINAL / f'popover-custom-{a.theme}.png')
 
         # 3. Subfolder Pictures\Vacation inherits Large icons (own=0, diff=1)
         s = navigate_via_ctrl_l(a, vac)
         assert s['zoom'] == 4 and s['view_own'] == 0 and s['view_diff_default'] == 1, s
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        s = a.snap()
-        assert s['view_default_btn'][2] > 40 and s['view_reset_btn'][2] == 0, f'Inherited folder should show Set as Default only: {s}'
-        a.key(27)
-        a.until('View options did not close', lambda: a.snap()['popups'] == 0)
+        def assert_default_only(sv):
+            assert sv['view_default_btn'][2] > 40 and sv['view_reset_btn'][2] == 0, f'Inherited folder should show Set as Default only: {sv}'
+        inspect_view_options(a, assert_default_only)
 
         # 4. Projects is unaffected (still default Medium = 3); switch Projects to Details (Ctrl+2) + Sort by Size descending
         s = navigate_via_ctrl_l(a, proj)
         assert s['zoom'] == 3 and s['view_own'] == 0 and s['view_diff_default'] == 0, s
-        a.key(50, (17,))   # Ctrl+2 -> Details
-        a.until('Projects did not switch to Details', lambda: a.snap()['zoom'] == 0 and a.snap()['view'] == 1)
-        # Click Size header via View Options menu (or sort via View Options arrow keys: Down to Size)
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        a.key(40); a.key(40); a.key(13)   # Name -> Size -> Enter (closes menu)
-        a.until('Sort did not change to Size', lambda: a.snap()['sort_key'] == 1 and a.snap()['popups'] == 0)
-        a.click(*a.header_icon(0))
-        a.until('View options did not reopen', lambda: a.snap()['popups'] >= 1)
-        a.key(40); a.key(40); a.key(40); a.key(40); a.key(40); a.key(13)   # Name -> Size -> Modified -> Type -> Reversed Order -> Enter
-        a.until('Sort did not reverse', lambda: a.snap()['sort_desc'] == 1 and a.snap()['popups'] == 0)
+        run_on_flap(a, lambda _: (a.key(50, (17,)), a.until('Projects did not switch to Details', lambda: a.snap()['zoom'] == 0 and a.snap()['view'] == 1)))
+        # Sort by Size descending via View Options menu
+        pick_view_option(a, 2, 'Sort did not change to Size', lambda: a.snap()['sort_key'] == 1 and a.snap()['popups'] == 0)
+        pick_view_option(a, 5, 'Sort did not reverse', lambda: a.snap()['sort_desc'] == 1 and a.snap()['popups'] == 0)
 
         # 5. Projects\App\src inherits Details + Size descending
         s = navigate_via_ctrl_l(a, src)
@@ -240,14 +368,8 @@ def inside():
         s = navigate_via_ctrl_l(a, tex)
         assert s['zoom'] == 0, s
         vs.set_stop(a, 5)
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        a.key(40); a.key(13)   # Name (closes menu)
-        a.until('Textures sort did not switch to Name', lambda: a.snap()['sort_key'] == 0 and a.snap()['popups'] == 0)
-        a.click(*a.header_icon(0))
-        a.until('View options did not reopen', lambda: a.snap()['popups'] >= 1)
-        a.key(40); a.key(40); a.key(40); a.key(40); a.key(40); a.key(13)   # Reversed Order (off)
-        a.until('Textures sort did not unreverse', lambda: a.snap()['sort_desc'] == 0 and a.snap()['popups'] == 0)
+        pick_view_option(a, 1, 'Textures sort did not switch to Name', lambda: a.snap()['sort_key'] == 0 and a.snap()['popups'] == 0)
+        pick_view_option(a, 5, 'Textures sort did not unreverse', lambda: a.snap()['sort_desc'] == 0 and a.snap()['popups'] == 0)
 
         # Back to src -> Details + Size desc; to Pictures -> Large + Name asc
         s = navigate_via_ctrl_l(a, src)
@@ -265,27 +387,18 @@ def inside():
         assert s['zoom'] == 5 and s['sort_key'] == 0 and s['sort_desc'] == 0 and s['view_own'] == 1, s
 
         # 8. Click Reset on Textures -> falls back to Projects' Details + Size desc
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        rb = a.snap()['view_reset_btn']
-        assert rb[2] > 30, f'No Reset button on overridden folder: {rb}'
-        a.click(*rect_center(rb))
-        a.until('Reset did not restore inherited view/sort',
-                lambda: a.snap()['zoom'] == 0 and a.snap()['sort_key'] == 1 and a.snap()['sort_desc'] == 1 and a.snap()['view_own'] == 0)
-        a.key(27)
-        a.until('View options did not close', lambda: a.snap()['popups'] == 0)
+        click_view_button(
+            a, 'view_reset_btn', 30, 'Reset did not restore inherited view/sort',
+            lambda: (sv := a.snap())['zoom'] == 0 and sv['sort_key'] == 1 and sv['sort_desc'] == 1 and sv['view_own'] == 0,
+        )
 
         # 9. Click Set as Default on Projects (Details + Size desc) -> Other gets Details + Size desc, Pictures keeps Large + Name asc
         s = navigate_via_ctrl_l(a, proj)
         assert s['zoom'] == 0 and s['sort_key'] == 1 and s['sort_desc'] == 1 and s['view_diff_default'] == 1, s
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        db = a.snap()['view_default_btn']
-        assert db[2] > 40, f'No Set as Default button: {db}'
-        a.click(*rect_center(db))
-        a.until('Set as Default did not clear diff/own', lambda: a.snap()['view_diff_default'] == 0 and a.snap()['view_own'] == 0)
-        a.key(27)
-        a.until('View options did not close', lambda: a.snap()['popups'] == 0)
+        click_view_button(
+            a, 'view_default_btn', 40, 'Set as Default did not clear diff/own',
+            lambda: (sv := a.snap())['view_diff_default'] == 0 and sv['view_own'] == 0,
+        )
 
         s = navigate_via_ctrl_l(a, other)
         assert s['zoom'] == 0 and s['sort_key'] == 1 and s['sort_desc'] == 1 and s['view_own'] == 0, s
@@ -303,41 +416,32 @@ def inside():
         dc_child = dc_parent / 'DcChild'
         # Customize parent first (Details + Name asc), then child (Large + Modified desc) so child saves its own sort override
         s = navigate_via_ctrl_l(a, dc_parent)
-        a.key(50, (17,))   # Ctrl+2 -> Details
-        a.until('DcParent not Details', lambda: a.snap()['zoom'] == 0 and a.snap()['view'] == 1)
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        a.key(40); a.key(13)   # Name
-        a.until('DcParent sort not Name', lambda: a.snap()['sort_key'] == 0 and a.snap()['popups'] == 0)
+        run_on_flap(a, lambda _: (a.key(50, (17,)), a.until('DcParent not Details', lambda: a.snap()['zoom'] == 0 and a.snap()['view'] == 1)))
+        pick_view_option(a, 1, 'DcParent sort not Name', lambda: a.snap()['sort_key'] == 0 and a.snap()['popups'] == 0)
         if a.snap()['sort_desc'] != 0:
-            a.click(*a.header_icon(0))
-            a.until('View options did not reopen', lambda: a.snap()['popups'] >= 1)
-            a.key(40); a.key(40); a.key(40); a.key(40); a.key(40); a.key(13)
+            pick_view_option(a, 5, 'DcParent sort not ascending', lambda: a.snap()['sort_desc'] == 0 and a.snap()['popups'] == 0)
         a.until('DcParent sort not Name asc', lambda: a.snap()['sort_key'] == 0 and a.snap()['sort_desc'] == 0)
 
         s = navigate_via_ctrl_l(a, dc_child)
         vs.set_stop(a, 4)
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        a.key(40); a.key(40); a.key(40); a.key(13)   # Modified
-        a.until('DcChild sort not Modified', lambda: a.snap()['sort_key'] == 2 and a.snap()['popups'] == 0)
+        pick_view_option(a, 3, 'DcChild sort not Modified', lambda: a.snap()['sort_key'] == 2 and a.snap()['popups'] == 0)
         if a.snap()['sort_desc'] != 1:
-            a.click(*a.header_icon(0))
-            a.until('View options did not reopen', lambda: a.snap()['popups'] >= 1)
-            a.key(40); a.key(40); a.key(40); a.key(40); a.key(40); a.key(13)
+            pick_view_option(a, 5, 'DcChild sort not descending', lambda: a.snap()['sort_desc'] == 1 and a.snap()['popups'] == 0)
         a.until('DcChild sort not Modified desc', lambda: a.snap()['sort_key'] == 2 and a.snap()['sort_desc'] == 1)
 
         s = navigate_via_ctrl_l(a, dc_parent)
         assert s['zoom'] == 0 and s['sort_key'] == 0 and s['sort_desc'] == 0, s
 
         # Double-click DcChild row (row 0) in Details view
-        row = a.snap()['row']
-        rx, ry = row[0] + 60, row[1] + 18
-        a.click(rx, ry)
-        time.sleep(.08)
-        a.click(rx, ry)
-        a.until('Double-click did not open DcChild',
-                lambda: a.snap()['path'].lower() == str(dc_child).lower() and a.snap()['state'] == 1)
+        def dblclick_child(_):
+            row = a.snap()['row']
+            rx, ry = row[0] + 60, row[1] + 18
+            a.click(rx, ry)
+            time.sleep(.08)
+            a.click(rx, ry)
+            a.until('Double-click did not open DcChild',
+                    lambda: (sv := a.snap())['path'].lower() == str(dc_child).lower() and sv['state'] == 1)
+        run_on_flap(a, dblclick_child)
         time.sleep(.2)
         s = a.snap()
         assert s['zoom'] == 4 and s['sort_key'] == 2 and s['sort_desc'] == 1, f'Double-click from Details clobbered destination sort: {s}'
@@ -347,7 +451,7 @@ def inside():
         assert s['zoom'] == 4 and s['sort_key'] == 2 and s['sort_desc'] == 1, f'DcChild saved sort was lost after double-click: {s}'
 
     def check_hidden_tree(a):
-        a.key(72, (17,))   # Ctrl+H -> show hidden
+        set_hidden(a, 1, 'Hidden items did not turn on in Disk Tree')
         def settled():
             s = a.snap()
             t = s['tree']
@@ -359,9 +463,8 @@ def inside():
             return False
         a.until('Disk Tree nested hidden items did not settle', settled, 15)
         time.sleep(.25)
-        s = a.snap()
-        shutil.copyfile(str(a.base) + '.png', FINAL / 'hidden-tree-dark.png')
-        img = Image.open(str(a.base) + '.png')
+        s = save_png(a, FINAL / 'hidden-tree-dark.png')
+        img = Image.open(str(FINAL / 'hidden-tree-dark.png'))
         img.load()
         t = s['tree']
         bg = img.convert('RGB').getpixel((int(t['ox'] + 2), int(t['oy'] + 2)))
@@ -387,13 +490,9 @@ def inside():
 
     def check_popover_light(a):
         vs.set_stop(a, 4)
-        a.click(*a.header_icon(0))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
-        time.sleep(.2)
-        s = a.snap()
-        assert s['view_default_btn'][2] > 40 and s['view_reset_btn'][2] > 30, s
-        shutil.copyfile(str(a.base) + '.png', FINAL / 'popover-custom-light.png')
-        a.key(27)
+        def assert_both_buttons(sv):
+            assert sv['view_default_btn'][2] > 40 and sv['view_reset_btn'][2] > 30, sv
+        inspect_view_options(a, assert_both_buttons, save_dest=FINAL / 'popover-custom-light.png')
 
     clear_settings()
     check('1-hidden-grid-dark', WORK / 'hidden', check_hidden_grid, view='grid', theme='dark')
@@ -409,6 +508,25 @@ def inside():
     check('6-popover-light', WORK / 'fv' / 'Pictures', check_popover_light, view='saved', theme='light')
     clear_settings()
     check('7-hidden-tree-dark', WORK / 'tree_hid', check_hidden_tree, view='tree', theme='dark')
+
+    # Verify every saved screenshot in FINAL is valid and non-empty (> 1000 B, non-zero dimensions)
+    saved_pngs = sorted(FINAL.glob('*.png'))
+    png_errors = []
+    if not os.environ.get('USE_ONLY'):
+        for name in EXPECTED_PNGS:
+            if not (FINAL / name).exists():
+                png_errors.append(f'Missing {name}')
+    for p in saved_pngs:
+        sz = p.stat().st_size
+        if sz <= 1000:
+            png_errors.append(f'{p.name}: too small ({sz} B)')
+            continue
+        with Image.open(p) as im:
+            if im.width <= 0 or im.height <= 0:
+                png_errors.append(f'{p.name}: zero size ({im.size})')
+    if png_errors:
+        results.append(dict(check='final-pngs', result='FAILED', reason='; '.join(png_errors)))
+        print(json.dumps(results[-1]), flush=True)
 
     (WORK / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
     return int(any(r['result'] != 'passed' for r in results))

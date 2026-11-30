@@ -20,6 +20,7 @@ NAMES = ('details', 'list', 'small', 'medium', 'large', 'extra-large')
 
 
 def wheel(a, delta, ctrl=False):
+    a.wait_unminimized()
     a.keys((17,) if ctrl else ())
     a.msg(0x200, 0, a.point(700, 400))
     elapsed = a.msg(0x20A, ((delta & 0xffff) << 16) | (8 if ctrl else 0))
@@ -28,27 +29,49 @@ def wheel(a, delta, ctrl=False):
 
 
 def set_stop(a, stop):
-    a.click(*a.header_icon(0))
-    s = a.snap()
-    x, y, w, h = s['slider']
-    assert w > 100 and h > 0, f'No slider track: {s["slider"]}'
-    # Drag from the current thumb to the requested stop, including the end stops.
-    x0 = x + 9 + (w - 18) * s['zv'] / 5
-    x1 = x + 9 + (w - 18) * stop / 5
-    a.msg(0x200, 0, a.point(x0, y + h / 2))
-    time.sleep(.04)
-    a.msg(0x201, 1, a.point(x0, y + h / 2))
-    time.sleep(.05)
-    for n in range(1, 7):
-        a.msg(0x200, 1, a.point(x0 + (x1-x0)*n/6, y+h/2))
-        time.sleep(.025)
-    a.msg(0x202, 0, a.point(x1, y+h/2))
-    time.sleep(.2)
-    s = a.snap()
-    assert s['zoom'] == stop and abs(s['zv'] - stop) < .1, f'Drag to {stop}: {s["zoom"]} at {s["zv"]}'
-    a.key(27)
-    time.sleep(.2)
-    return a.snap()
+    for attempt in range(3):
+        a.wait_unminimized()
+        if attempt > 0 and a.snap()['popups'] > 0:
+            a.key(27)
+            a.until('View options did not close before retry', lambda: a.snap()['popups'] == 0, 2)
+        flaps0 = a.flaps
+        try:
+            a.click(*a.header_icon(0))
+            a.until('View options did not open', lambda: a.snap()['popups'] >= 1, 2)
+            s = a.snap()
+            if a.flaps != flaps0:
+                raise AssertionError('Display flap while opening view options')
+            x, y, w, h = s['slider']
+            assert w > 100 and h > 0, f'No slider track: {s["slider"]}'
+            # Drag from the current thumb to the requested stop, including the end stops.
+            x0 = x + 9 + (w - 18) * s['zv'] / 5
+            x1 = x + 9 + (w - 18) * stop / 5
+            a.msg(0x200, 0, a.point(x0, y + h / 2))
+            time.sleep(.04)
+            a.msg(0x201, 1, a.point(x0, y + h / 2))
+            time.sleep(.05)
+            for n in range(1, 7):
+                if a.is_minimized():
+                    a.msg(0x202, 0, a.point(x0, y + h / 2))
+                    a.wait_unminimized()
+                    raise AssertionError('Display flap during slider drag')
+                a.msg(0x200, 1, a.point(x0 + (x1-x0)*n/6, y+h/2))
+                time.sleep(.025)
+            a.msg(0x202, 0, a.point(x1, y+h/2))
+            time.sleep(.2)
+            s = a.snap()
+            assert s['zoom'] == stop and abs(s['zv'] - stop) < .1, f'Drag to {stop}: {s["zoom"]} at {s["zv"]}'
+            a.key(27)
+            time.sleep(.2)
+            s = a.snap()
+            if s['popups'] > 0 and a.flaps != flaps0:
+                a.key(27)
+                a.until('View options did not close', lambda: a.snap()['popups'] == 0, 2)
+                s = a.snap()
+            return s
+        except AssertionError:
+            if a.flaps == flaps0 or attempt == 2:
+                raise
 
 
 def cell_xy(a, index):
@@ -134,14 +157,24 @@ def inside():
                 assert abs(s['icon_px'] - icon) < .05, f'Icon {s["icon_px"]} px at {s["zv"]}, expected {icon:.2f} in {name}'
                 assert abs(s['row'][3] - row) < .1, f'Row height {s["row"][3]} at {s["zv"]}, expected {row:.2f} in {name}'
             picture(a, 'light-'+name)
-            x,y = cell_xy(a, 0)
-            a.click(x,y)
-            assert a.snap()['selection'] == ['A'], f'Click in {name}'
-            time.sleep(.5)
-            a.click(x,y); a.click(x,y)
-            a.until(f'Open in {name}', lambda: a.snap()['path'] == str(WORK/'views'/'A'))
-            a.key(37, (18,))
-            assert a.wait_ready()['path'] == str(WORK/'views')
+            def open_a(flaps0):
+                x, y = cell_xy(a, 0)
+                a.click(x, y)
+                assert a.snap()['selection'] == ['A'], f'Click in {name}'
+                if a.flaps != flaps0:
+                    raise base.FlapInterrupted()
+                time.sleep(.5)
+                if a.is_minimized() or a.flaps != flaps0:
+                    a.wait_unminimized()
+                    raise base.FlapInterrupted()
+                a.click(x, y); a.click(x, y)
+                a.until(f'Open in {name}', lambda: a.snap()['path'] == str(WORK/'views'/'A'))
+            a.retry_on_flap(open_a)
+            def back_to_views(_):
+                if a.snap()['path'] != str(WORK/'views'):
+                    a.key(37, (18,))
+                assert a.wait_ready()['path'] == str(WORK/'views')
+            a.retry_on_flap(back_to_views)
         a.click(*a.header_icon(0))
         picture(a, 'popover')
         a.key(27)
@@ -209,14 +242,27 @@ def inside():
         a.key(107,(17,)); a.until('Keypad plus', lambda: abs(a.snap()['zv'] - 4) < .001)
         a.key(109,(17,)); a.until('Keypad minus', lambda: abs(a.snap()['zv'] - 3) < .001)
         set_stop(a, 4)
-        a.click(*a.header_icon(0)); a.until('View options open', lambda: a.snap()['popups'] >= 1); time.sleep(.3)
-        x, y, w, h = a.snap()['view_mode']
-        assert w > 40 and h > 20, f'No grid/list toggles in the view options menu: {(x, y, w, h)}'
-        a.click(x + w * .5, y + h / 2); a.until('Menu list toggle: Details', lambda: abs(a.snap()['zv'] - 0) < .001)
-        assert a.snap()['popups'] >= 1, 'The view options menu closed when the list toggle was clicked'
-        a.click(x + w / 6, y + h / 2); a.until('Menu grid toggle: last icon', lambda: abs(a.snap()['zv'] - 4) < .12)  # returns to the value the thumb was left on
-        assert a.snap()['popups'] >= 1, 'The view options menu closed when the grid toggle was clicked'
+        def test_mode_toggles(flaps0):
+            a.click(*a.header_icon(0)); a.until('View options open', lambda: a.snap()['popups'] >= 1); time.sleep(.3)
+            s = a.snap()
+            if a.flaps != flaps0:
+                raise base.FlapInterrupted()
+            x, y, w, h = s['view_mode']
+            assert w > 40 and h > 20, f'No grid/list toggles in the view options menu: {(x, y, w, h)}'
+            a.click(x + w * .5, y + h / 2); a.until('Menu list toggle: Details', lambda: abs(a.snap()['zv'] - 0) < .001)
+            assert a.snap()['popups'] >= 1, 'The view options menu closed when the list toggle was clicked'
+            a.click(x + w / 6, y + h / 2); a.until('Menu grid toggle: last icon', lambda: abs(a.snap()['zv'] - 4) < .12)  # returns to the value the thumb was left on
+            assert a.snap()['popups'] >= 1, 'The view options menu closed when the grid toggle was clicked'
+        def clean_mode_toggles():
+            if a.snap()['popups'] > 0:
+                a.key(27)
+                a.until('View options close', lambda: a.snap()['popups'] == 0, 2)
+            if abs(a.snap()['zv'] - 4) >= .12:
+                set_stop(a, 4)
+        a.retry_on_flap(test_mode_toggles, cleanup=clean_mode_toggles)
         a.key(27); time.sleep(.2)
+        if a.snap()['popups'] > 0:
+            a.key(27); time.sleep(.2)
         a.key(50,(17,)); a.key(49,(17,))
         assert a.snap()['zoom'] == 4, 'Keyboard last icon'
 
@@ -278,25 +324,45 @@ def inside():
         for stop in range(6):
             set_stop(a, stop)
             for y,loc in ((62,1),(96,5),(130,2),(402,3)):
-                a.click(90,y)
-                assert a.wait_ready()['loc'] == loc
+                def open_place(_, y=y, loc=loc):
+                    a.click(90, y)
+                    assert a.wait_ready()['loc'] == loc
+                a.retry_on_flap(open_place)
                 if loc == 5:
                     assert a.snap()['view'] == 1, 'Just Made should stay in Details'
                 else:
                     assert a.snap()['zoom'] == 3, 'Special place should keep its own/default stop'
+            flaps_back = a.flaps
             for _ in range(4):
                 a.key(37,(18,))
+            if a.flaps > flaps_back:
+                for _ in range(4):
+                    if a.wait_ready()['path'] == str(WORK/'views'):
+                        break
+                    a.key(37,(18,))
             assert a.wait_ready()['path'] == str(WORK/'views'), 'History did not return to the fixture'
             assert a.snap()['zoom'] == stop, 'Returning to fixture lost its saved stop'
-            a.key(70,(17,))
-            assert a.snap()['typing'], 'Reopened search did not take the keyboard'
-            for char in 'file-0000':
-                a.msg(0x102,ord(char)); time.sleep(.01)
-            a.until('Search not ready', lambda: a.snap()['searching'] and a.snap()['count'] == 10)
+            def run_special_search(flaps0):
+                a.key(70,(17,))
+                assert a.snap()['typing'], 'Reopened search did not take the keyboard'
+                if a.flaps != flaps0:
+                    raise base.FlapInterrupted()
+                for char in 'file-0000':
+                    if a.is_minimized():
+                        a.wait_unminimized()
+                        raise base.FlapInterrupted()
+                    a.msg(0x102,ord(char)); time.sleep(.01)
+                if a.flaps != flaps0:
+                    raise base.FlapInterrupted()
+                a.until('Search not ready', lambda: a.snap()['searching'] and a.snap()['count'] == 10)
+            def clean_special_search():
+                if a.snap()['search'] or a.snap()['searching'] or a.snap()['typing']:
+                    a.key(27)
+                    a.until('Search did not close', lambda: not a.snap()['search'] and not a.snap()['searching'])
+            a.retry_on_flap(run_special_search, cleanup=clean_special_search)
             assert a.snap()['zoom'] == stop
             picture(a, 'search-'+NAMES[stop])
-            a.key(27)
-            a.until('Search did not close', lambda: not a.snap()['searching'])
+            a.retry_on_flap(lambda _: (a.key(27), a.until('Search did not close', lambda: not a.snap()['searching'])))
 
     check('1-stops-open', WORK/'views', stops)
     check('2-keys-wheel', WORK/'views', keys)
