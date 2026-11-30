@@ -451,14 +451,16 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     if (lfx) ui_pop_alpha();
 }
 
-/* A wrapped non-final line made purely of RTL/neutral text (no strong Latin letters and no leading dot)
- * keeps its trailing break punctuation (like '-' or '_') at the RTL line end (left) instead of jumping right. */
+/* A wrapped non-final line made purely of RTL/neutral text (no ASCII letters/digits and no leading dot)
+ * ending on a break separator ('-' or '_') keeps that separator at the RTL line end (left) instead of jumping right. */
 static bool is_rtl_cont(const char *s) {
-    if (!s[0] || s[0] == '.') return false;
+    size_t n = strlen(s);
+    if (!n || s[0] == '.' || (s[n - 1] != '-' && s[n - 1] != '_')) return false;
     bool non_ascii = false;
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')) return false;
-        if (*p >= 0x80) non_ascii = true;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) return false;
+        if (c >= 0x80) non_ascii = true;
     }
     return non_ascii;
 }

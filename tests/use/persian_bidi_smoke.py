@@ -23,6 +23,7 @@ WORK = base.WORK
 PROBE = 'بببببببب.WWWW'
 HIDDEN_PROBE = '.بببببببب.WWWW'
 LONG_PROBE = 'بببببببب-بببببببب-بببببببب-بببببببب-بببببببب.WWWW'
+NUM_WRAP_PROBE = '2026 بببببببب-بببببببب-بببببببب.txt'
 MIXED_PNG = 'عکس_جدید 2026.png'
 LONG_FA = 'گزارش-خیلی-طولانی-برای-آزمایش-برش-در-نمای-گرید.txt'
 NEST_DIR = 'پوشه فارسی'
@@ -83,6 +84,7 @@ def make_fixture(folder: Path):
     (folder / PROBE).write_bytes(b'p' * 260000)
     (folder / HIDDEN_PROBE).write_bytes(b'h' * 190000)
     (folder / LONG_PROBE).write_bytes(b'l' * 220000)
+    (folder / NUM_WRAP_PROBE).write_bytes(b'2' * 170000)
     (folder / LONG_FA).write_bytes(b'f' * 210000)
     (folder / 'گزارش.txt').write_bytes(b'g' * 160000)
     (folder / '.مخفی.txt').write_bytes(b'm' * 150000)
@@ -150,6 +152,11 @@ def inside():
             for target in (PROBE, HIDDEN_PROBE):
                 cx = cap_ink_centroid_x(img, label_box(names.index(target)), bg)
                 assert cx > 0.60, f'Grid ({a.theme}) {target!r}: extension not on right (top-ink centroid={cx:.3f})'
+            # Wrapped mixed-numeric line 1 must stay LTR (leading digits on the left, matching Details/Small)
+            num_lines = labels[names.index(NUM_WRAP_PROBE)]
+            assert len(num_lines) == 2 and num_lines[0].startswith('2026'), f'{NUM_WRAP_PROBE} did not wrap as expected: {num_lines}'
+            ncx = cap_ink_centroid_x(img, label_box(names.index(NUM_WRAP_PROBE)), bg)
+            assert ncx < 0.40, f'Grid ({a.theme}) {NUM_WRAP_PROBE!r}: leading digits flipped right on wrapped line 1 (centroid={ncx:.3f})'
         finally:
             img.close()
 
