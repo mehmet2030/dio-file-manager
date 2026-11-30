@@ -87,17 +87,18 @@ void ui_update_frame(void) {
                         fs_u8_to_w(A.path, path, FS_PATH_MAX); fs_u8_to_w(app_test_base(), test, FS_PATH_MAX);
                         const wchar_t *loc = A.loc == LOC_RECENT ? L"recent" : A.loc == LOC_STARRED ? L"starred" : A.loc == LOC_TRASH ? L"trash" : A.loc == LOC_OTHER ? L"other" : A.loc == LOC_FRESH ? L"fresh" : L"folder";
                         swprintf_s(arg, 8192, L"--loc %s", loc);
+                        bool ok = true;
                         if (A.loc == LOC_FOLDER && *path) {
-                            if (!update_quote(path, quoted, sizeof quoted / sizeof *quoted)) return;
-                            wcscat_s(arg, 8192, L" --path "); wcscat_s(arg, 8192, quoted);
+                            ok = update_quote(path, quoted, sizeof quoted / sizeof *quoted);
+                            if (ok) wcscat_s(arg, 8192, L" --path "); if (ok) wcscat_s(arg, 8192, quoted);
                         }
                         if (*test) {
-                            if (!update_quote(test, quoted, sizeof quoted / sizeof *quoted)) return;
-                            wcscat_s(arg, 8192, L" --test-state "); wcscat_s(arg, 8192, quoted);
+                            ok = ok && update_quote(test, quoted, sizeof quoted / sizeof *quoted);
+                            if (ok) wcscat_s(arg, 8192, L" --test-state "); if (ok) wcscat_s(arg, 8192, quoted);
                         }
                         if (A.theme_pref || *test) { wcscat_s(arg, 8192, L" --theme "); wcscat_s(arg, 8192, A.dark ? L"dark" : L"light"); }
-                        defaultfm_quiesce();
-                        if (act_safe_to_restart()) update_apply(arg);
+                        if (ok) defaultfm_quiesce();
+                        if (ok && act_safe_to_restart()) update_apply(arg);
                     }
                 } else if (S.state == UP_AVAILABLE || (S.state == UP_ERROR && S.release.size && !S.read_only)) update_request(UP_DOWNLOAD);
                 else if (S.read_only) shell_open((HWND)A.hwnd, "https://github.com/omid3098/dio-file-manager/releases/latest");

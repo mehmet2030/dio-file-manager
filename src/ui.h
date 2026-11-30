@@ -231,7 +231,14 @@ void views_open_location(void);
 void views_restore_selection(void);
 void views_ask_delete(void);
 void views_ask_empty(void);
-void views_trash_menu(void);
+enum ctx_act {
+    CTX_NONE, CTX_OPEN, CTX_OPEN_WITH, CTX_COMPARE, CTX_OPEN_FILE_LOC, CTX_OPEN_ITEM_LOC,
+    CTX_CUT, CTX_COPY, CTX_RENAME, CTX_AI_SUGGEST, CTX_AI_WHAT, CTX_AI_WHY, CTX_TRASH,
+    CTX_REMOVE_RECENT, CTX_STAR, CTX_ADD_SIDEBAR, CTX_COPY_PATH, CTX_PROPS,
+    CTX_SELECT_ALL, CTX_NEW_FOLDER, CTX_PASTE, CTX_TERMINAL, CTX_FRESH_TRASH,
+    CTX_TRASH_RESTORE, CTX_TRASH_DELETE, CTX_TRASH_EMPTY
+};
+enum ctx_act views_trash_menu(bool ctx_item);
 void views_frame(void);
 bool views_modal_open(void);
 int views_state(void);

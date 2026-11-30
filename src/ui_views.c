@@ -106,11 +106,13 @@ static void toast_hr(const char *title, long hr) {
 }
 
 static char **selected_ids(size_t *n) {
-    char **p = calloc((size_t)A.sel_n + 1, sizeof *p);
+    size_t count = 0;
+    for (int i = 0; i < A.vis_n; i++) if (A.sel[i]) count++;
+    char **p = calloc(count + 1, sizeof *p);
     size_t k = 0;
-    for (int i = 0; p && i < A.vis_n; i++) if (A.sel[i]) {
+    for (int i = 0; p && k < count && i < A.vis_n; i++) if (A.sel[i]) {
         const char *id = fs_extra(A.list, app_item(i)->id_off);
-        if (id[0]) p[k++] = _strdup(id);
+        if (id[0]) { p[k] = _strdup(id); if (!p[k]) break; k++; }
     }
     *n = k;
     return p;
@@ -175,17 +177,19 @@ void ui_fresh_bar(void) {
     cui_separator(ui);
 }
 
-void views_trash_menu(void) {
+enum ctx_act views_trash_menu(bool ctx_item) {
+    enum ctx_act act = CTX_NONE;
     cui_ctx *ui = A.ui;
     bool busy = views_task_busy();
-    if (A.ctx_item && A.sel_n > 0) {
-        if (cui_menu_item(ui, "Restore", .icon = CUI_ICON_UNDO_2, .disabled = busy)) views_restore_selection();
+    if (ctx_item && A.sel_n > 0) {
+        if (cui_menu_item(ui, "Restore", .icon = CUI_ICON_UNDO_2, .disabled = busy)) act = CTX_TRASH_RESTORE;
         cui_menu_separator(ui);
-        if (cui_menu_item(ui, "Delete Permanently", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete", .disabled = busy)) views_ask_delete();
+        if (cui_menu_item(ui, "Delete Permanently", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete", .disabled = busy)) act = CTX_TRASH_DELETE;
     } else {
-        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) app_select_all();
-        if (cui_menu_item(ui, "Empty Trash\xE2\x80\xA6", .icon = CUI_ICON_TRASH_2, .disabled = A.vis_n == 0 || busy)) views_ask_empty();
+        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+        if (cui_menu_item(ui, "Empty Trash\xE2\x80\xA6", .icon = CUI_ICON_TRASH_2, .disabled = A.vis_n == 0 || busy)) act = CTX_TRASH_EMPTY;
     }
+    return act;
 }
 
 /* Inside the content stack, every frame: the finished task, the dialogs, the sidebar icon. */

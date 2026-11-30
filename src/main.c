@@ -170,17 +170,20 @@ void app_select_only(int idx) {
     memset(A.sel, 0, (size_t)A.vis_n * sizeof *A.sel);
     A.sel[idx] = true;
     A.cursor = idx; A.anchor = idx;
+    app_count_selection();
 }
 
 void app_select_range(int from, int to) {
     if (from > to) { int t = from; from = to; to = t; }
     memset(A.sel, 0, (size_t)A.vis_n * sizeof *A.sel);
     for (int i = from; i <= to && i < A.vis_n; i++) if (i >= 0) A.sel[i] = true;
+    app_count_selection();
 }
 
 void app_select_all(void) {
     if (A.vis_n) memset(A.sel, 1, (size_t)A.vis_n * sizeof *A.sel);
     A.cursor = A.vis_n ? 0 : -1;
+    app_count_selection();
 }
 
 /* ---- the filtered view of a listing ---- */

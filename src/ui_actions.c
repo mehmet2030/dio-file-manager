@@ -117,9 +117,11 @@ static int first_selected(void) {
 
 /* Absolute paths of the selection; free with free_paths. */
 static char **selected_paths(size_t *n) {
-    char **p = calloc((size_t)A.sel_n + 1, sizeof *p);
+    size_t count = 0;
+    for (int i = 0; i < A.vis_n; i++) if (A.sel[i] && !(app_item(i)->flags & FS_INCOMING)) count++;
+    char **p = calloc(count + 1, sizeof *p);
     size_t k = 0;
-    for (int i = 0; p && i < A.vis_n; i++) if (A.sel[i] && !(app_item(i)->flags & FS_INCOMING)) {   /* a file still copying is not there yet */
+    for (int i = 0; p && k < count && i < A.vis_n; i++) if (A.sel[i] && !(app_item(i)->flags & FS_INCOMING)) {   /* a file still copying is not there yet */
         p[k] = malloc(FS_PATH_MAX);
         if (!p[k]) break;
         app_path_of(i, p[k], FS_PATH_MAX);
@@ -348,7 +350,13 @@ static void ask_delete_forever(void) {
 
 static void open_selected(void) {
     if (A.sel_n == 1) { app_open_vis(first_selected()); return; }
-    for (int i = 0; i < A.vis_n; i++) if (A.sel[i] && !(app_item(i)->flags & FS_DIR)) app_open_vis(i);
+    size_t n;
+    char **paths = selected_paths(&n);
+    for (size_t i = 0; i < n; i++) if (!fs_is_dir(paths[i])) {
+        HRESULT hr = shell_open(hwnd(), paths[i]);
+        if (FAILED(hr)) toast_error("Could not open the file", (DWORD)hr, paths[i]);
+    }
+    free_paths(paths, n);
 }
 
 static void report(HRESULT hr, const char *title, const char *path) {
@@ -445,6 +453,7 @@ static void begin_popover(int pop, const char *name, const char *target, int sel
 void act_rename(void) {
     if (!in_folder() || A.sel_n != 1) return;
     int i = first_selected();
+    if (i < 0) return;
     const char *nm = app_item_name(i);
     char p[FS_PATH_MAX];
     app_path_of(i, p, sizeof p);
@@ -545,61 +554,64 @@ void act_pre_frame(void) {
     if (cui_mouse_clicked(A.ui, CUI_MOUSE_RIGHT)) A.ctx_item = false;
 }
 
-static void menu_items(void) {
+static enum ctx_act menu_items(void) {
     cui_ctx *ui = A.ui;
-    if (A.loc == LOC_TRASH) { views_trash_menu(); return; }
+    enum ctx_act act = CTX_NONE;
+    if (A.loc == LOC_TRASH) return views_trash_menu(G.ctx_item);
     if (A.loc == LOC_FRESH) {
         if (G.ctx_item && A.sel_n > 0) {
-            if (cui_menu_item(ui, "Open Folder", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter", .disabled = A.sel_n != 1)) open_selected();
-            if (cui_menu_item(ui, "Move New Files to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act_trash_groups();
-        } else if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) app_select_all();
-        return;
+            if (cui_menu_item(ui, "Open Folder", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter", .disabled = A.sel_n != 1)) act = CTX_OPEN;
+            if (cui_menu_item(ui, "Move New Files to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act = CTX_FRESH_TRASH;
+        } else if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+        return act;
     }
     bool folder_ok = in_folder();
     bool virt = A.loc != LOC_FOLDER || A.searching;   /* Recent, Starred or search results: items from many folders */
     if (G.ctx_item && A.sel_n > 0) {
         bool one = A.sel_n == 1;
-        if (cui_menu_item(ui, "Open", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter")) open_selected();
-        if (cui_menu_item(ui, "Open With\xE2\x80\xA6", .icon = CUI_ICON_EXTERNAL_LINK, .disabled = !one)) open_with();
-        if (cmp_can_open() && cui_menu_item(ui, "Compare Pictures", .icon = CUI_ICON_LAYERS)) cmp_open_selection();   /* only with exactly two pictures selected */
-        if (lnk_item_shown() && cui_menu_item(ui, "Open File Location", .icon = CUI_ICON_ARROW_UP_RIGHT)) open_file_location();
-        if (virt && cui_menu_item(ui, "Open Item Location", .icon = CUI_ICON_MAP_PIN, .disabled = !one)) views_open_location();
+        if (cui_menu_item(ui, "Open", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter")) act = CTX_OPEN;
+        if (cui_menu_item(ui, "Open With\xE2\x80\xA6", .icon = CUI_ICON_EXTERNAL_LINK, .disabled = !one)) act = CTX_OPEN_WITH;
+        if (cmp_can_open() && cui_menu_item(ui, "Compare Pictures", .icon = CUI_ICON_LAYERS)) act = CTX_COMPARE;   /* only with exactly two pictures selected */
+        if (lnk_item_shown() && cui_menu_item(ui, "Open File Location", .icon = CUI_ICON_ARROW_UP_RIGHT)) act = CTX_OPEN_FILE_LOC;
+        if (virt && cui_menu_item(ui, "Open Item Location", .icon = CUI_ICON_MAP_PIN, .disabled = !one)) act = CTX_OPEN_ITEM_LOC;
         cui_menu_separator(ui);
-        if (!virt && cui_menu_item(ui, "Cut", .icon = CUI_ICON_SCISSORS, .shortcut = "Ctrl X")) do_copy(true);
-        if (cui_menu_item(ui, "Copy", .icon = CUI_ICON_COPY, .shortcut = "Ctrl C")) do_copy(false);
+        if (!virt && cui_menu_item(ui, "Cut", .icon = CUI_ICON_SCISSORS, .shortcut = "Ctrl X")) act = CTX_CUT;
+        if (cui_menu_item(ui, "Copy", .icon = CUI_ICON_COPY, .shortcut = "Ctrl C")) act = CTX_COPY;
         cui_menu_separator(ui);
-        if (!virt && cui_menu_item(ui, "Rename\xE2\x80\xA6", .icon = CUI_ICON_PENCIL, .shortcut = "F2", .disabled = !one)) act_rename();
+        if (!virt && cui_menu_item(ui, "Rename\xE2\x80\xA6", .icon = CUI_ICON_PENCIL, .shortcut = "F2", .disabled = !one)) act = CTX_RENAME;
         if (!virt && ctxmenu_submenu_begin(ui, "AI")) {
             char sl[96];
             ui_ghost_menu_label(sl, sizeof sl);
-            if (cui_menu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) ui_ghost_suggest();
-            if (cui_menu_item(ui, "What is this", .icon = CUI_ICON_INFO, .disabled = !one)) ui_what_start();
-            if (cui_menu_item(ui, "Why is this here?", .icon = CUI_ICON_SPARKLES, .shortcut = "?", .disabled = !one)) ui_ghost_why();
+            if (cui_menu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) act = CTX_AI_SUGGEST;
+            if (cui_menu_item(ui, "What is this", .icon = CUI_ICON_INFO, .disabled = !one)) act = CTX_AI_WHAT;
+            if (cui_menu_item(ui, "Why is this here?", .icon = CUI_ICON_SPARKLES, .shortcut = "?", .disabled = !one)) act = CTX_AI_WHY;
             ctxmenu_end(ui);
         }
-        if (A.loc != LOC_RECENT && cui_menu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) do_trash();
-        if (A.loc == LOC_RECENT && cui_menu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) remove_recent();
+        if (A.loc != LOC_RECENT && cui_menu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act = CTX_TRASH;
+        if (A.loc == LOC_RECENT && cui_menu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) act = CTX_REMOVE_RECENT;
         cui_menu_separator(ui);
-        if (cui_menu_item(ui, app_selection_all_starred() ? "Unstar" : "Star", .icon = CUI_ICON_STAR)) app_star_toggle_selection();
-        if (one && (app_item(first_selected())->flags & FS_DIR)) {
+        if (cui_menu_item(ui, app_selection_all_starred() ? "Unstar" : "Star", .icon = CUI_ICON_STAR)) act = CTX_STAR;
+        int sel0 = one ? first_selected() : -1;
+        if (sel0 >= 0 && (app_item(sel0)->flags & FS_DIR)) {
             char fp[FS_PATH_MAX];
-            app_path_of(first_selected(), fp, sizeof fp);
-            if (!app_sidebar_has(fp) && cui_menu_item(ui, "Add to Sidebar", .icon = CUI_ICON_BOOKMARK)) app_sidebar_add(fp);
+            app_path_of(sel0, fp, sizeof fp);
+            if (!app_sidebar_has(fp) && cui_menu_item(ui, "Add to Sidebar", .icon = CUI_ICON_BOOKMARK)) act = CTX_ADD_SIDEBAR;
         }
-        if (cui_menu_item(ui, "Copy Path", .icon = CUI_ICON_LINK, .disabled = !one)) copy_path();
-        if (cui_menu_item(ui, "Properties", .icon = CUI_ICON_INFO, .shortcut = "Alt Enter", .disabled = !one)) properties(true);
+        if (cui_menu_item(ui, "Copy Path", .icon = CUI_ICON_LINK, .disabled = !one)) act = CTX_COPY_PATH;
+        if (cui_menu_item(ui, "Properties", .icon = CUI_ICON_INFO, .shortcut = "Alt Enter", .disabled = !one)) act = CTX_PROPS;
     } else if (virt) {
-        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) app_select_all();
+        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
     } else {
         bool can_paste = folder_ok && IsClipboardFormatAvailable(CF_HDROP);
-        if (cui_menu_item(ui, "New Folder", .icon = CUI_ICON_PLUS, .shortcut = "Ctrl Shift N", .disabled = !folder_ok)) act_new_folder();
-        if (cui_menu_item(ui, "Paste", .icon = CUI_ICON_CLIPBOARD, .shortcut = "Ctrl V", .disabled = !can_paste)) do_paste();
+        if (cui_menu_item(ui, "New Folder", .icon = CUI_ICON_PLUS, .shortcut = "Ctrl Shift N", .disabled = !folder_ok)) act = CTX_NEW_FOLDER;
+        if (cui_menu_item(ui, "Paste", .icon = CUI_ICON_CLIPBOARD, .shortcut = "Ctrl V", .disabled = !can_paste)) act = CTX_PASTE;
         cui_menu_separator(ui);
-        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) app_select_all();
+        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
         cui_menu_separator(ui);
-        if (cui_menu_item(ui, "Open in Terminal", .icon = CUI_ICON_TERMINAL)) act_open_terminal();
-        if (cui_menu_item(ui, "Properties", .icon = CUI_ICON_INFO)) properties(false);
+        if (cui_menu_item(ui, "Open in Terminal", .icon = CUI_ICON_TERMINAL)) act = CTX_TERMINAL;
+        if (cui_menu_item(ui, "Properties", .icon = CUI_ICON_INFO)) act = CTX_PROPS;
     }
+    return act;
 }
 
 static void paint_none(cui_ctx *ui, cui_rect r, void *user) { (void)ui; (void)r; (void)user; }
@@ -615,8 +627,36 @@ static void context_menu(void) {
                      !A.sidebar_open && m.x >= x0 && m.x < vp.x && m.y >= y0 && m.y < vp.y && !in_header;
     if (open_here) { G.ctx_item = A.ctx_item; if (G.ctx_item) lnk_menu_open(); }
     if (ctxmenu_begin(ui, "ctxmenu", open_here)) {
-        menu_items();
+        enum ctx_act act = menu_items();
         ctxmenu_end(ui);
+        switch (act) {
+        case CTX_OPEN: open_selected(); break;
+        case CTX_FRESH_TRASH: act_trash_groups(); break;
+        case CTX_SELECT_ALL: app_select_all(); break;
+        case CTX_OPEN_WITH: open_with(); break;
+        case CTX_COMPARE: cmp_open_selection(); break;
+        case CTX_OPEN_FILE_LOC: open_file_location(); break;
+        case CTX_OPEN_ITEM_LOC: views_open_location(); break;
+        case CTX_CUT: do_copy(true); break;
+        case CTX_COPY: do_copy(false); break;
+        case CTX_RENAME: act_rename(); break;
+        case CTX_AI_SUGGEST: ui_ghost_suggest(); break;
+        case CTX_AI_WHAT: ui_what_start(); break;
+        case CTX_AI_WHY: ui_ghost_why(); break;
+        case CTX_TRASH: do_trash(); break;
+        case CTX_REMOVE_RECENT: remove_recent(); break;
+        case CTX_STAR: app_star_toggle_selection(); break;
+        case CTX_ADD_SIDEBAR: { int i = first_selected(); char p[FS_PATH_MAX]; if (i >= 0) { app_path_of(i, p, sizeof p); app_sidebar_add(p); } break; }
+        case CTX_COPY_PATH: copy_path(); break;
+        case CTX_PROPS: properties(G.ctx_item); break;
+        case CTX_NEW_FOLDER: act_new_folder(); break;
+        case CTX_PASTE: do_paste(); break;
+        case CTX_TERMINAL: act_open_terminal(); break;
+        case CTX_TRASH_RESTORE: views_restore_selection(); break;
+        case CTX_TRASH_DELETE: views_ask_delete(); break;
+        case CTX_TRASH_EMPTY: views_ask_empty(); break;
+        default: break;
+        }
     }
 }
 

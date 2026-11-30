@@ -102,14 +102,12 @@ static void row_menu(void) {
     cui_ctx *ui = A.ui;
     memset(&smenu_remove, 0, sizeof smenu_remove); memset(&smenu_show, 0, sizeof smenu_show);
     if (!ctxmenu_begin(ui, "sbmenu", sbm.open_here)) return;
-    if (sbm.key[0] && cui_menu_item(ui, "Remove from Sidebar", .icon = CUI_ICON_X)) {
-        if (!(sbm.added ? sidebar_remove(sbm.key) : sidebar_hide(sbm.key))) cui_toast(ui, "Could not save the sidebar", .tone = CUI_TONE_DANGER);
-    }
-    if (sidebar_any_hidden() && cui_menu_item(ui, "Show Hidden Places", .icon = CUI_ICON_EYE)) {
-        if (!restore_hidden_rows()) cui_toast(ui, "Could not save the sidebar", .tone = CUI_TONE_DANGER);
-    }
+    bool remove = sbm.key[0] && cui_menu_item(ui, "Remove from Sidebar", .icon = CUI_ICON_X);
+    bool show = sidebar_any_hidden() && cui_menu_item(ui, "Show Hidden Places", .icon = CUI_ICON_EYE);
     smenu_remove = cui_get_rect(ui, cui_make_id(ui, "Remove from Sidebar")); smenu_show = cui_get_rect(ui, cui_make_id(ui, "Show Hidden Places"));
     ctxmenu_end(ui);
+    if (remove && !(sbm.added ? sidebar_remove(sbm.key) : sidebar_hide(sbm.key))) cui_toast(ui, "Could not save the sidebar", .tone = CUI_TONE_DANGER);
+    if (show && !restore_hidden_rows()) cui_toast(ui, "Could not save the sidebar", .tone = CUI_TONE_DANGER);
 }
 
 /* ---- the header's width budget ----
@@ -164,6 +162,7 @@ static header_plan plan_header(void) {
 
 static void main_menu(const header_plan *hp) {
     cui_ctx *ui = A.ui;
+    int action = 0;
     bool search = hp->tier >= 1;   /* a narrow window is at tier 0: search stays in its header */
     cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(36), .height = CUI_PX(36)) {
         bool menu_open = cui_menu_begin(ui, "Main Menu", &(cui_menu_opts){ .icon = CUI_ICON_MENU, .icon_only = true });
@@ -174,28 +173,26 @@ static void main_menu(const header_plan *hp) {
             menu_rows_begin("menu-scroll");
             cui_column(ui, .id = "menu-scroll", .width = CUI_FILL, .max_height = cui_viewport_size(ui).y - HEADER_H - 24, .scroll_y = true) {
                 if (search) {
-                    if (ROW("Search Current Folder", .icon = CUI_ICON_SEARCH, .shortcut = "Ctrl F", .checked = A.search_open)) app_set_search_open(!A.search_open);
+                    if (ROW("Search Current Folder", .icon = CUI_ICON_SEARCH, .shortcut = "Ctrl F", .checked = A.search_open)) action = 1;
                 }
                 if (search) cui_menu_separator(ui);
                 cui_menu_label(ui, "Theme");
-                if (ROW("System", .icon = CUI_ICON_MONITOR, .checked = A.theme_pref == 0)) app_set_theme(0);
-                if (ROW("Light", .icon = CUI_ICON_SUN, .checked = A.theme_pref == 1)) app_set_theme(1);
-                if (ROW("Dark", .icon = CUI_ICON_MOON, .checked = A.theme_pref == 2)) app_set_theme(2);
+                if (ROW("System", .icon = CUI_ICON_MONITOR, .checked = A.theme_pref == 0)) action = 2;
+                if (ROW("Light", .icon = CUI_ICON_SUN, .checked = A.theme_pref == 1)) action = 3;
+                if (ROW("Dark", .icon = CUI_ICON_MOON, .checked = A.theme_pref == 2)) action = 4;
                 cui_menu_separator(ui);
                 if (ROW("Show Hidden Files", .icon = CUI_ICON_EYE, .checked = A.show_hidden, .shortcut = "Ctrl H")) {
-                    A.show_hidden = !A.show_hidden;
-                    app_rebuild_view();
+                    action = 5;
                 }
-                if (ROW("Match Across Keyboards", .icon = CUI_ICON_KEYBOARD, .checked = fsearch_cross())) fsearch_set_cross(!fsearch_cross());
+                if (ROW("Match Across Keyboards", .icon = CUI_ICON_KEYBOARD, .checked = fsearch_cross())) action = 6;
                 dfm_menu.kb_item = cui_get_rect(ui, cui_make_id(ui, "Match Across Keyboards"));
                 cui_menu_separator(ui);
                 /* the blank shortcut keeps room for the switch */
                 if (ROW("Use as Default File Manager", .icon = CUI_ICON_FOLDER_OPEN, .checked = dfm_menu.on)) {
-                    app_toggle_default_fm();
-                    dfm_menu.on = app_default_fm();
+                    action = 7;
                 }
                 cui_menu_separator(ui);
-                if (ROW(ui_update_label(), .icon = CUI_ICON_DOWNLOAD)) ui_update_open();
+                if (ROW(ui_update_label(), .icon = CUI_ICON_DOWNLOAD)) action = 8;
                 dfm_menu.item = cui_get_rect(ui, cui_make_id(ui, "Use as Default File Manager"));   /* a menu item does not set the last rect */
             }
             cui_menu_end(ui);
@@ -203,6 +200,14 @@ static void main_menu(const header_plan *hp) {
         dfm_menu.was_open = menu_open;
         ui_update_dot();
         chrome_veil();
+    }
+    switch (action) {
+    case 1: app_set_search_open(!A.search_open); break;
+    case 2: case 3: case 4: app_set_theme(action - 2); break;
+    case 5: A.show_hidden = !A.show_hidden; app_rebuild_view(); break;
+    case 6: fsearch_set_cross(!fsearch_cross()); break;
+    case 7: app_toggle_default_fm(); dfm_menu.on = app_default_fm(); break;
+    case 8: ui_update_open(); break;
     }
 }
 
@@ -653,18 +658,18 @@ void ui_content_header(void) {
             int seg;
             if (cui_path_bar_menu_begin(ui, "pathbar", &seg)) {
                 static char names[24][128];
+                char picked[FS_PATH_MAX] = "";
                 int m = (seg >= 0 && seg < n) ? fs_subdirs(seg_path[seg], names, 24) : 0;
                 if (m == 0) cui_menu_label(ui, "No folders");
                 for (int i = 0; i < m; i++) {
                     cui_push_id_int(ui, i);
                     if (cui_menu_item(ui, names[i], .icon = CUI_ICON_FOLDER)) {
-                        char p[FS_PATH_MAX];
-                        join_path(p, sizeof p, seg_path[seg], names[i]);
-                        app_navigate(p);
+                        join_path(picked, sizeof picked, seg_path[seg], names[i]);
                     }
                     cui_pop_id(ui);
                 }
                 cui_path_bar_menu_end(ui);
+                if (picked[0]) app_navigate(picked);
             }
         }
         }
