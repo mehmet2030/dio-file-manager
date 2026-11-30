@@ -22,7 +22,7 @@ static float cell_height(void) { return A.zoom == Z_SMALL ? icon_size() + 16 + (
 typedef struct name_lines { char line[NAME_LINES][UI_NAME_BYTES]; int n; bool cut; } name_lines;
 
 static float text_w(cui_ctx *ui, const char *s, int len) {
-    return len <= 0 ? 0 : cui_measure_text(ui, CUI_FONT_BODY, NAME_SIZE, s, len).width;
+    return len <= 0 ? 0 : ui_measure_text_ltr(ui, CUI_FONT_BODY, NAME_SIZE, s, len).width;
 }
 
 static int utf8_len(unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
@@ -90,8 +90,8 @@ static void layout_name(cui_ctx *ui, const char *name, float maxw, name_lines *o
         int f = fit_prefix(ui, rest, rl, maxw);
         if (f < 1) f = utf8_len((unsigned char)rest[0]);
         int brk = f;
-        for (int i = f - 1; i > f / 2; i--)   /* prefer a break after a space, dash or ZWNJ */
-            if (is_break(rest, i)) { brk = i + (rest[i] == (char)0xE2 ? 3 : 1); break; }
+        for (int i = f - 1; i > f / 2; i--)   /* prefer a break after a space, dash or ZWNJ, or before a dot (keep .ext together) */
+            if (is_break(rest, i)) { brk = rest[i] == '.' ? i : i + (rest[i] == (char)0xE2 ? 3 : 1); break; }
         memcpy(out->line[k], rest, (size_t)brk);
         out->line[k][brk] = 0;
         rest += brk;
@@ -414,9 +414,7 @@ static void ghost_line(cui_ctx *ui, const char *gh, float x, float y, float widt
     }
     float w = text_w(ui, t, (int)strlen(t));
     cui_vec2 p = { centred ? x - w * 0.5f : x, y + 1 };
-    char d[UI_NAME_BYTES + 4];   /* a left-to-right mark first: a Persian name keeps its extension on the right, as the real names do */
-    snprintf(d, sizeof d, "\xE2\x80\x8E%s", t);
-    cui_draw_text(ui, CUI_FONT_BODY, 12.0f, p, cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f), d, -1);
+    ui_draw_text_ltr(ui, CUI_FONT_BODY, 12.0f, p, cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f), t, -1);
     ui_ghost_hit(gh, (cui_rect){ p.x - 2, y, w + 4, LINE_H });
 }
 
@@ -439,19 +437,30 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     char name[UI_NAME_BYTES];
     const char *full = app_item_name(i);
     float width = r.w - icon - 36;
-    int len = (int)strlen(full), n = fit_prefix(ui, full, len, width);
-    if (n < len) n = fit_prefix(ui, full, len, width - text_w(ui, "\xE2\x80\xA6", 3));
-    memcpy(name, full, (size_t)n); name[n] = 0;
-    if (n < len) memcpy(name + n, "\xE2\x80\xA6", 4);
+    int len = (int)strlen(full);
+    if (text_w(ui, full, len) <= width) memcpy(name, full, (size_t)len + 1);
+    else middle_cut(ui, full, len, width, name);
     if (G.label_cut > .99f) return;
     bool lfx = G.label_cut > .001f;
     if (lfx) ui_push_alpha(1 - G.label_cut);
     const char *gh = ui_ghost_for(full);
     cui_color tc = cui_color_of(ui, CUI_COLOR_FOREGROUND);
     if (ta < 0.999f) tc = cui_alpha(tc, ta);
-    cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ r.x + icon + 20, cy - (gh ? 15 : 7) }, tc, name, -1);
+    ui_draw_text_ltr(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ r.x + icon + 20, cy - (gh ? 15 : 7) }, tc, name, -1);
     if (gh) ghost_line(ui, gh, r.x + icon + 20, cy + 2, width, false);
     if (lfx) ui_pop_alpha();
+}
+
+/* A wrapped non-final line made purely of RTL/neutral text (no strong Latin letters and no leading dot)
+ * keeps its trailing break punctuation (like '-' or '_') at the RTL line end (left) instead of jumping right. */
+static bool is_rtl_cont(const char *s) {
+    if (!s[0] || s[0] == '.') return false;
+    bool non_ascii = false;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')) return false;
+        if (*p >= 0x80) non_ascii = true;
+    }
+    return non_ascii;
 }
 
 static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
@@ -500,16 +509,16 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
         layout_name(ui, name, cw - 10, &nl);
         float ty = top + box + 4;
         for (int k = 0; k < nl.n; k++) {
-            float w = text_w(ui, nl.line[k], (int)strlen(nl.line[k]));
+            bool rtl_cont = k + 1 < nl.n && is_rtl_cont(nl.line[k]);
+            int nlen = (int)strlen(nl.line[k]);
+            float w = rtl_cont ? cui_measure_text(ui, CUI_FONT_BODY, NAME_SIZE, nl.line[k], nlen).width
+                               : text_w(ui, nl.line[k], nlen);
             cui_vec2 p = { cx - w * 0.5f, ty + k * LINE_H };
-            if (sel) {
-                cui_draw_rect(ui, (cui_rect){ p.x - 6, p.y - 1, w + 12, LINE_H }, CUI_CORNERS(9), CUI_COLOR_ACCENT);
-                cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, CUI_COLOR_ACCENT_FOREGROUND, nl.line[k], -1);
-            } else {
-                cui_color tc = cui_color_of(ui, CUI_COLOR_FOREGROUND);
-                if (ta < 0.999f) tc = cui_alpha(tc, ta);
-                cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
-            }
+            cui_color tc = sel ? CUI_COLOR_ACCENT_FOREGROUND : cui_color_of(ui, CUI_COLOR_FOREGROUND);
+            if (sel) cui_draw_rect(ui, (cui_rect){ p.x - 6, p.y - 1, w + 12, LINE_H }, CUI_CORNERS(9), CUI_COLOR_ACCENT);
+            else if (ta < 0.999f) tc = cui_alpha(tc, ta);
+            if (rtl_cont) cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
+            else ui_draw_text_ltr(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
         }
         const char *gh = ui_ghost_for(name);
         if (gh) ghost_line(ui, gh, cx, ty + nl.n * LINE_H, cw - 10, true);

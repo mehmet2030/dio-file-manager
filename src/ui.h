@@ -256,6 +256,8 @@ void ui_press_release(void);               /* the press that began a drag was ta
 float ui_scroll_pos(const char *id);       /* a view's scroll target: "grid", "list" (Details) or "columns" (List) */
 void ui_scroll_by(const char *id, float dx, float dy);   /* move a scroll area's target, clamped to its content */
 bool ui_band_dragging(void);
+void ui_draw_text_ltr(cui_ctx *ui, cui_font font, float size, cui_vec2 pos, cui_color color, const char *text, int len);
+cui_text_metrics ui_measure_text_ltr(cui_ctx *ui, cui_font font, float size, const char *text, int len);
 float ui_body_text_w(const char *s);       /* the width cui_text gives s at the theme's body size */
 
 /* ui_dnd.c: files dragged out of the window and dropped into it (OLE) */

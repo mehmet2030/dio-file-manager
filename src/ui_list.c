@@ -202,10 +202,10 @@ void ui_list_view(void) {
                     cui_id name_id = cui_box_begin(ui, &(cui_box){ .id = "name", .dir = CUI_ROW, .width = CUI_FILL, .height = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER });
                     cui_icon(ui, ui_kind_icon(e->kind), 16, icon_c);
                     {
-                        if (!gh) cui_text(ui, name, .nowrap = true, .width = CUI_FILL, .color = name_c);
+                        if (!gh) cui_text(ui, name, .nowrap = true, .width = CUI_FILL, .color = name_c, .direction = CUI_DIRECTION_LTR);
                         else {   /* the grey suggestion follows the name; a click on it edits it */
-                            cui_text(ui, name, .nowrap = true, .color = name_c);
-                            cui_text(ui, gh, .nowrap = true, .width = CUI_FILL, .color = cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f));
+                            cui_text(ui, name, .nowrap = true, .color = name_c, .direction = CUI_DIRECTION_LTR);
+                            cui_text(ui, gh, .nowrap = true, .width = CUI_FILL, .color = cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f), .direction = CUI_DIRECTION_LTR);
                             ui_ghost_hit(gh, cui_last_rect(ui));
                         }
                     }
