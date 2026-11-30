@@ -176,6 +176,7 @@ static bool start_job(ops_kind kind, char **paths, size_t n, const char *dest, c
 }
 
 static DWORD WINAPI undo_proc(LPVOID unused) {
+    crash_thread_init();
     (void)unused;
     G.undo_hr = trash_undo();
     InterlockedExchange(&G.undo_state, 2);
@@ -284,6 +285,7 @@ bool act_drop_files(char **paths, size_t n, const char *dest, bool move) {
 bool act_drop_allowed(void) { update_status u; update_get(&u); return u.state != UP_APPLYING && !act_modal_open() && !views_modal_open(); }
 
 static DWORD WINAPI remove_recent_proc(LPVOID unused) {
+    crash_thread_init();
     (void)unused;
     G.recent_hr = recent_remove((const char *const *)G.recent_paths, G.recent_n);
     InterlockedExchange(&G.recent_done, 1);
@@ -448,6 +450,7 @@ static void begin_popover(int pop, const char *name, const char *target, int sel
     snprintf(G.target, sizeof G.target, "%s", target);
     G.sel_a = sel_a; G.sel_b = sel_b;
     G.want_pop = pop;
+    ui_crash_note(CR_POPUP, (uint16_t)pop, 0);
 }
 
 void act_rename(void) {
@@ -490,6 +493,7 @@ typedef struct terminal_job { char path[FS_PATH_MAX]; HRESULT hr; HWND window; s
 static terminal_job *terminal_failed;   /* failures the window has received, shown by the next frame (window thread only) */
 
 static DWORD WINAPI terminal_worker(void *p) {
+    crash_thread_init();
     terminal_job *j = p;
     j->hr = shell_terminal(j->path);
     if (!FAILED(j->hr) || !PostMessageW(j->window, WM_DFM_TERMINAL, 0, (LPARAM)j)) free(j);   /* no window to tell: nothing to show */
@@ -529,13 +533,14 @@ void act_open_terminal(void) {
 /* ---- keys and menus ---- */
 
 bool act_modal_open(void) {
-    return ui_update_is_open() || G.pop != POP_NONE || G.want_pop != POP_NONE || G.delete_open || G.conflict_open || views_modal_open();
+    return ui_crash_is_open() || ui_update_is_open() || G.pop != POP_NONE || G.want_pop != POP_NONE || G.delete_open || G.conflict_open || views_modal_open();
 }
 
 void act_keys(void) {
     update_status u; update_get(&u); if (u.state == UP_APPLYING) return;
     cui_ctx *ui = A.ui;
     if (act_modal_open()) return;
+    if (cui_key_pressed(ui, CUI_KEY_DELETE) || cui_key_pressed(ui, CUI_KEY_F2) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_C) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_X) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_V)) ui_crash_note(CR_KEY_ACT, 0, 0);
     ui_ghost_keys();
     if (cui_key_pressed(ui, CUI_KEY_F2)) act_rename();
     if (cui_shortcut(ui, CUI_MOD_CTRL | CUI_MOD_SHIFT, CUI_KEY_N)) act_new_folder();
@@ -625,10 +630,11 @@ static void context_menu(void) {
     bool in_header = A.view == VIEW_LIST && !ui_tree_shown() && A.vis_n > 0 && m.y < y0 + 40.0f;
     bool open_here = !act_modal_open() && !update_installing() && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT) && A.loc != LOC_OTHER && !G.delete_open && !G.conflict_open &&
                      !A.sidebar_open && m.x >= x0 && m.x < vp.x && m.y >= y0 && m.y < vp.y && !in_header;
-    if (open_here) { G.ctx_item = A.ctx_item; if (G.ctx_item) lnk_menu_open(); }
+    if (open_here) { ui_crash_note(CR_CTX_OPEN, 0, 0); G.ctx_item = A.ctx_item; if (G.ctx_item) lnk_menu_open(); }
     if (ctxmenu_begin(ui, "ctxmenu", open_here)) {
         enum ctx_act act = menu_items();
         ctxmenu_end(ui);
+        if (act) ui_crash_note(CR_CTX_PICK, (uint16_t)act, 0);
         switch (act) {
         case CTX_OPEN: open_selected(); break;
         case CTX_FRESH_TRASH: act_trash_groups(); break;
@@ -825,7 +831,7 @@ static float job_progress(const ops_state *s) {
 }
 
 /* The header summarizes all active jobs; each row owns its cancel action. */
-bool act_safe_to_restart(void) { return !G.jobs && !G.undo_thread && !G.recent_thread && !G.conflict_open && !G.delete_open && !views_modal_open() && !dnd_active() && !ui_ghost_renaming(); }
+bool act_safe_to_restart(void) { return !ui_crash_is_open() && !G.jobs && !G.undo_thread && !G.recent_thread && !G.conflict_open && !G.delete_open && !views_modal_open() && !dnd_active() && !ui_ghost_renaming(); }
 
 bool act_jobs_active(void) { return G.jobs != NULL || G.job_mark != CUI_STATUS_IDLE; }
 

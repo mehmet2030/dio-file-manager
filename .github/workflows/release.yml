@@ -76,7 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = 'build/MinSizeRel/dio-file-manager.exe', 'install.ps1'
+          $files = 'build/MinSizeRel/dio-file-manager.exe', 'build/MinSizeRel/dio-file-manager.pdb', 'install.ps1'
           $title = "Dio File Manager $($env:TAG.TrimStart('v'))"
           if ($env:NEW -eq '1') { gh release create $env:TAG @files --target $env:GITHUB_SHA --title $title --notes-file .github/release-notes.md }
           else {

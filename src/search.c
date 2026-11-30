@@ -1,3 +1,4 @@
+#include "crash.h"
 #define DFM_INTERNAL
 #include "ops.h"
 #include "search.h"
@@ -65,6 +66,7 @@ static void walk(search_job *j, const wchar_t *folder) {
     if (!stopped(j) && e != ERROR_NO_MORE_FILES) error(j, e);
 }
 static unsigned __stdcall run_search(void *arg) {
+    crash_thread_init();
     search_job *j = arg; walk(j, j->folder);
     EnterCriticalSection(&j->lock); j->state.cancelled = stopped(j); j->state.finished = 1; LeaveCriticalSection(&j->lock); return 0;
 }

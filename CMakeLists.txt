@@ -53,11 +53,13 @@ target_compile_definitions(dio-file-manager PRIVATE UNICODE _UNICODE WIN32_LEAN_
 target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32 winhttp bcrypt)
 # Whole-program optimization keeps the updater inside the existing 800 KB budget.
 set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
-target_compile_options(dio-file-manager PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Oi>)
-target_compile_options(cui PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Oi>)
+target_compile_options(dio-file-manager PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
+target_compile_options(cui PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
 set_source_files_properties(src/update.c src/ui_update.c src/defaultfm.c src/resident.c src/agent.c
+  src/crash.c src/ui_crash.c src/ui_ghost.c src/ui_what.c src/ui_compare.c src/ui_actions.c src/ui_views.c
+  src/ui_growth.c src/growth.c src/ops.c src/trash.c src/recent.c src/shell.c src/shortcut.c src/clip.c src/sidebar.c src/starred.c src/folderview.c src/dlgtext.c
   PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:MinSizeRel>:/Ob0>")
-target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF>)
+target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/DEBUG:FULL> $<$<CONFIG:MinSizeRel>:/PDBALTPATH:dio-file-manager.pdb> $<$<CONFIG:MinSizeRel>:/NOCOFFGRPINFO> $<$<CONFIG:MinSizeRel>:/EMITTOOLVERSIONINFO:NO> $<$<CONFIG:MinSizeRel>:/INCREMENTAL:NO> $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF>)
 cui_app_target(dio-file-manager)
 
 # The release exe stays within the size budget of docs/design.md (800 KB).

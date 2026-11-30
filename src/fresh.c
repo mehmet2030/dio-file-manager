@@ -1,3 +1,4 @@
+#include "crash.h"
 #include <windows.h>
 #include <process.h>
 #include <stdio.h>
@@ -804,6 +805,7 @@ static DWORD quiet_ms(void) { return g_open ? SETTLE_QUIET_MS : 1000; }
 static DWORD max_ms(void) { return g_open ? SETTLE_MAX_MS : 5000; }
 
 static unsigned __stdcall worker(void *unused) {
+    crash_thread_init();
     (void)unused;
     wchar_t drives[256];
     DWORD dl = GetLogicalDriveStringsW(255, drives);

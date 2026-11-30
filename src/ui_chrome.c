@@ -192,6 +192,7 @@ static void main_menu(const header_plan *hp) {
                     action = 7;
                 }
                 cui_menu_separator(ui);
+                if (ui_crash_available() && ROW("Crash Report\xE2\x80\xA6", .icon = CUI_ICON_FILE_TEXT)) action = 9;
                 if (ROW(ui_update_label(), .icon = CUI_ICON_DOWNLOAD)) action = 8;
                 dfm_menu.item = cui_get_rect(ui, cui_make_id(ui, "Use as Default File Manager"));   /* a menu item does not set the last rect */
             }
@@ -208,6 +209,7 @@ static void main_menu(const header_plan *hp) {
     case 6: fsearch_set_cross(!fsearch_cross()); break;
     case 7: app_toggle_default_fm(); dfm_menu.on = app_default_fm(); break;
     case 8: ui_update_open(); break;
+    case 9: ui_crash_open(); break;
     }
 }
 
@@ -291,6 +293,7 @@ static void paint_eject(cui_ctx *ui, cui_rect r, void *unused) {
 }
 
 static DWORD WINAPI eject_proc(LPVOID unused) {
+    crash_thread_init();
     (void)unused;
     eject.error = fs_eject(eject.root);
     InterlockedExchange(&eject.done, 1);

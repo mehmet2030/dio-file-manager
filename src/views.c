@@ -1,3 +1,4 @@
+#include "crash.h"
 #define COBJMACROS
 #include <windows.h>
 #include <shlobj.h>
@@ -93,6 +94,7 @@ static volatile LONG64 trash_count;
 static HANDLE count_event;
 
 static unsigned __stdcall count_trash(void *unused) {
+    crash_thread_init();
     (void)unused;
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     /* Keep the shell's per-thread cache: rebuilding it on every poll costs CPU. */
@@ -150,6 +152,7 @@ static HRESULT delete_forever(char **ids, size_t n) {
 }
 
 static unsigned __stdcall task_proc(void *unused) {
+    crash_thread_init();
     (void)unused;
     if (T.kind == TK_RESTORE) T.hr = trash_restore((const char *const *)T.ids, T.n);
     else if (T.kind == TK_EMPTY) T.hr = trash_empty();

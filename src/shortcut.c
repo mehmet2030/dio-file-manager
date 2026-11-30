@@ -1,3 +1,4 @@
+#include "crash.h"
 #include <windows.h>
 #include <shobjidl.h>
 #include <process.h>
@@ -55,6 +56,7 @@ static void job_unref(shortcut_job *j) {
 }
 
 static unsigned __stdcall worker(void *arg) {
+    crash_thread_init();
     shortcut_job *j = arg;
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     if (j->read) read_shortcut(j); else check_target(j);

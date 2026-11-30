@@ -1,3 +1,4 @@
+#include "crash.h"
 /* What grew: see growth.h. */
 #include <windows.h>
 #include <process.h>
@@ -349,6 +350,7 @@ typedef struct {
 } scan_batch;
 
 static unsigned __stdcall scan_worker(void *arg) {
+    crash_thread_init();
     scan_batch *b = arg;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     while (!G.stop) {
@@ -360,6 +362,7 @@ static unsigned __stdcall scan_worker(void *arg) {
 }
 
 static unsigned __stdcall thread_main(void *arg) {
+    crash_thread_init();
     (void)arg;
     if (WaitForSingleObject(G.ev, G.delay_ms) == WAIT_OBJECT_0) return 0;
     do {

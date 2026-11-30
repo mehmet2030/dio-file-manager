@@ -1,3 +1,4 @@
+#include "crash.h"
 #define DFM_INTERNAL
 #include "ops.h"
 #include "trash.h"
@@ -318,6 +319,7 @@ retry_target:
     free(dst); return ok;
 }
 static unsigned __stdcall run(void *context) {
+    crash_thread_init();
     ops_job *j = context; size_t i; uint64_t files = 0, bytes = 0;
     for (i = 0; i < j->count; ++i) scan(j, j->sources[i], &files, &bytes);
     if (j->kind == OPS_NEW_FOLDER) files = 1;

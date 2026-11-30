@@ -1,3 +1,4 @@
+#include "crash.h"
 /* The window owns consent. One sleeping worker owns network, staging and the restart transaction. */
 #include "update.h"
 #include <winhttp.h>
@@ -485,6 +486,7 @@ static void cleanup_stale(void) {
     FindClose(h);
 }
 static DWORD WINAPI worker(void *unused) {
+    crash_thread_init();
     (void)unused;
     if (*ready_name) {
         wchar_t commit[140]; swprintf_s(commit, 140, L"%s_commit", ready_name);

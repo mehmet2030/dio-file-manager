@@ -4,6 +4,7 @@
 #include <cui/cui.h>
 #include <cui/cui_app.h>
 #include "fs.h"
+#include "crash.h"
 #include <stdio.h>
 
 enum { LOC_FOLDER = 0, LOC_RECENT, LOC_STARRED, LOC_TRASH, LOC_OTHER, LOC_FRESH };
@@ -168,6 +169,16 @@ bool ui_ghost_renaming(void);
 void ui_update_open(void);
 bool ui_update_is_open(void);
 void ui_update_frame(void);
+void ui_update_close(void);
+void ui_crash_arm(void);
+void ui_crash_open(void);
+void ui_crash_close(void);
+void ui_crash_frame(void);
+bool ui_crash_available(void);
+bool ui_crash_is_open(void);
+bool ui_crash_notice(void);
+void ui_crash_snapshot(FILE *f);
+void ui_crash_note(enum crash_ev ev, uint16_t a, uint16_t b);
 void ui_update_footer(void);
 void ui_update_dot(void);
 const char *ui_update_label(void);

@@ -1,3 +1,4 @@
+#include "crash.h"
 /* The agent base. See agent.h. */
 #include <windows.h>
 #include <stdio.h>
@@ -236,7 +237,8 @@ static HWND g_notify;
 void agent_set_notify(void *window) { g_notify = (HWND)window; }
 
 typedef struct writer { HANDLE h; const char *q; } writer;
-static DWORD WINAPI feed(LPVOID p) {   /* writes the prompt, then closes the pipe so the agent sees the end of its input */
+static DWORD WINAPI feed(LPVOID p) {
+    crash_thread_init();   /* writes the prompt, then closes the pipe so the agent sees the end of its input */
     writer *w = p;
     size_t left = strlen(w->q);
     const char *q = w->q;
@@ -327,6 +329,7 @@ done:
 }
 
 static DWORD WINAPI job_main(LPVOID p) {
+    crash_thread_init();
     agent_job *j = p;
     LONG end = run_once(j, j->cmd);
     /* A Claude Code from before --safe-mode refuses the flag ("unknown option") and answers nothing: once more without it,

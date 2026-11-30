@@ -123,7 +123,11 @@ def new_app(name, *, theme='light', size='1280x800', crash=False):
     os.environ.update(DFM_TEST_REGROOT=r'Software\DioFmTest\update-' + uuid.uuid4().hex,
                       DFM_TEST_LOCAL=str(case / 'launcher'), DFM_TEST_FRESH_ONLY=str(folder),
                       DFM_TEST_GROWTH_ROOTS='', DFM_TEST_NO_AGENTS='1')
-    if crash:
+    os.environ.pop('DFM_TEST_CRASH', None)
+    if crash == 'seh':
+        os.environ['DFM_TEST_CRASH'] = 'startup'
+        os.environ.pop('DFM_TEST_UPDATE_CRASH', None)
+    elif crash:
         os.environ['DFM_TEST_UPDATE_CRASH'] = '1'
     else:
         os.environ.pop('DFM_TEST_UPDATE_CRASH', None)
@@ -626,8 +630,8 @@ def inside():
         finally:
             FEED['slow'] = False
             a.close()
-        for crash in (False, True):
-            a = new_app('rollback' if crash else 'swap', crash=crash)
+        for crash in (False, True, 'seh'):
+            a = new_app('rollback-seh' if crash == 'seh' else 'rollback' if crash else 'swap', crash=crash)
             try:
                 before = base.EXE.read_bytes()
                 default_command(a, 'on')
@@ -643,6 +647,8 @@ def inside():
                         assert 'Close other' in a.snap()['update']['error']
                     finally:
                         other.close()
+                launcher = Path(os.environ['DFM_TEST_LOCAL']) / 'dio-file-manager-launcher.exe'
+                launcher_before = launcher.read_bytes()
                 button(a, 'primary')
                 if crash:
                     until(a, 6, 15)
@@ -650,6 +656,10 @@ def inside():
                     assert base.EXE.read_bytes() == before
                     assert a.msg(0) < .05
                     default_command(a, 'status')
+                    assert launcher.read_bytes() == launcher_before
+                    if crash == 'seh':
+                        report = base.WORK / 'appdata/dio-file-manager/last-crash.txt'
+                        assert report.exists() and 'exception=0xC0000005' in report.read_text()
                     results.append('crashing successor rollback restores identical bytes and keeps the old window usable')
                 else:
                     successor(a)

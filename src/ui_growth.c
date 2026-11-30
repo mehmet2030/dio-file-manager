@@ -27,6 +27,7 @@ static HANDLE paint_event;
 static volatile LONG64 paint_ticks[52];
 
 static unsigned __stdcall write_paints(void *unused) {
+    crash_thread_init();
     bool written[52] = { false };
     (void)unused;
     while (WaitForSingleObject(paint_event, INFINITE) == WAIT_OBJECT_0) {

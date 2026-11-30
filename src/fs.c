@@ -1,3 +1,4 @@
+#include "crash.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <process.h>
@@ -292,6 +293,7 @@ static unsigned test_list_delay_ms;
 void fs_test_list_delay(unsigned ms) { test_list_delay_ms = ms; }
 
 static unsigned __stdcall list_thread(void *arg) {
+    crash_thread_init();
     fs_list *l = arg;
     for (unsigned waited = 0; waited < test_list_delay_ms && !l->abandoned; waited += 20) Sleep(20);
     if (l->vkind) {

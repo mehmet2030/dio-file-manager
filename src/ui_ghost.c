@@ -294,6 +294,7 @@ bool ui_ghost_f2_tab(void) {   /* the F2 box takes the suggestion once per Tab *
 /* ---- accept and undo: the app's own rename job, one name after the other on one worker ---- */
 
 static DWORD WINAPI worker_main(LPVOID p) {
+    crash_thread_init();
     batch *b = p;
     ops_state *st = malloc(sizeof *st);   /* large: heap */
     for (int i = 0; i < b->n && st; i++) {

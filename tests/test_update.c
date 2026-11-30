@@ -45,6 +45,15 @@ static void parser(void) {
     replace(s, "\"body\":", "\"deep\":[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]],\"body\":"); assert(!update_parse(s, strlen(s), &r));
     replace(s, "\"assets\":[", "\"assets\":[{\"name\":\"large.zip\",\"size\":200000000,\"digest\":\"sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"browser_download_url\":\"https://github.com/large.zip\"},");
     assert(update_parse(s, strlen(s), &r) && r.size == 800000);
+    /* Release symbols are unrelated assets, regardless of order, size or digest shape. */
+    const char *digests[] = {"null", "\"sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""};
+    for (int d = 0; d < 2; d++) for (int order = 0; order < 2; order++) {
+        char pdb[512], needle[2048];
+        snprintf(pdb, sizeof pdb, "{\"name\":\"dio-file-manager.pdb\",\"size\":12582912,\"digest\":%s,\"browser_download_url\":\"https://github.com/symbols.pdb\"}", digests[d]);
+        if (!order) { snprintf(needle, sizeof needle, "\"assets\":[%s,", pdb); replace(s, "\"assets\":[", needle); }
+        else { snprintf(needle, sizeof needle, ",%s]}", pdb); replace(s, "]}", needle); }
+        assert(update_parse(s, strlen(s), &r) && r.size == 800000 && !strcmp(r.tag, "v0.1.14"));
+    }
     assert(!update_parse("{}", 2, &r)); assert(!update_parse(release_json, 65537, &r));
 }
 static void urls(void) {

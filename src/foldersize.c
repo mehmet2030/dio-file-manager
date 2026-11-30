@@ -1,3 +1,4 @@
+#include "crash.h"
 /* Folder sizes: see foldersize.h. Entering a folder measures every child folder again; nothing is kept up to date
  * while a folder stays open, and nothing runs when nothing is being measured (no watcher, no timer).
  * Every directory found is its own task in one pool of 8 below-normal workers (NtQueryDirectoryFile, a big buffer, no
@@ -370,6 +371,7 @@ static void run_task(task *t, BYTE *buf, wchar_t *scratch) {
 }
 
 static unsigned __stdcall worker_thread(void *arg) {
+    crash_thread_init();
     (void)arg;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     BYTE *buf = malloc(WALK_BUF);
@@ -391,6 +393,7 @@ static unsigned __stdcall worker_thread(void *arg) {
 /* ---- the manager: only the throttled wake-up of the window; it sleeps until one is due ---- */
 
 static unsigned __stdcall manager_thread(void *arg) {
+    crash_thread_init();
     (void)arg;
     for (;;) {
         DWORD wait = INFINITE;

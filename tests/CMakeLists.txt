@@ -71,6 +71,13 @@ target_compile_definitions(dfm-folderview-tests PRIVATE UNICODE _UNICODE WIN32_L
 target_compile_options(dfm-folderview-tests PRIVATE /W4 /WX /utf-8)
 add_test(NAME dfm-folderview COMMAND dfm-folderview-tests)
 
+add_executable(dfm-crash-tests test_crash.c ../src/crash.c)
+add_dependencies(dfm-crash-tests dfm-version dio-file-manager)
+target_include_directories(dfm-crash-tests PRIVATE ../src ${CMAKE_BINARY_DIR})
+target_compile_definitions(dfm-crash-tests PRIVATE DFM_CRASH_TEST UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
+target_compile_options(dfm-crash-tests PRIVATE /W4 /WX /utf-8)
+add_test(NAME dfm-crash COMMAND dfm-crash-tests $<TARGET_FILE:dio-file-manager>)
+
 # Console check, no window: the use checks must never move or hold the real pointer (see tests/README.md).
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_FOUND)

@@ -1,3 +1,4 @@
+#include "crash.h"
 /* The open folder follows the disk: one worker thread per watched folder holds a ReadDirectoryChangesW (no subtree) and
  * tells the window when a burst of changes has settled. Idle, the worker waits with no timeout. The folder's handle is
  * shared for delete, and it is closed on Windows' query-remove of its device (and when the folder is left), so it never
@@ -93,6 +94,7 @@ static void fire(watch *w) {
 }
 
 static unsigned __stdcall watch_thread(void *arg) {
+    crash_thread_init();
     watch *w = arg;
     BYTE *buf = malloc(BUF_BYTES), *copy = malloc(BUF_BYTES);
     HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);

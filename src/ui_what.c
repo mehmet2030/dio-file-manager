@@ -19,6 +19,7 @@ void ui_what_shutdown(void) {
 }
 
 void ui_what_start(void) {
+    ui_crash_note(CR_AGENT, 0, 0);
     if (A.loc != LOC_FOLDER || A.searching || A.sel_n != 1 || A.cursor < 0 || A.cursor >= A.vis_n ||
         !A.sel[A.cursor] || (app_item(A.cursor)->flags & FS_INCOMING)) return;
     int a, m;

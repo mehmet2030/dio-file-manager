@@ -1,3 +1,4 @@
+#include "crash.h"
 #define COBJMACROS
 #include "imgdec.h"
 #include "fs.h"
@@ -77,6 +78,7 @@ done:
 }
 
 static unsigned __stdcall run(void *arg) {
+    crash_thread_init();
     imgdec_job *j = arg;
     HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     bool ok = SUCCEEDED(com) && decode(j);

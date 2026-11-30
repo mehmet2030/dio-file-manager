@@ -14,8 +14,9 @@ static char offered[24];
 static cui_rect primary, later, skip, notes, footer;
 static bool notice;
 static bool busy(void) { return S.state == UP_CHECKING || S.state == UP_DOWNLOADING || S.state == UP_APPLYING; }
+void ui_update_close(void) { open = false; }
 bool ui_update_is_open(void) { return open; }
-void ui_update_open(void) { update_get(&S); if (!S.attention && S.state != UP_READY && !busy()) update_request(UP_CHECK); open = true; A.sidebar_open = false; ui_popups_close_all(A.ui); }
+void ui_update_open(void) { ui_crash_close(); ui_crash_note(CR_UPDATE, 1, 0); update_get(&S); if (!S.attention && S.state != UP_READY && !busy()) update_request(UP_CHECK); open = true; A.sidebar_open = false; ui_popups_close_all(A.ui); }
 const char *ui_update_label(void) {
     static char label[64]; update_get(&S);
     if (S.state == UP_READY) return "Restart to Update";
@@ -48,7 +49,7 @@ void ui_update_footer(void) {
 }
 void ui_update_frame(void) {
     cui_ctx *ui = A.ui; update_get(&S);
-    if (S.attention && S.state == UP_AVAILABLE && strcmp(offered, S.release.tag)) {
+    if (!ui_crash_notice() && S.attention && S.state == UP_AVAILABLE && strcmp(offered, S.release.tag)) {
         strcpy_s(offered, sizeof offered, S.release.tag);
         if (S.notice) {
             char text[64]; snprintf(text, sizeof text, "Update %s available", S.release.tag);

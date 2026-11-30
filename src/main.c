@@ -58,7 +58,7 @@ static void nav_press(int dir) {
 
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
-    if (m == WM_DFM_UPDATE) { if (w == 1) defaultfm_sync(); if (A.ui) cui_request_redraw(A.ui); return 0; }
+    if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DFM_SIZES || m == WM_DFM_WATCH) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
@@ -236,6 +236,7 @@ void app_resort(void) {
 static void poll_list(void) {
     if (!A.list || A.list_seen || fs_list_state(A.list) == FS_LOADING) return;
     A.list_seen = true;
+    ui_crash_note(CR_LIST_DONE, 0, 0);
     if (fs_list_state(A.list) == FS_DONE &&
         (A.list->sort_key != A.sort_key || A.list->sort_desc != A.sort_desc || A.sort_key == FS_SORT_SIZE)) {
         sizes_fill();
@@ -757,6 +758,7 @@ static void frame(void) {
             cui_sheet_end(ui);
         }
     }
+    ui_crash_frame();
     ui_update_frame();
     typed_letters();
     ui_tree_after_frame();
@@ -913,6 +915,7 @@ static void test_snapshot(const char *base) {
             A.sort_key, A.sort_desc ? 1 : 0, A.view_own ? 1 : 0, A.view_diff_default ? 1 : 0,
             A.zoom_rect.x, A.zoom_rect.y, A.zoom_rect.w, A.zoom_rect.h); json_text(f, A.search);
     ui_update_snapshot(f);
+    ui_crash_snapshot(f);
     ui_toast_snapshot(f);
     fsearch_chip_snapshot(f);
     fprintf(f, ",\"type_w\":%.1f", A.view == VIEW_LIST ? ui_list_column_width(3) : 0.0f);   /* the Type column of the folder list */
@@ -1033,6 +1036,8 @@ int main(void) {
         defaultfm_arrival(&rq);
     } else if (!o.path[0] && test_base[0]) { memset(&rq, 0, sizeof rq); rq.kind = REQ_HOME; defaultfm_arrival(&rq); }
     if (!update_enter(o.update_ready)) return 4;
+    crash_init(o.update_ready[0] ? CRASH_MODE_UPDATE_SUCCESSOR : o.shot[0] ? CRASH_MODE_SHOT : CRASH_MODE_GUI, test_base);
+    if (o.update_ready[0]) crash_test_trigger("startup");
     OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
     bool shot = o.shot[0] != 0;
     g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
@@ -1087,6 +1092,7 @@ int main(void) {
     if (rq.kind == REQ_FOLDER && rq.select[0]) act_reselect(rq.select);   /* "show in folder": open the folder, select the file */
     if (!o.update_ready[0]) defaultfm_sync();
     update_start(hwnd, shot, test_mode, o.update_ready);
+    if (!shot && !o.update_ready[0]) ui_crash_arm();
     app_navigate(start);
     if (o.loc) { char e[3] = { '@', (char)('0' + o.loc), 0 }; app_navigate(e); }
     if (o.view >= 0 || o.zoomv >= 0) app_apply_cli_view();
@@ -1105,6 +1111,7 @@ int main(void) {
     while (cui_app_frame(g_app)) {
         window_frame(A.ui, o.test_state);
         frames++;
+        if (frames == 4) { crash_test_trigger("ui"); crash_test_trigger("worker"); }
         if (frames >= 3 && (A.list_seen || A.loc == LOC_OTHER)) update_first_frame();
         if (shot && frames > 45 && sizes_settled() && ((A.list && fs_list_state(A.list) != FS_LOADING && A.list_seen) || A.loc == LOC_OTHER)) {
             if (o.select[0] && A.sel_n == 0)

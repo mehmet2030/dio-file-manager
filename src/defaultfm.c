@@ -1,3 +1,4 @@
+#include "crash.h"
 /* Dio File Manager as Windows' default file manager: HKCU registration, the launcher, and the requests Explorer
  * would have received. Nothing here needs administrator rights. See docs/architecture.md. */
 #include <windows.h>
@@ -559,6 +560,7 @@ static HANDLE refresh_thread;
 void defaultfm_quiesce(void) { if (refresh_thread) { WaitForSingleObject(refresh_thread, INFINITE); CloseHandle(refresh_thread); refresh_thread = NULL; } }
 
 static DWORD WINAPI refresh_launcher(void *arg) {
+    crash_thread_init();
     wchar_t *three = arg, *self = three, *launcher = three + MAX_PATH, *args = three + 2 * MAX_PATH, part[MAX_PATH + 8];
     if (!same_content(self, launcher)) {
         bool was = resident_running();

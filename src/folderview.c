@@ -1,3 +1,4 @@
+#include "crash.h"
 /* Global default view/sort and per-folder overrides with nearest-ancestor inheritance.
  * Pure Win32 + C (no CUI) so console tests can exercise every path, inheritance, multi-process merge and LRU edge case. */
 #include <windows.h>
@@ -637,6 +638,7 @@ static bool apply_deltas(fv_table *t, const fv_delta_list *dl) {
 }
 
 static unsigned __stdcall writer_proc(void *unused) {
+    crash_thread_init();
     (void)unused;
     unsigned long pid = (unsigned long)GetCurrentProcessId();
     wchar_t view_tmp[64], fold_tmp[64];

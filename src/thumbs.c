@@ -1,3 +1,4 @@
+#include "crash.h"
 #define COBJMACROS
 #include "thumbs.h"
 #include <windows.h>
@@ -106,6 +107,7 @@ done:
 }
 
 static unsigned __stdcall run(void *arg) {
+    crash_thread_init();
     thumbs_cache *c = arg;
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     for (;;) {
