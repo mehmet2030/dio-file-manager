@@ -319,7 +319,7 @@ static void compute(float w, float h) {
 
 static cui_color tint(cui_ctx *ui, cui_color base, float t) { return cui_mix(cui_color_of(ui, CUI_COLOR_SURFACE), cui_color_of(ui, base), t); }
 
-static void text_at(cui_ctx *ui, float x, float y, float size, cui_color c, const char *s) { cui_draw_text(ui, CUI_FONT_BODY, size, (cui_vec2){ x, y }, c, s, -1); }
+static void text_at(cui_ctx *ui, float x, float y, float size, cui_color c, const char *s) { ui_draw_text_ltr(ui, CUI_FONT_BODY, size, (cui_vec2){ x, y }, c, s, -1); }
 
 /* name, then percent and size under it when the box is tall enough; nothing when it is too small to read */
 static void label(cui_ctx *ui, cui_rect b, const char *name, const char *meta, float nsize) {

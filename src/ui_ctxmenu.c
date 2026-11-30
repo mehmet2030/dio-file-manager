@@ -423,8 +423,25 @@ static struct {
 
 bool ui_band_dragging(void) { return band.dragging; }
 
+/* Draw and measure filename/path text with an explicit LTR paragraph base (matching cui_text's LTR default)
+ * so RTL names keep their extension on the right and leading dot on the left in every view. */
+void ui_draw_text_ltr(cui_ctx *ui, cui_font font, float size, cui_vec2 pos, cui_color color, const char *text, int len) {
+    cui_direction prev = ui->text_direction;
+    ui->text_direction = CUI_DIRECTION_LTR;
+    cui_draw_text(ui, font, size, pos, color, text, len);
+    ui->text_direction = prev;
+}
+
+cui_text_metrics ui_measure_text_ltr(cui_ctx *ui, cui_font font, float size, const char *text, int len) {
+    cui_direction prev = ui->text_direction;
+    ui->text_direction = CUI_DIRECTION_LTR;
+    cui_text_metrics m = cui_measure_text(ui, font, size, text, len);
+    ui->text_direction = prev;
+    return m;
+}
+
 float ui_body_text_w(const char *s) {   /* the width cui_text gives s at the theme's body size */
-    return cui_measure_text(A.ui, CUI_FONT_BODY, cui__fs(A.ui, A.ui->theme.text_body), s, (int)strlen(s)).width;
+    return ui_measure_text_ltr(A.ui, CUI_FONT_BODY, cui__fs(A.ui, A.ui->theme.text_body), s, (int)strlen(s)).width;
 }
 
 void ui_band_cancel(void) {
