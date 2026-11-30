@@ -34,6 +34,10 @@ file(GLOB DFM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 # The .rc embeds the icon (resource id 1: CUI loads it as the window class icon).
 add_executable(dio-file-manager ${DFM_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src/dio-file-manager.rc)
 target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set(DFM_LOCAL_UPDATE_FEED "" CACHE STRING "Loopback-only local bootstrap feed (never for releases)")
+if(DFM_LOCAL_UPDATE_FEED)
+  target_compile_definitions(dio-file-manager PRIVATE "DFM_LOCAL_UPDATE_FEED=L\"${DFM_LOCAL_UPDATE_FEED}\"")
+endif()
 set(DFM_RELEASE_VERSION "" CACHE STRING "Release tag selected by the release workflow")
 add_custom_target(dfm-version
   COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/dfm-version.h
@@ -46,7 +50,11 @@ target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
   COMPILE_DEFINITIONS CUI_TEXT_SHAPING)
 target_compile_definitions(dio-file-manager PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32)
+target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32 winhttp bcrypt)
+# Whole-program optimization keeps the updater inside the existing 800 KB budget.
+set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
+target_compile_options(dio-file-manager PRIVATE /Gw $<$<CONFIG:MinSizeRel>:/Ob0>)
+target_compile_options(cui PRIVATE $<$<CONFIG:MinSizeRel>:/Ob0>)
 cui_app_target(dio-file-manager)
 
 # The release exe stays within the size budget of docs/design.md (800 KB).

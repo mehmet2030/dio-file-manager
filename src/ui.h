@@ -163,6 +163,15 @@ bool act_drop_files(char **paths, size_t n, const char *dest, bool move);   /* a
 bool act_drop_allowed(void);                /* no dialog holds the window */
 void act_jobs_snapshot(FILE *f);
 bool ui_dialog_begin(cui_ctx *ui, const char *title, bool *open, const char *description, bool persistent, bool no_close_button); /* every dialog: names shortened by dlg_short_name, long words broken to fit */
+bool act_safe_to_restart(void);
+bool ui_ghost_renaming(void);
+void ui_update_open(void);
+void ui_update_frame(void);
+void ui_update_footer(void);
+void ui_update_dot(cui_rect r);
+const char *ui_update_label(void);
+void ui_update_snapshot(FILE *f);
+const char *app_test_base(void);
 void act_shutdown(void);
 void ui_sidebar_snapshot(FILE *f);
 void ui_sidebar_shutdown(void);

@@ -194,10 +194,13 @@ static void main_menu(const header_plan *hp) {
                     app_toggle_default_fm();
                     dfm_menu.on = app_default_fm();
                 }
+                cui_menu_separator(ui);
+                if (ROW(ui_update_label(), .icon = CUI_ICON_DOWNLOAD)) ui_update_open();
                 dfm_menu.item = cui_get_rect(ui, cui_make_id(ui, "Use as Default File Manager"));   /* a menu item does not set the last rect */
             }
             cui_menu_end(ui);
         }
+        ui_update_dot(dfm_menu.button);
         dfm_menu.was_open = menu_open;
         chrome_veil();
     }
@@ -440,9 +443,7 @@ void ui_sidebar_places(void) {
         row_rclick(cui_last_rect(ui), "", false);
     }
     version_rect = cui_get_rect(ui, cui_make_id(ui, "version-footer"));
-    cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER) {
-        cui_text(ui, DFM_VERSION, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
-    }
+    ui_update_footer();
     if (!sbm.hit && sidebar_any_hidden() && sb_right_click(in_rect(pane, cui_mouse_pos(ui)))) { sbm.hit = sbm.open_here = true; sbm.key[0] = 0; }   /* empty space in the pane */
     row_menu();
 }

@@ -64,6 +64,8 @@ static struct {
 static void toast_info(const char *title, const char *desc) { cui_toast(A.ui, title, .description = desc, .duration = 6); }
 static void toast_bad(const char *title, const char *desc) { cui_toast(A.ui, title, .description = desc, .tone = CUI_TONE_DANGER, .duration = 8); }
 
+bool ui_ghost_renaming(void) { return G.worker != NULL; }
+
 bool ui_ghost_active(void) { return G.n > 0; }   /* grey names are on screen: the cells are a line taller */
 
 const char *ui_ghost_for(const char *name) {

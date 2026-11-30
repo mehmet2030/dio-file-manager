@@ -1,5 +1,27 @@
 # Operations checks
 
+## Automatic updates
+
+`dfm-update` compiles update.c with /W4 /WX. Its console cases cover strict versions and local suffixes,
+structural JSON (spoofed body, escapes, nested unknown fields, duplicates, malformed values, draft/prerelease,
+asset binding and missing/malformed digests), production/loopback URL policy, BCrypt hash and PE checks,
+atomic profile writes, successful swap/restore, missing staging and a locked executable.
+All fixtures live under DFM_TEST_WORK.
+
+The explicit `dfm-update-tests.exe --live` check makes a read-only request to GitHub's real latest-release API,
+downloads its actual executable through WinHTTP's restricted redirect path, and verifies its digest and x64 GUI headers.
+It is separate from CTest so ordinary runs do not depend on network availability or GitHub's rate limit.
+
+`tests/use/update_smoke.py` requires DFM_EXE (local build A), DFM_UPDATE_TARGET (production v0.1.14 build B),
+DFM_USE_WORK and optionally DFM_UPDATE_SHOTS. It runs through correct/hidden.py, serves a loopback fixture on
+127.0.0.1 port zero, and isolates app copies, profile, launcher and registry. `--budgets` adds the shared five-window
+CPU checks (<0.1% of one core); slow-download message response is limited to 50 ms.
+The state snapshot has an `update` object with state, open, attention, tag, version, error, done and control rectangles.
+The test uses the same click/keyboard driver as existing use tests and adopts the successor process after restart.
+
+Before every window run, use gaming.py check. Exit 3 defers the run. Build/log/fixture/TEMP/TMP paths must remain
+inside the task sandbox; never install a test executable over LOCALAPPDATA/Programs/Dio File Manager.
+
 ## Merge queue
 
 `queue_check.py typecheck` builds the candidate in MinSizeRel, including the

@@ -12,6 +12,7 @@
 #include "defaultfm.h"
 #include "defaultfm_int.h"
 #include "resident.h"
+#include "update.h"
 #include "fs.h"
 
 enum { LOC_RECENT_ = 1, LOC_TRASH_ = 3, LOC_OTHER_ = 4 };   /* the values of LOC_* in ui.h */
@@ -554,6 +555,9 @@ bool defaultfm_disable(void) {
 /* The compare reads 0.5 MB twice (53 ms on the first start after the exe was written, under 1 ms later), so it runs
  * beside the window. The new copy is written under another name and renamed over the launcher, so closing the app
  * in the middle never leaves a half launcher. */
+static HANDLE refresh_thread;
+void defaultfm_quiesce(void) { if (refresh_thread) { WaitForSingleObject(refresh_thread, INFINITE); CloseHandle(refresh_thread); refresh_thread = NULL; } }
+
 static DWORD WINAPI refresh_launcher(void *arg) {
     wchar_t *three = arg, *self = three, *launcher = three + MAX_PATH, *args = three + 2 * MAX_PATH, part[MAX_PATH + 8];
     if (!same_content(self, launcher)) {
@@ -576,8 +580,9 @@ static void refresh_launcher_later(const wchar_t *self, const wchar_t *launcher,
     wcscpy_s(three, MAX_PATH, self);
     wcscpy_s(three + MAX_PATH, MAX_PATH, launcher);
     wcsncpy_s(three + 2 * MAX_PATH, MAX_PATH, args, _TRUNCATE);
+    defaultfm_quiesce();
     t = CreateThread(NULL, 0, refresh_launcher, three, 0, NULL);
-    if (t) CloseHandle(t); else free(three);
+    if (t) refresh_thread = t; else free(three);
 }
 
 void defaultfm_sync(void) {
@@ -960,6 +965,7 @@ int defaultfm_launcher_main(void) {
         args[kept++] = argv[i];
     }
     paths();
+    if (dfm_get_string(HKEY_CURRENT_USER, state_base, L"App", app, MAX_PATH) && !update_wait_install(app)) return 0;
     if (dfm_get_string(HKEY_CURRENT_USER, state_base, L"App", app, MAX_PATH) && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) {
         _snwprintf_s(cmd, 32768, _TRUNCATE, L"\"%s\" %s", app, tail);
         STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi;

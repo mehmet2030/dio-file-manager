@@ -25,6 +25,7 @@
 #include "resident.h"
 #include "watch.h"
 #include "fresh.h"
+#include "update.h"
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
@@ -57,6 +58,7 @@ static void nav_press(int dir) {
 
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
+    if (m == WM_DFM_UPDATE) { if (w == 1) defaultfm_sync(); if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DFM_SIZES || m == WM_DFM_WATCH) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
@@ -751,6 +753,7 @@ static void frame(void) {
             cui_sheet_end(ui);
         }
     }
+    ui_update_frame();
     typed_letters();
     ui_tree_after_frame();
     dnd_frame_end();
@@ -763,6 +766,7 @@ static void frame(void) {
 typedef struct options {
     char shot[FS_PATH_MAX], path[FS_PATH_MAX], select[260], search[256];
     char test_state[FS_PATH_MAX];
+    wchar_t update_ready[128];
     wchar_t *req[8];               /* what Explorer would get: a path, a shell: place, /select,file ... */
     int req_n;
     char default_fm[8];            /* --default-fm on|off|status */
@@ -786,6 +790,7 @@ static void parse_args(options *o) {
         const wchar_t *a = argv[i];
         bool more = i + 1 < argc;
         if (!wcscmp(a, L"--shot") && more) arg_u8(argv[++i], o->shot, sizeof o->shot);
+        else if (!wcscmp(a, L"--update-ready") && more) wcsncpy_s(o->update_ready, 128, argv[++i], _TRUNCATE);
         else if (!wcscmp(a, L"--test-state") && more) arg_u8(argv[++i], o->test_state, sizeof o->test_state);
         else if (!wcscmp(a, L"--path") && more) arg_u8(argv[++i], o->path, sizeof o->path);
         else if (!wcscmp(a, L"--loc") && more) { ++i; o->loc = !wcscmp(argv[i], L"recent") ? LOC_RECENT : !wcscmp(argv[i], L"starred") ? LOC_STARRED : !wcscmp(argv[i], L"trash") ? LOC_TRASH : !wcscmp(argv[i], L"other") ? LOC_OTHER : !wcscmp(argv[i], L"fresh") ? LOC_FRESH : 0; }
@@ -806,6 +811,9 @@ static void parse_args(options *o) {
 /* ---- default file manager ---- */
 
 static wchar_t test_base[FS_PATH_MAX];       /* --test-state, wide: the registered commands carry it in checks */
+
+static const char *test_base_u8 = "";
+const char *app_test_base(void) { return test_base_u8; }
 
 bool app_default_fm(void) { return defaultfm_enabled(); }
 
@@ -900,6 +908,7 @@ static void test_snapshot(const char *base) {
             A.content_w, A.cell_h, A.probe_idx, ui_band_dragging(), A.zv, app_icon_size(), (int)(A.zv + 0.5f), A.last_icon, A.column_rows,
             A.sort_key, A.sort_desc ? 1 : 0, A.view_own ? 1 : 0, A.view_diff_default ? 1 : 0,
             A.zoom_rect.x, A.zoom_rect.y, A.zoom_rect.w, A.zoom_rect.h); json_text(f, A.search);
+    ui_update_snapshot(f);
     ui_toast_snapshot(f);
     fsearch_chip_snapshot(f);
     fprintf(f, ",\"type_w\":%.1f", A.view == VIEW_LIST ? ui_list_column_width(3) : 0.0f);   /* the Type column of the folder list */
@@ -996,6 +1005,8 @@ int main(void) {
     if (defaultfm_is_launcher()) return defaultfm_launcher_main();   /* the registered command: no window, no CUI */
     memset(&o, 0, sizeof o);
     parse_args(&o);
+    if (o.test_state[0] && o.update_ready[0] && getenv("DFM_TEST_UPDATE_CRASH")) return 5;
+    test_base_u8 = o.test_state;
     if (o.test_state[0]) { fs_u8_to_w(o.test_state, test_base, FS_PATH_MAX); defaultfm_test_mode(test_base); }
     if (o.default_fm[0]) {
         if (!strcmp(o.default_fm, "on")) {
@@ -1017,6 +1028,7 @@ int main(void) {
         if (rq.kind == REQ_PLACE) o.loc = rq.loc;
         defaultfm_arrival(&rq);
     } else if (!o.path[0] && test_base[0]) { memset(&rq, 0, sizeof rq); rq.kind = REQ_HOME; defaultfm_arrival(&rq); }
+    if (!update_enter(o.update_ready)) return 4;
     OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
     bool shot = o.shot[0] != 0;
     g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
@@ -1069,7 +1081,8 @@ int main(void) {
     const char *start = o.path[0] ? o.path : A.places[0];
     if (!start[0] || !fs_is_dir(start)) start = A.drive_n ? A.drives[0].root : "C:\\";
     if (rq.kind == REQ_FOLDER && rq.select[0]) act_reselect(rq.select);   /* "show in folder": open the folder, select the file */
-    defaultfm_sync();
+    if (!o.update_ready[0]) defaultfm_sync();
+    update_start(hwnd, shot, test_mode, o.update_ready);
     app_navigate(start);
     if (o.loc) { char e[3] = { '@', (char)('0' + o.loc), 0 }; app_navigate(e); }
     if (o.view >= 0 || o.zoomv >= 0) app_apply_cli_view();
@@ -1088,6 +1101,7 @@ int main(void) {
     while (cui_app_frame(g_app)) {
         window_frame(A.ui, o.test_state);
         frames++;
+        if (frames >= 3 && A.list_seen) update_first_frame();
         if (shot && frames > 45 && sizes_settled() && ((A.list && fs_list_state(A.list) != FS_LOADING && A.list_seen) || A.loc == LOC_OTHER)) {
             if (o.select[0] && A.sel_n == 0)
                 for (int i = 0; i < A.vis_n; i++)
@@ -1109,6 +1123,8 @@ int main(void) {
         }
         if (shot && frames > 600) { rc = 3; break; }
     }
+    update_stop();
+    defaultfm_quiesce();
     growth_stop();
     fsz_stop();
     dnd_shutdown();

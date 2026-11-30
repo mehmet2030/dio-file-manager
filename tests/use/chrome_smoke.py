@@ -572,6 +572,7 @@ def inside():
             step(0x26, 'Up on a freshly opened menu')
             step(0x26, 'a second Up on a freshly opened menu')
             step(0x26, 'a third Up on a freshly opened menu')
+            step(0x26, 'a fourth Up on a freshly opened menu')
             a.key(13)
             a.until(f'{cw} px: Enter did not pick Show Hidden Files', lambda: a.snap()['hidden'] != before)
 
@@ -678,7 +679,7 @@ def inside():
         a.click(*g.mid(hdr[3]))
         a.until('The main menu did not open', lambda: a.snap()['popups'] >= 1)
         time.sleep(.4)
-        assert len(a.snap()['menu_rows']) == 6, f"The 360 px main menu should hold Theme, Show Hidden Files, Match Across Keyboards and the default file manager switch only: {a.snap()['menu_rows']}"
+        assert len(a.snap()['menu_rows']) == 7, f"The 360 px main menu should also hold Check for Updates: {a.snap()['menu_rows']}"
 
     def menu_switch(a, theme):
         """The main menu holds the default file manager switch inside the window, in the sidebar (1280 px) and in the narrow header menu (360 px)."""

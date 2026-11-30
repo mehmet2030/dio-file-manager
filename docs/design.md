@@ -1,5 +1,23 @@
 # Design
 
+## Automatic updates
+
+Updates use the existing version footer and Main Menu. Idle chrome has no banner or spinner.
+The footer keeps its 32 px height and muted 12 px version; clicking it opens the update dialog.
+An available release replaces the long local-build identity with “Update” and an accent version badge.
+A 6 px accent dot on the existing Main Menu button carries this signal when the sidebar is hidden.
+The last menu row reads Check for Updates, Update to vX.Y.Z, or Restart to Update.
+One eight-second toast offers Update for each unskipped release.
+
+The 280 px dialog puts Download Update first, then Later and Skip Version, with Release Notes one step away.
+Download shows progress and Cancel. Only verified bytes expose Restart to Update.
+Restart refuses active file work and other windows of this installation. A failed successor leaves the old window usable
+and reports Update rolled back. Downloads and restarts each require the user's click.
+Local bootstrap builds label this surface Local update preview and use a separate update-local.txt profile.
+The v0.1.14 target is a shipping build with only the GitHub feed.
+
+The 819,200-byte executable cap remains unchanged. MinSizeRel uses whole-program optimization across the app and CUI.
+
 Dio File Manager works and looks like GNOME Files (Nautilus 46/47, libadwaita),
 painted in Dio's colours so it feels like Dio Tools. Omid's words (2026-11-13):
 «دقیقاً کلون همون gnome file manager رو با cui برام بساز ... از ترکیب رنگ و

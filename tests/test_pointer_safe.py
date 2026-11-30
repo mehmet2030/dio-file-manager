@@ -122,7 +122,7 @@ class PointerSafeTest(unittest.TestCase):
         self.assertEqual(found, [], 'These lines match the guard on the pointer:\n' + '\n'.join(found))
 
     def test_no_check_joins_or_takes_over_input_beyond_the_two_that_need_it(self):
-        found = [v for f in sorted(TESTS.rglob('*.py')) if '__pycache__' not in f.parts and f != Path(__file__)
+        found = [v for f in sorted(TESTS.rglob('*.py')) if '__pycache__' not in f.parts and f != Path(__file__).resolve()
                  for v in join_violations(f.read_text(encoding='utf-8'), f.relative_to(TESTS).as_posix())]
         found += [f'{f.relative_to(TESTS).as_posix()}: {call}' for f in sorted(TESTS.rglob('*'))
                  if f.suffix.lower() in JOIN_OTHER_SOURCES for call in JOIN_CALLS

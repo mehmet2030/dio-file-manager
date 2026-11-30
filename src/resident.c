@@ -12,6 +12,7 @@
 #include <wchar.h>
 #include "resident.h"
 #include "defaultfm.h"
+#include "update.h"
 #include "defaultfm_int.h"
 
 static const wchar_t *CLASS_NAME = L"DioFileManagerResident";
@@ -242,6 +243,7 @@ static void open_home(void) {
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
     if (bridge) { dfm_explorer_open(); log_line(L"bridge-open", NULL); return; }
+    if (dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) && !update_wait_install(app)) return;
     if (defaultfm_enabled() && dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) &&
         GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) {
         _snwprintf_s(cmd, 1500, _TRUNCATE, L"\"%s\"%s%s", app, tail[0] ? L" " : L"", tail);
@@ -273,6 +275,7 @@ static void take_window(HWND h) {
         if (taken[i].t < taken[slot].t) slot = i;
     }
     taken[slot].h = h; taken[slot].t = now;
+    if (dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) && !update_wait_install(app)) return;
     if (bridge || !defaultfm_enabled() || !dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) ||
         GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES) return;
     _snwprintf_s(cmd, 1500, _TRUNCATE, L"\"%s\" --take-window %llx%s%s", app, (unsigned long long)(ULONG_PTR)h, tail[0] ? L" " : L"", tail);

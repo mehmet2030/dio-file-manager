@@ -16,6 +16,7 @@
 #include "views.h"
 #include "recent.h"
 #include "shortcut.h"
+#include "update.h"
 
 enum { POP_NONE = 0, POP_RENAME, POP_NEWDIR };
 
@@ -271,14 +272,14 @@ void act_free_paths(char **p, size_t n) { free_paths(p, n); }
 
 /* Files dropped on the shown folder, a folder or a sidebar place: copy or move them into dest, or (dest NULL) into the Recycle Bin. */
 bool act_drop_files(char **paths, size_t n, const char *dest, bool move) {
-    if (!n) return false;
+    if (!n || !act_drop_allowed()) return false;
     bool ok = dest ? start_job(move ? OPS_MOVE : OPS_COPY, paths, n, dest, NULL, move ? "Moving files" : "Copying files")
                    : start_job(OPS_TRASH, paths, n, NULL, NULL, "Moving to Trash");
     if (ok) { file_job *j = G.jobs; while (j->next) j = j->next; j->clipboard_sequence = 0; }
     return ok;
 }
 
-bool act_drop_allowed(void) { return !act_modal_open() && !views_modal_open(); }
+bool act_drop_allowed(void) { update_status u; update_get(&u); return u.state != UP_APPLYING && !act_modal_open() && !views_modal_open(); }
 
 static DWORD WINAPI remove_recent_proc(LPVOID unused) {
     (void)unused;
@@ -523,6 +524,7 @@ bool act_modal_open(void) {
 }
 
 void act_keys(void) {
+    update_status u; update_get(&u); if (u.state == UP_APPLYING) return;
     cui_ctx *ui = A.ui;
     if (act_modal_open()) return;
     ui_ghost_keys();
@@ -783,6 +785,8 @@ static float job_progress(const ops_state *s) {
 }
 
 /* The header summarizes all active jobs; each row owns its cancel action. */
+bool act_safe_to_restart(void) { return !G.jobs && !G.undo_thread && !G.recent_thread && !G.conflict_open && !G.delete_open && !views_modal_open() && !dnd_active() && !ui_ghost_renaming(); }
+
 bool act_jobs_active(void) { return G.jobs != NULL || G.job_mark != CUI_STATUS_IDLE; }
 
 void act_job_button(void) {

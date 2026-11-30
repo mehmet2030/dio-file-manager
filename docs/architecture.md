@@ -1,5 +1,43 @@
 # Architecture
 
+## Automatic updates
+
+`update.c` is independent of CUI. One below-normal-priority worker sleeps on stop/wake events,
+checks after eight seconds and then every 24 hours, and posts WM_APP+21 for state changes.
+Launchers, resident/default-manager commands, screenshots and ordinary test-state runs do not check.
+Unknown local versions suppress network access. Production accepts only HTTPS on port 443 from api.github.com,
+github.com, objects.githubusercontent.com and release-assets.githubusercontent.com, with normal certificate validation.
+WinHTTP automatic proxy selection, TLS 1.2+, explicit timeouts, disabled automatic redirects and at most five
+manually validated hops apply to both metadata and assets. Responses are bounded to 64 KB for metadata and 4 MB for assets.
+
+The structural JSON parser binds the exact asset name, size and sha256 digest to one object,
+rejecting duplicate required fields, duplicate matching assets, drafts and prereleases. Required tags are strict
+vMAJOR.MINOR.PATCH; local +hex and +hex* identities compare by their numeric release version.
+The worker verifies exact length, BCrypt SHA-256 and bounded AMD64 PE32+ GUI headers before flushing staging bytes.
+State (`last_attempt`, `retry_after`, `skipped`, `notified`) is replaced atomically in APPDATA/dio-file-manager/update.txt.
+403/429 responses back off for 24 hours. No ETag or unauthenticated redirect-only fallback exists.
+
+Each GUI holds a shared installation lease. Restart takes the path-hashed Local\DioFmUpdate mutex and an exclusive lease;
+new windows wait at the same gate. `act_safe_to_restart` covers file jobs, undo, Recent removal, conflict/delete dialogs,
+view dialogs, drag/drop and the Ghost rename worker, while excluding the completion ring's fade.
+A persistent installing dialog and the action/drop guards prevent new work during the swap.
+`defaultfm_quiesce` joins the launcher refresh before applying. Launcher and resident paths wait up to three seconds
+on the swap gate before testing the app path and never disable registration while the gate is busy.
+
+The old GUI supervises the swap on its worker: self becomes .old-PID.exe, verified staging becomes self,
+and an explicitly named successor starts with --update-ready and the current folder/place.
+The successor waits for a usable frame, signals a named readiness event and waits for commit before launcher sync.
+The old process waits at most ten seconds for readiness or early process exit. Failure terminates the quarantined
+successor, restores the old bytes and leaves the original GUI open. Success commits, releases the gate and closes the old GUI.
+Stale .old-PID.exe and .download.PID files are cleaned only when their owning process has ended.
+A power loss in the two-rename gap still requires recovery from the adjacent .old-PID.exe file; no separate boot service exists.
+
+`DFM_LOCAL_UPDATE_FEED` is a compile-time, loopback-only bootstrap option, with update-local.txt storage.
+Shipping builds ignore runtime feed overrides except `DFM_TEST_UPDATE_FEED` together with --test-state.
+The update smoke additionally uses test-state-only DFM_TEST_UPDATE_CRASH and DFM_TEST_UPDATE_SWAP_DELAY_MS hooks.
+`ui_update.c` owns consent, toast, footer, narrow indicator and dialog; the core never calls CUI or writes the real
+installation in a test. The first-update preview must serve a separately built production target.
+
 One Windows executable in C, built with CMake and MSVC 2022 (Build Tools), CUI fetched with
 FetchContent at the commit `cmake/cui-pin.cmake` pins. All text is UTF-8 inside the app; convert to UTF-16 only at Win32 calls.
 
