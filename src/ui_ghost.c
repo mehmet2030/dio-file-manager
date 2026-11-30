@@ -7,6 +7,7 @@
 #include <string.h>
 #include "ui.h"
 #include "agent.h"
+#include "update.h"
 #include "ops.h"
 
 enum { GH_MAX = 50, W_NONE = 0, W_OFFER, W_RUN, W_ANSWER, W_PAUSE_MS = 4000 };

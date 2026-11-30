@@ -22,9 +22,16 @@ const char *ui_update_label(void) {
     if (S.attention) { snprintf(label, sizeof label, "Update to %s", S.release.tag); return label; }
     return "Check for Updates";
 }
-void ui_update_dot(cui_rect r) {
+static void paint_dot(cui_ctx *ui, cui_rect r, void *unused) {
+    (void)unused;
+    cui_draw_circle(ui, (cui_vec2){r.x + r.w - 6, r.y + 6}, 3, CUI_COLOR_ACCENT);
+}
+void ui_update_dot(void) {
     update_get(&S);
-    if ((S.attention || S.state == UP_READY) && app_is_narrow()) cui_draw_circle(A.ui, (cui_vec2){r.x + r.w - 6, r.y + 6}, 3, CUI_COLOR_ACCENT);
+    if ((S.attention || S.state == UP_READY) && app_is_narrow()) {
+        cui_canvas(A.ui, "update-dot", CUI_FILL, CUI_FILL, paint_dot, NULL, 0);
+        ui_anchor_passthrough(A.ui);
+    }
 }
 void ui_update_footer(void) {
     cui_ctx *ui = A.ui; update_get(&S);
@@ -32,7 +39,7 @@ void ui_update_footer(void) {
     cui_vec2 m = cui_mouse_pos(ui);
     bool cue = S.attention || S.state == UP_READY;
     bool hover = ui->mouse_inside && ui->hot_layer == ui->current_layer && !act_modal_open() && !ui_popup_open_any(ui) && m.x >= footer.x && m.y >= footer.y && m.x < footer.x + footer.w && m.y < footer.y + footer.h;
-    cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER, .gap = 8, .bg = hover ? CUI_COLOR_HOVER : CUI_COLOR_BACKGROUND) {
+    cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER, .gap = 8, .bg = hover ? CUI_COLOR_HOVER : CUI_TRANSPARENT) {
         /* Local identities are longer; while an offer exists the release tag carries the version. */
         cui_text(ui, cue ? "Update" : DFM_VERSION, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
         if (cue) { cui_spacer(ui); cui_badge(ui, S.release.tag, .tone = CUI_TONE_ACCENT); }
@@ -59,7 +66,7 @@ void ui_update_frame(void) {
     else snprintf(title, sizeof title, "%s", S.state == UP_DOWNLOADING ? "Downloading update" : S.state == UP_APPLYING ? "Installing update" : S.state == UP_ERROR ? "Update needs attention" : S.state == UP_CHECKING ? "Checking for updates" : "Dio File Manager");
     if (S.error[0]) snprintf(caption, sizeof caption, "%s", S.error);
     else if (S.state == UP_IDLE) snprintf(caption, sizeof caption, "%s%s", DFM_VERSION, notice ? " — You're up to date" : "");
-    else if (S.release.size) snprintf(caption, sizeof caption, "Current: %s · %lu KB", DFM_VERSION, S.release.size / 1024);
+    else if (S.release.size) snprintf(caption, sizeof caption, "%s \xC2\xB7 %lu KB", DFM_VERSION, S.release.size / 1024);
     else snprintf(caption, sizeof caption, "%s", DFM_VERSION);
     if (cui_dialog_begin(ui, title, &open, &(cui_dialog_opts){.width = 280, .description = caption, .persistent = S.state == UP_APPLYING, .no_close_button = S.state == UP_APPLYING})) {
         cui_column(ui, .width = CUI_FILL, .gap = 8) {

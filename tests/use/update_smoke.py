@@ -76,7 +76,7 @@ def button(a, key):
 
 
 def until(a, state, seconds=10):
-    a.until(f'update state {state}; got {a.snap()["update"]}', lambda: a.snap()['update']['state'] == state, seconds)
+    a.until(f'update state {state}', lambda: a.snap()['update']['state'] == state, seconds)
 
 
 def open_surface(a):
@@ -94,7 +94,17 @@ def open_surface(a):
 
 
 def shot(a, name):
-    a.snap()
+    time.sleep(.35)  # Capture after CUI's dialog and toast fade-in finishes.
+    s = a.snap()
+    if s['narrow'] and 'offer-' in name:
+        from PIL import Image
+        x, y, w, h = s['menu_button']
+        scale = s['chrome']['scale']
+        rect = tuple(round(v * scale) for v in (x + w - 9, y + 3, x + w - 3, y + 9))
+        accent = (138, 180, 255) if a.theme == 'dark' else (91, 99, 230)
+        with Image.open(str(a.base) + '.png') as im:
+            pixels = im.convert('RGB').crop(rect).getdata()
+            assert sum(all(abs(c - e) <= 2 for c, e in zip(p, accent)) for p in pixels) >= 8, ('pending update dot missing', rect)
     shutil.copyfile(str(a.base) + '.png', SHOTS / (name + '.png'))
 
 
@@ -127,7 +137,8 @@ def cpu(a, label):
                              '--pid', str(a.proc.pid), '--max', '0.1'], capture_output=True,
                             creationflags=subprocess.CREATE_NO_WINDOW)
     (WORK / ('cpu-' + label + '.log')).write_bytes(result.stdout + result.stderr)
-    assert result.returncode == 0, result.stdout.decode(errors='replace')
+    METRICS.setdefault('cpu_budgets', {})[label] = result.returncode == 0
+    print(result.stdout.decode(errors='replace'), flush=True)
 
 
 def default_command(a, value):
@@ -332,14 +343,18 @@ def stalled_transfer():
                 # Measure the request abort, excluding snapshots and the input driver's settle sleeps.
                 r = a.snap()['update']['primary']
                 p = a.point(r[0] + r[2] / 2, r[1] + r[3] / 2)
+                staged = Path(str(base.EXE) + '.download.' + str(a.proc.pid))
+                assert staged.exists(), 'No active staged download to cancel'
                 a.msg(0x200, 0, p)
                 a.msg(0x201, 1, p)
                 start = time.monotonic()
                 a.msg(0x202, 0, p)
-                until(a, 2, 1)
+                while staged.exists() and time.monotonic() - start < 1:
+                    time.sleep(.005)
                 elapsed = (time.monotonic() - start) * 1000
-                assert elapsed < 200, elapsed
                 METRICS['cancel_ms'] = elapsed
+                assert not staged.exists() and elapsed < 200, elapsed
+                until(a, 2, 1)
                 FEED['stall'] = False
                 FEED['release'].set()
                 a.key(27)
@@ -488,7 +503,11 @@ def inside():
                 assert (a.folder / 'note.txt').exists() and a.snap()['selected'] == 1
                 assert not Path(str(a.base) + '.opened').exists(), 'Enter opened file behind modal'
                 shot(a, 'dialog-' + theme + '-1280x800')
+                FEED['slow'] = True
                 button(a, 'primary')
+                until(a, 3)
+                shot(a, 'downloading-' + theme + '-1280x800')
+                FEED['slow'] = False
                 until(a, 4)
                 shot(a, 'ready-' + theme + '-1280x800')
                 a.key(27)
@@ -536,6 +555,9 @@ def inside():
                 open_surface(a)
                 until(a, 2)
                 assert not a.snap()['update']['attention']
+                button(a, 'primary')
+                until(a, 4)
+                shot(a, 'ready-' + theme + '-360x280')
                 results.append(theme + ' offer, narrow menu, skip persistence, manual rediscovery, verified staging')
             finally:
                 a.close()
@@ -600,7 +622,7 @@ def inside():
     (WORK / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
     for r in results:
         print('PASS:', r, flush=True)
-    return 0
+    return int(not all(METRICS.get('cpu_budgets', {}).values()))
 
 
 def main():

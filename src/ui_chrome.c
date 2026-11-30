@@ -200,9 +200,9 @@ static void main_menu(const header_plan *hp) {
             }
             cui_menu_end(ui);
         }
-        ui_update_dot(dfm_menu.button);
         dfm_menu.was_open = menu_open;
         chrome_veil();
+        ui_update_dot();
     }
 }
 

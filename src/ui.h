@@ -169,7 +169,7 @@ void ui_update_open(void);
 bool ui_update_is_open(void);
 void ui_update_frame(void);
 void ui_update_footer(void);
-void ui_update_dot(cui_rect r);
+void ui_update_dot(void);
 const char *ui_update_label(void);
 void ui_update_snapshot(FILE *f);
 const char *app_test_base(void);
