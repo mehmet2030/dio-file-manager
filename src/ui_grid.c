@@ -426,9 +426,7 @@ static cui_color tile_bg(cui_ctx *ui, bool sel, bool hov) {
     cui_color s = cui_color_of(ui, CUI_COLOR_SURFACE);
     if (hov) {
         cui_color h = cui_color_of(ui, CUI_COLOR_HOVER);
-        float ha = h.a / 255.0f;
-        h.a = 255;
-        return cui_mix(s, h, ha);
+        return ui_blend_rgb(s, h, h.a / 255.0f);
     }
     return s;
 }

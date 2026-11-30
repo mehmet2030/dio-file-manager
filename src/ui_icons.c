@@ -40,17 +40,24 @@ float ui_text_alpha(uint32_t flags, bool selected) {
     return 1.0f;
 }
 
+/* Per-channel RGB source-over composite returning an opaque colour, matching the renderer's alpha blending
+ * (unlike cui_mix, which interpolates in OKLab). */
+cui_color ui_blend_rgb(cui_color bg, cui_color fg, float a) {
+    if (a <= 0.0f) return (cui_color){ bg.r, bg.g, bg.b, 255 };
+    if (a >= 1.0f) return (cui_color){ fg.r, fg.g, fg.b, 255 };
+    return (cui_color){
+        (uint8_t)(bg.r + (fg.r - bg.r) * a + 0.5f),
+        (uint8_t)(bg.g + (fg.g - bg.g) * a + 0.5f),
+        (uint8_t)(bg.b + (fg.b - bg.b) * a + 0.5f),
+        255
+    };
+}
+
 /* Pre-blend an opaque layer colour into `bg` at `op`, so multi-shape icons dim flat like an offscreen layer
- * without double-blended overlap seams between shapes. Set c.a = 255 before cui_mix because cui_mix premultiplies by alpha. */
+ * without double-blended overlap seams between shapes. */
 static cui_color dim_over(cui_color bg, cui_color c, float op) {
-    if (c.a < 255) {
-        float ca = c.a / 255.0f;
-        c.a = 255;
-        c = cui_mix(bg, c, ca);
-    }
-    cui_color m = cui_mix(bg, c, op);
-    m.a = 255;
-    return m;
+    if (c.a < 255) c = ui_blend_rgb(bg, c, c.a / 255.0f);
+    return ui_blend_rgb(bg, c, op);
 }
 
 const char *ui_kind_icon(int kind) {
@@ -112,17 +119,11 @@ void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, in
     cui_color tone = small ? ui_icon_ink(ui, ui_kind_color(kind), 4.5f) : cui_color_of(ui, ui_kind_color(kind));
     cui_color fold_c = small ? tone : cui_alpha(tone, 0.28f);
     if (dim) {
-        fold_c = small ? tone : cui_mix(page, tone, 0.28f);
+        fold_c = small ? tone : ui_blend_rgb(page, tone, 0.28f);
         page = dim_over(bg, page, op);
-        /* Keep the page outline readable as a quieter border on the dimmed page itself (cui_mix premultiplies by alpha). */
-        if (edge.a < 255) {
-            float ea = (edge.a / 255.0f) * 0.55f;
-            edge.a = 255;
-            edge = cui_mix(page, edge, ea);
-            edge.a = 255;
-        } else {
-            edge = dim_over(bg, edge, op);
-        }
+        /* Keep the page outline readable as a quieter border on the dimmed page itself. */
+        if (edge.a < 255) edge = ui_blend_rgb(page, edge, (edge.a / 255.0f) * 0.55f);
+        else edge = dim_over(bg, edge, op);
         tone = dim_over(bg, tone, op);
         fold_c = dim_over(bg, fold_c, op);
     }

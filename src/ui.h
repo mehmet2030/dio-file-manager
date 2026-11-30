@@ -338,6 +338,7 @@ void chrome_snapshot(FILE *f);
 void theme_load_fonts(cui_ctx *ui);
 
 /* ui_icons.c */
+cui_color ui_blend_rgb(cui_color bg, cui_color fg, float a);       /* opaque per-channel RGB source-over matching renderer alpha blending */
 void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, float op);
 void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op);
 const char *ui_kind_icon(int kind);

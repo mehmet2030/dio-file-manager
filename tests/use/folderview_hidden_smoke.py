@@ -291,6 +291,16 @@ def inside():
         d_hid_img = mean_bg_distance(img, tile_icon_box(names.index('.hidden-photo.png')), bg)
         assert_folder_no_seams(img, names.index('.git'), f'unselected-{a.theme}')
         assert_folder_no_seams(img, names.index('HiddenWinFolder'), f'win-hidden-{a.theme}')
+        # Verify hidden folder tab matches exact 38% per-channel RGB composite of normal folder tab over bg
+        rgb_img = img.convert('RGB')
+        sz = s['icon_px']
+        ncx, ncy = tile_center(names.index('NormalFolder'))
+        hcx, hcy = tile_center(names.index('.git'))
+        p_norm = rgb_img.getpixel((int(ncx - sz * 0.26), int(ncy - sz * 0.30)))
+        p_hid = rgb_img.getpixel((int(hcx - sz * 0.26), int(hcy - sz * 0.30)))
+        expected = tuple(round(bg[c] + (p_norm[c] - bg[c]) * 0.38) for c in range(3))
+        max_err = max(abs(p_hid[c] - expected[c]) for c in range(3))
+        assert max_err <= 4, f'Hidden folder tab RGB composite mismatch ({a.theme}): got {p_hid}, expected {expected} (norm={p_norm}, bg={bg})'
         img.close()
         assert d_hid_dir < d_norm_dir * 0.55, f'Hidden dot folder not dimmed enough ({a.theme}): {d_hid_dir:.1f} vs {d_norm_dir:.1f}'
         assert d_win_dir < d_norm_dir * 0.55, f'Hidden +H folder not dimmed enough ({a.theme}): {d_win_dir:.1f} vs {d_norm_dir:.1f}'
