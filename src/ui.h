@@ -338,8 +338,8 @@ void chrome_snapshot(FILE *f);
 void theme_load_fonts(cui_ctx *ui);
 
 /* ui_icons.c */
-void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s);
-void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind);
+void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, float op);
+void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op);
 const char *ui_kind_icon(int kind);
 cui_color ui_kind_color(int kind);
 cui_color ui_icon_ink(cui_ctx *ui, cui_color c, float min);   /* c, mixed toward the text colour until it reaches `min`:1 on every row background */

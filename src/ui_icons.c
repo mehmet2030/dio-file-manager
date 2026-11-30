@@ -30,14 +30,27 @@ cui_color ui_icon_ink(cui_ctx *ui, cui_color c, float min) {
 /* Incoming (copying) and hidden items draw dimmed so they stand apart at a glance without extra clutter. */
 float ui_icon_alpha(uint32_t flags) {
     if (flags & FS_INCOMING) return 0.50f;
-    if (flags & FS_HIDDEN) return 0.55f;
+    if (flags & FS_HIDDEN) return 0.38f;
     return 1.0f;
 }
 
 float ui_text_alpha(uint32_t flags, bool selected) {
     if (flags & FS_INCOMING) return 0.50f;
-    if (flags & FS_HIDDEN) return selected ? 1.0f : 0.65f;
+    if (flags & FS_HIDDEN) return selected ? 1.0f : 0.48f;
     return 1.0f;
+}
+
+/* Pre-blend an opaque layer colour into `bg` at `op`, so multi-shape icons dim flat like an offscreen layer
+ * without double-blended overlap seams between shapes. Set c.a = 255 before cui_mix because cui_mix premultiplies by alpha. */
+static cui_color dim_over(cui_color bg, cui_color c, float op) {
+    if (c.a < 255) {
+        float ca = c.a / 255.0f;
+        c.a = 255;
+        c = cui_mix(bg, c, ca);
+    }
+    cui_color m = cui_mix(bg, c, op);
+    m.a = 255;
+    return m;
 }
 
 const char *ui_kind_icon(int kind) {
@@ -71,34 +84,56 @@ cui_color ui_kind_color(int kind) {
 }
 
 /* A folder as in GNOME Files: a back flap with a tab, and a lighter front, in the accent colour. */
-void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s) {
+void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, float op) {
     cui_color accent = cui_color_of(ui, CUI_COLOR_ACCENT);
     cui_color fg = cui_color_of(ui, CUI_COLOR_FOREGROUND);
     cui_color back = cui_mix(accent, fg, 0.22f);
     cui_color top = cui_mix(accent, CUI_RGB(0xFFFFFF), 0.12f);
+    if (op < 0.999f) {
+        back = dim_over(bg, back, op);
+        top = dim_over(bg, top, op);
+        accent = dim_over(bg, accent, op);
+    }
     float x = cx - s * 0.5f, y = cy - s * 0.5f;
     float r = s * 0.08f;
     cui_draw_rect(ui, (cui_rect){ x + s * 0.05f, y + s * 0.16f, s * 0.38f, s * 0.2f },
                   (cui_corners){ r, r * 1.6f, 0, 0 }, back);
-    cui_draw_rect(ui, (cui_rect){ x + s * 0.05f, y + s * 0.24f, s * 0.9f, s * 0.58f }, CUI_CORNERS(r), back);
+    cui_draw_rect(ui, (cui_rect){ x + s * 0.05f, y + s * 0.24f, s * 0.9f, s * 0.24f }, CUI_CORNERS(r), back);
     cui_draw_rect_gradient(ui, (cui_rect){ x + s * 0.05f, y + s * 0.36f, s * 0.9f, s * 0.5f }, CUI_CORNERS(r), top, accent);
 }
 
 /* A page with a folded corner and a small type label. */
-void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind) {
+void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op) {
     float w = s * 0.68f, h = s * 0.9f, f = s * 0.24f;
     float x0 = cx - w * 0.5f, y0 = cy - h * 0.5f, x1 = x0 + w, y1 = y0 + h;
-    bool small = s < 40;
+    bool small = s < 40, dim = op < 0.999f;
     cui_color page = cui_color_of(ui, CUI_COLOR_SURFACE_RAISED);
     cui_color edge = small ? ui_icon_ink(ui, CUI_COLOR_TEXT_SECONDARY, 4.5f) : cui_color_of(ui, CUI_COLOR_BORDER_STRONG);
     cui_color tone = small ? ui_icon_ink(ui, ui_kind_color(kind), 4.5f) : cui_color_of(ui, ui_kind_color(kind));
+    cui_color fold_c = small ? tone : cui_alpha(tone, 0.28f);
+    if (dim) {
+        fold_c = small ? tone : cui_mix(page, tone, 0.28f);
+        page = dim_over(bg, page, op);
+        /* Keep the page outline readable as a quieter border on the dimmed page itself (cui_mix premultiplies by alpha). */
+        if (edge.a < 255) {
+            float ea = (edge.a / 255.0f) * 0.55f;
+            edge.a = 255;
+            edge = cui_mix(page, edge, ea);
+            edge.a = 255;
+        } else {
+            edge = dim_over(bg, edge, op);
+        }
+        tone = dim_over(bg, tone, op);
+        fold_c = dim_over(bg, fold_c, op);
+    }
     cui_vec2 body[5] = { { x0, y0 }, { x1 - f, y0 }, { x1, y0 + f }, { x1, y1 }, { x0, y1 } };
-    cui_draw_shadow(ui, (cui_rect){ x0, y0 + s * 0.02f, w, h }, CUI_CORNERS(s * 0.05f), s * 0.05f, 0, (cui_vec2){ 0, s * 0.02f },
-                    cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.10f));
+    if (!dim)
+        cui_draw_shadow(ui, (cui_rect){ x0, y0 + s * 0.02f, w, h }, CUI_CORNERS(s * 0.05f), s * 0.05f, 0, (cui_vec2){ 0, s * 0.02f },
+                        cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.10f));
     cui_draw_polygon(ui, body, 5, page);
     cui_draw_polyline(ui, body, 5, small ? 1.25f : 1.0f, edge, true);
     cui_vec2 fold[3] = { { x1 - f, y0 }, { x1 - f, y0 + f }, { x1, y0 + f } };
-    cui_draw_polygon(ui, fold, 3, small ? tone : cui_alpha(tone, 0.28f));
+    cui_draw_polygon(ui, fold, 3, fold_c);
     cui_draw_polyline(ui, fold, 3, small ? 1.25f : 1.0f, edge, true);
     /* type label */
     char label[8] = "";

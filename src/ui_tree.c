@@ -365,7 +365,7 @@ static void draw_nested(cui_ctx *ui, const titem *t, cui_rect ox, const sub *s, 
         } else {
             const tnode *nd = &s->nodes[n->node];
             bool ndim = !parent_dim && nd->hidden;
-            if (ndim) ui_push_alpha(0.62f);
+            if (ndim) ui_push_alpha(0.45f);
             cui_color base = nd->dir ? CUI_COLOR_ACCENT : ui_kind_color(nd->kind);
             cui_draw_rect(ui, b, CUI_CORNERS(3), tint(ui, base, nd->dir ? 0.30f : 0.40f));
             label(ui, b, nd->name, meta, 12.0f);
@@ -400,7 +400,7 @@ static void draw_item(cui_ctx *ui, const titem *t, cui_rect ox) {
     const fs_entry *e = app_item(t->vis);
     bool dir = (e->flags & FS_DIR) != 0, sel = A.sel[t->vis], hov = A.hover == t->vis;
     bool dim = (e->flags & FS_HIDDEN) != 0 && !sel;
-    if (dim) ui_push_alpha(0.62f);
+    if (dim) ui_push_alpha(0.45f);
     cui_color base = dir ? CUI_COLOR_ACCENT : ui_kind_color(e->kind);
     cui_color fill = tint(ui, base, dir ? 0.13f : 0.36f);
     if (sel) fill = tint(ui, base, dir ? 0.28f : 0.52f);

@@ -132,8 +132,10 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   input, timers or worker progress. Recycle Bin badge queries run on a worker.
 - **Hidden files and folders:** when Show Hidden Files (Ctrl+H) is on, hidden files and folders (Windows
   Hidden attribute or names starting with `.`, in folders, search results and Disk Tree) draw dimmed —
-  icons, folders and image thumbnails at 55% opacity, unselected names and Details cells at 65% opacity —
-  with no extra badge or icon. Selected hidden items keep full-contrast selection text so they stay readable.
+  icons, folders and image thumbnails at 38% opacity (pre-blended flat against the tile surface on
+  multi-shape icons so overlapping folder/file layers never double-blend or show internal seams),
+  unselected names and Details cells at 48% opacity — with no extra badge or icon. Selected hidden items
+  keep full-contrast selection text so they stay readable.
 - **Selection:** the icon gets a rounded `selected` fill; the name gets an accent pill with
   `accent-fg` text. Click selects, Ctrl+click toggles, Shift+click selects a range. Dragging from
   anywhere but an item's icon or name text draws a rubber band: from the empty background,

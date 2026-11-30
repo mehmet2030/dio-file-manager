@@ -254,14 +254,33 @@ def inside():
         img.load()
         bg = img.convert('RGB').getpixel((int(s['row'][0] + 6), int(s['row'][1] + 6)))
 
-        def tile_icon_box(idx):
+        def tile_center(idx):
             x, y, w, h = s['row']
             cols = s['cols']
             cw = (w - 32) / cols
             cx = x + 16 + (idx % cols + 0.5) * cw
             cy = y + (idx // cols - s['first']) * h + 2 + (s['icon_px'] + 16) / 2
+            return cx, cy
+
+        def tile_icon_box(idx):
+            cx, cy = tile_center(idx)
             r = int(s['icon_px'] * 0.45)
             return (int(cx - r), int(cy - r), int(cx + r), int(cy + r))
+
+        def assert_folder_no_seams(image, idx, tag):
+            cx, cy = tile_center(idx)
+            sz = s['icon_px']
+            rgb = image.convert('RGB')
+            # Tab strip (0.20s) vs former tab/back-body overlap band (0.30s) must match flatly
+            p_tab = rgb.getpixel((int(cx - sz * 0.26), int(cy - sz * 0.30)))
+            p_ovl = rgb.getpixel((int(cx - sz * 0.26), int(cy - sz * 0.20)))
+            d_tab = sum(abs(a - b) for a, b in zip(p_tab, p_ovl))
+            assert d_tab <= 6, f'Folder tab overlap seam ({tag}): tab={p_tab} overlap={p_ovl} dist={d_tab}'
+            # Front flap lower body (0.72s) vs bottom lip (0.83s) must stay a smooth gradient with no alpha step
+            p_mid = rgb.getpixel((int(cx), int(cy + sz * 0.22)))
+            p_bot = rgb.getpixel((int(cx), int(cy + sz * 0.33)))
+            d_lip = sum(abs(a - b) for a, b in zip(p_mid, p_bot))
+            assert d_lip <= 18, f'Folder bottom lip seam ({tag}): mid={p_mid} bot={p_bot} dist={d_lip}'
 
         names = s['names']
         # Compare normal vs hidden folder, normal vs hidden thumbnail, normal vs hidden file icon
@@ -270,12 +289,23 @@ def inside():
         d_win_dir = mean_bg_distance(img, tile_icon_box(names.index('HiddenWinFolder')), bg)
         d_norm_img = mean_bg_distance(img, tile_icon_box(names.index('photo.png')), bg)
         d_hid_img = mean_bg_distance(img, tile_icon_box(names.index('.hidden-photo.png')), bg)
+        assert_folder_no_seams(img, names.index('.git'), f'unselected-{a.theme}')
+        assert_folder_no_seams(img, names.index('HiddenWinFolder'), f'win-hidden-{a.theme}')
         img.close()
-        assert d_hid_dir < d_norm_dir * 0.80, f'Hidden dot folder not dimmed ({a.theme}): {d_hid_dir:.1f} vs {d_norm_dir:.1f}'
-        assert d_win_dir < d_norm_dir * 0.80, f'Hidden +H folder not dimmed ({a.theme}): {d_win_dir:.1f} vs {d_norm_dir:.1f}'
-        assert d_hid_img < d_norm_img * 0.80, f'Hidden thumbnail not dimmed ({a.theme}): {d_hid_img:.1f} vs {d_norm_img:.1f}'
+        assert d_hid_dir < d_norm_dir * 0.55, f'Hidden dot folder not dimmed enough ({a.theme}): {d_hid_dir:.1f} vs {d_norm_dir:.1f}'
+        assert d_win_dir < d_norm_dir * 0.55, f'Hidden +H folder not dimmed enough ({a.theme}): {d_win_dir:.1f} vs {d_norm_dir:.1f}'
+        assert d_hid_img < d_norm_img * 0.55, f'Hidden thumbnail not dimmed enough ({a.theme}): {d_hid_img:.1f} vs {d_norm_img:.1f}'
 
-        # Select hidden item and capture screenshot so selected pill contrast is visible too
+        # Select hidden folder first to verify zero seams over the active tile surface, then select hidden file
+        git_idx = names.index('.git')
+        def select_git(_):
+            a.click(*vs.cell_xy(a, git_idx))
+            a.until('Hidden folder not selected', lambda: a.snap()['selection'] == ['.git'])
+        run_on_flap(a, select_git)
+        s = a.snap()
+        with Image.open(str(a.base) + '.png') as simg:
+            assert_folder_no_seams(simg, git_idx, f'selected-{a.theme}')
+
         env_idx = names.index('.env')
         def select_env(_):
             a.click(*vs.cell_xy(a, env_idx))
