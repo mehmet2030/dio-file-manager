@@ -253,6 +253,31 @@ int main(int argc, char **argv) {
     CHECK(fv_resolve("C:\\Cap\\f0002").own_view);
     CHECK(fv_resolve("C:\\Cap\\f0512").own_view);
 
+    /* Saturated batch: persist 512 entries, resolve all 512 in order, save f0512, then revisit f0001:
+     * f0001 must survive while f0000 (oldest by final recency) is evicted. */
+    fv_clear_all();
+    DeleteFileW(fpath);
+    for (int i = 0; i < 512; i++) {
+        char p[64];
+        snprintf(p, sizeof p, "C:\\Sat\\f%04d", i);
+        fv_set_view(p, 4.0f, 4.0f);
+    }
+    fv_flush();
+    fv_load(&sb);
+    for (int i = 0; i < 512; i++) {
+        char p[64];
+        snprintf(p, sizeof p, "C:\\Sat\\f%04d", i);
+        CHECK(fv_resolve(p).own_view);
+    }
+    fv_set_view("C:\\Sat\\f0512", 4.5f, 4.5f);
+    CHECK(fv_resolve("C:\\Sat\\f0001").own_view);
+    fv_flush();
+    fv_load(&sb);
+    CHECK(fv_entry_count() == 512);
+    CHECK(!fv_resolve("C:\\Sat\\f0000").own_view);
+    CHECK(fv_resolve("C:\\Sat\\f0001").own_view);
+    CHECK(fv_resolve("C:\\Sat\\f0512").own_view);
+
     /* 10. Two separate processes sharing empty APPDATA merge their writes without clobbering each other */
     fv_clear_all();
     DeleteFileW(vpath);

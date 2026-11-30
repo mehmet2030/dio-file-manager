@@ -568,39 +568,72 @@ static char *tab_serialize(const fv_table *t, size_t *out_len) {
     return buf;
 }
 
-static void apply_deltas(fv_table *t, const fv_delta_list *dl) {
-    /* First protect every touched existing entry before any new insertion in this batch can evict index 0. */
+static bool apply_deltas(fv_table *t, const fv_delta_list *dl) {
+    /* Apply the whole batch on an uncapped staging array first so no premature eviction
+     * can drop an entry before its final recency in the batch is known, then trim to FV_MAX. */
+    int cap = t->count + dl->count;
+    if (cap <= 0) return true;
+    fv_entry *arr = malloc((size_t)cap * sizeof *arr);
+    if (!arr) return false;
+    int n = t->count;
+    if (n > 0) memcpy(arr, t->entries, (size_t)n * sizeof *arr);
+    t->count = 0;
+
+    bool ok = true;
     for (int i = 0; i < dl->count; i++) {
         const fv_delta *d = &dl->items[i];
-        if (!d->touch || (d->view_op == FV_OP_CLEAR && d->sort_op == FV_OP_CLEAR)) continue;
-        int idx = tab_find(t, d->wpath, d->wlen);
-        if (idx >= 0) tab_move_to_tail(t, idx);
-    }
-    for (int i = 0; i < dl->count; i++) {
-        const fv_delta *d = &dl->items[i];
-        int idx = tab_find(t, d->wpath, d->wlen);
+        int idx = -1;
+        for (int j = 0; j < n; j++) {
+            if (same_wide(arr[j].wpath, arr[j].wlen, d->wpath, d->wlen)) { idx = j; break; }
+        }
         if (d->view_op == FV_OP_SET || d->sort_op == FV_OP_SET) {
-            idx = tab_touch_or_add(t, d->wpath, d->wlen, d->path);
-            if (idx >= 0) {
-                if (d->view_op == FV_OP_SET) {
-                    t->entries[idx].flags |= FV_FLAG_VIEW;
-                    t->entries[idx].zv = d->zv;
-                    t->entries[idx].last_icon_v = d->last_icon_v;
-                }
-                if (d->sort_op == FV_OP_SET) {
-                    t->entries[idx].flags |= FV_FLAG_SORT;
-                    t->entries[idx].sort_key = d->sort_key;
-                    t->entries[idx].sort_desc = d->sort_desc;
-                }
+            if (idx < 0) {
+                char *up = _strdup(d->path);
+                wchar_t *wp = _wcsdup(d->wpath);
+                if (!up || !wp) { free(up); free(wp); ok = false; continue; }
+                idx = n++;
+                memset(&arr[idx], 0, sizeof arr[idx]);
+                arr[idx].path = up;
+                arr[idx].wpath = wp;
+                arr[idx].wlen = d->wlen;
+                arr[idx].zv = (float)FV_Z_MEDIUM;
+                arr[idx].last_icon_v = (float)FV_Z_MEDIUM;
+                arr[idx].sort_key = FS_SORT_NAME;
+            }
+            if (d->view_op == FV_OP_SET) {
+                arr[idx].flags |= FV_FLAG_VIEW;
+                arr[idx].zv = d->zv;
+                arr[idx].last_icon_v = d->last_icon_v;
+            }
+            if (d->sort_op == FV_OP_SET) {
+                arr[idx].flags |= FV_FLAG_SORT;
+                arr[idx].sort_key = d->sort_key;
+                arr[idx].sort_desc = d->sort_desc;
             }
         }
         if (idx >= 0) {
-            if (d->view_op == FV_OP_CLEAR) t->entries[idx].flags &= ~(unsigned)FV_FLAG_VIEW;
-            if (d->sort_op == FV_OP_CLEAR) t->entries[idx].flags &= ~(unsigned)FV_FLAG_SORT;
-            if (!t->entries[idx].flags) tab_remove_at(t, idx);
-            else if (d->touch) tab_move_to_tail(t, idx);
+            if (d->view_op == FV_OP_CLEAR) arr[idx].flags &= ~(unsigned)FV_FLAG_VIEW;
+            if (d->sort_op == FV_OP_CLEAR) arr[idx].flags &= ~(unsigned)FV_FLAG_SORT;
+            if (!arr[idx].flags) {
+                free_entry(&arr[idx]);
+                if (idx < n - 1) memmove(&arr[idx], &arr[idx + 1], (size_t)(n - idx - 1) * sizeof arr[0]);
+                n--;
+            } else if (d->touch || d->view_op == FV_OP_SET || d->sort_op == FV_OP_SET) {
+                if (idx < n - 1) {
+                    fv_entry tmp = arr[idx];
+                    memmove(&arr[idx], &arr[idx + 1], (size_t)(n - idx - 1) * sizeof arr[0]);
+                    arr[n - 1] = tmp;
+                }
+            }
         }
     }
+
+    int start = n > FV_MAX ? n - FV_MAX : 0;
+    for (int i = 0; i < start; i++) free_entry(&arr[i]);
+    t->count = n - start;
+    if (t->count > 0) memcpy(t->entries, &arr[start], (size_t)t->count * sizeof arr[0]);
+    free(arr);
+    return ok;
 }
 
 static unsigned __stdcall writer_proc(void *unused) {
@@ -669,9 +702,8 @@ static unsigned __stdcall writer_proc(void *unused) {
                 fv_table disk;
                 memset(&disk, 0, sizeof disk);
                 tab_load_file(&disk);
-                apply_deltas(&disk, &batch);
                 size_t fold_len = 0;
-                char *fold_buf = tab_serialize(&disk, &fold_len);
+                char *fold_buf = apply_deltas(&disk, &batch) ? tab_serialize(&disk, &fold_len) : NULL;
                 tab_clear(&disk);
                 deltas_clear(&batch);
                 if (!fold_buf) {
