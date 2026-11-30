@@ -243,7 +243,8 @@ static void open_home(void) {
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
     if (bridge) { dfm_explorer_open(); log_line(L"bridge-open", NULL); return; }
-    if (dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) && !update_wait_install(app)) return;
+    HANDLE gate = NULL;
+    if (dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH)) { gate = update_lock_install(app); if (!gate) return; }
     if (defaultfm_enabled() && dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) &&
         GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) {
         _snwprintf_s(cmd, 1500, _TRUNCATE, L"\"%s\"%s%s", app, tail[0] ? L" " : L"", tail);
@@ -251,9 +252,10 @@ static void open_home(void) {
             AllowSetForegroundWindow(pi.dwProcessId);   /* the hotkey was the last input: the new window may take the front */
             CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
             log_line(L"hotkey-open", NULL);
-            return;
+            update_unlock_install(gate); return;
         }
     }
+    update_unlock_install(gate);
     defaultfm_disable();   /* in this process: it becomes the bridge; when the keys cannot be put back it stays as it is and tries again at the next press */
     dfm_explorer_open();
     log_line(L"hotkey-gone", NULL);
@@ -275,14 +277,15 @@ static void take_window(HWND h) {
         if (taken[i].t < taken[slot].t) slot = i;
     }
     taken[slot].h = h; taken[slot].t = now;
-    if (dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) && !update_wait_install(app)) return;
-    if (bridge || !defaultfm_enabled() || !dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) ||
-        GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES) return;
+    if (bridge || !defaultfm_enabled() || !dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH)) return;
+    HANDLE gate = update_lock_install(app); if (!gate) return;
+    if (GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES) { update_unlock_install(gate); return; }
     _snwprintf_s(cmd, 1500, _TRUNCATE, L"\"%s\" --take-window %llx%s%s", app, (unsigned long long)(ULONG_PTR)h, tail[0] ? L" " : L"", tail);
     if (CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         log_line(L"take-window", NULL);
     }
+    update_unlock_install(gate);
 }
 
 static void CALLBACK on_show(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG child, DWORD thread, DWORD t) {

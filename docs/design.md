@@ -6,13 +6,17 @@ Updates use the existing version footer and Main Menu. Idle chrome has no banner
 The footer keeps its 32 px height and muted 12 px version; clicking it opens the update dialog.
 An available release replaces the long local-build identity with “Update” and an accent version badge.
 A 6 px accent dot on the existing Main Menu button carries this signal when the sidebar is hidden.
-The last menu row reads Check for Updates, Update to vX.Y.Z, or Restart to Update.
+The last menu row reads Check for Updates, Update to vX.Y.Z, or Restart to Update. Check always
+fetches again, including after Skip Version. The footer and dot remain visible for a staged ready update.
 One eight-second toast offers Update for each unskipped release.
 
-The 280 px dialog puts Download Update first, then Later and Skip Version, with Release Notes one step away.
-Download shows progress and Cancel. Only verified bytes expose Restart to Update.
+The 280 px dialog puts Download Update beside Later, then Skip Version beside Release Notes.
+Opening the dialog, menu or sidebar dismisses the arrival toast so it cannot cover their controls.
+One 8 px gap column keeps the dialog within the minimum 360x280 window. Download shows its
+percentage above progress, with Cancel and Later together. Dialog input never acts on files behind it. Only verified bytes expose Restart to Update.
 Restart refuses active file work and other windows of this installation. A failed successor leaves the old window usable
 and reports Update rolled back. Downloads and restarts each require the user's click.
+Restart preserves the current place, safely quoted drive roots or spaced paths, and the System theme preference.
 Local bootstrap builds label this surface Local update preview and use a separate update-local.txt profile.
 The v0.1.14 target is a shipping build with only the GitHub feed.
 

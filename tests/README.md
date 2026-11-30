@@ -5,7 +5,9 @@
 `dfm-update` compiles update.c with /W4 /WX. Its console cases cover strict versions and local suffixes,
 structural JSON (spoofed body, escapes, nested unknown fields, duplicates, malformed values, draft/prerelease,
 asset binding and missing/malformed digests), production/loopback URL policy, BCrypt hash and PE checks,
-atomic profile writes, successful swap/restore, missing staging and a locked executable.
+atomic profile writes and two-process field merging, Windows argument quoting, successful swap/restore,
+missing staging and a locked executable, dead/live owner interrupted recovery and executable/DLL distinction.
+Each malformed PE fixture has its own correct SHA-256 so the header check is exercised independently.
 All fixtures live under DFM_TEST_WORK.
 
 The explicit `dfm-update-tests.exe --live` check makes a read-only request to GitHub's real latest-release API,
@@ -15,7 +17,12 @@ It is separate from CTest so ordinary runs do not depend on network availability
 `tests/use/update_smoke.py` requires DFM_EXE (local build A), DFM_UPDATE_TARGET (production v0.1.14 build B),
 DFM_USE_WORK and optionally DFM_UPDATE_SHOTS. It runs through correct/hidden.py, serves a loopback fixture on
 127.0.0.1 port zero, and isolates app copies, profile, launcher and registry. `--budgets` adds the shared five-window
-CPU checks (<0.1% of one core); slow-download message response is limited to 50 ms.
+CPU checks (<0.1% of one core) separately for idle, offered and ready states; slow-download message response is limited to 50 ms.
+A mid-body stall checks Cancel and shutdown under 200 ms, then Check and Retry. Other Locations, a drive root
+and a spaced path survive a real A-to-B restart. Modal Delete/Enter, skip-to-manual-check and mutex-held
+launcher/resident launches are checked. Clipboard copy/paste is wrapped in preserved_clipboard.
+Whole-window light/dark captures include the footer/toast and dialog at 1280x800, plus the narrow
+indicator, Main Menu, sidebar sheet and dialog at 360x280. metrics.json and cpu-*.log record measurements.
 The state snapshot has an `update` object with state, open, attention, tag, version, error, done and control rectangles.
 The test uses the same click/keyboard driver as existing use tests and adopts the successor process after restart.
 

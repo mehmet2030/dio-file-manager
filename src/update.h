@@ -17,7 +17,8 @@ typedef struct update_saved {
     char skipped[24], notified[24];
 } update_saved;
 enum { UP_IDLE, UP_CHECKING, UP_AVAILABLE, UP_DOWNLOADING, UP_READY, UP_APPLYING, UP_ERROR };
-enum { UP_CHECK = 1, UP_DOWNLOAD, UP_SKIP, UP_INSTALL };
+enum { UP_CHECK = 1, UP_DOWNLOAD = 2, UP_SKIP = 4, UP_INSTALL = 8, UP_NOTIFIED = 16 };
+enum { UP_SAVE_ATTEMPT = 1, UP_SAVE_RETRY = 2, UP_SAVE_SKIP = 4, UP_SAVE_NOTICE = 8 };
 typedef struct update_status {
     int state;
     DWORD done;
@@ -34,11 +35,15 @@ bool update_feed(bool test, wchar_t out[2048], bool *preview, bool *loopback);
 bool update_verify(const void *data, DWORD size, const unsigned char sha[32]);
 bool update_state_read(const wchar_t *path, update_saved *out);
 bool update_state_write(const wchar_t *path, const update_saved *s);
+bool update_state_merge(const wchar_t *path, update_saved *s, unsigned fields);
+bool update_quote(const wchar_t *arg, wchar_t *out, size_t cap);
 bool update_swap(const wchar_t *app, const wchar_t *staged, const wchar_t *backup);
 bool update_restore(const wchar_t *app, const wchar_t *staged, const wchar_t *backup);
 /* Also used by the console's explicit, read-only live HTTPS check. */
 bool update_fetch(const wchar_t *url, bool loopback, void *data, DWORD cap, DWORD *size, DWORD *http);
-bool update_wait_install(const wchar_t *app);
+HANDLE update_lock_install(const wchar_t *app);
+void update_unlock_install(HANDLE gate);
+bool update_installing(void);
 bool update_enter(const wchar_t *ready); /* GUI installation lease; successor bypasses gate */
 void update_start(HWND hwnd, bool disabled, bool test, const wchar_t *ready);
 void update_first_frame(void);

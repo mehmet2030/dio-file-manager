@@ -1,5 +1,6 @@
 #include "update.h"
 #include <bcrypt.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,8 @@ static void parser(void) {
     memcpy(s, release_json, prefix); memcpy(s + prefix, a, asset_len); s[prefix + asset_len] = ','; memcpy(s + prefix + asset_len + 1, a, strlen(a) + 1);
     assert(!update_parse(s, strlen(s), &r));
     replace(s, "\"body\":", "\"deep\":[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]],\"body\":"); assert(!update_parse(s, strlen(s), &r));
+    replace(s, "\"assets\":[", "\"assets\":[{\"name\":\"large.zip\",\"size\":200000000,\"digest\":\"sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"browser_download_url\":\"https://github.com/large.zip\"},");
+    assert(update_parse(s, strlen(s), &r) && r.size == 800000);
     assert(!update_parse("{}", 2, &r)); assert(!update_parse(release_json, 65537, &r));
 }
 static void urls(void) {
@@ -59,16 +62,24 @@ static void urls(void) {
     assert(!update_feed(true, feed, &preview, &loopback));
     SetEnvironmentVariableW(L"DFM_TEST_UPDATE_FEED", NULL);
 }
-static void pe(void) {
-    unsigned char p[512] = {0}, sha[32];
+static void fixture(unsigned char p[512]) {
     memcpy(p, "MZ", 2); p[60] = 128; memcpy(p + 128, "PE\0\0", 4); p[132] = 0x64; p[133] = 0x86; p[148] = 0xf0; p[152] = 0x0b; p[153] = 2; p[220] = 2;
+    p[150] = 2;
+}
+static void hash(unsigned char *p, DWORD n, unsigned char sha[32]) {
+    assert(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, p, n, sha, 32) >= 0);
+}
+static void pe(void) {
+    unsigned char p[512] = {0}, sha[32]; fixture(p);
     assert(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, p, sizeof p, sha, 32) >= 0);
     assert(update_verify(p, sizeof p, sha));
     sha[31] ^= 1; assert(!update_verify(p, sizeof p, sha)); sha[31] ^= 1;
     assert(!update_verify(p, 32, sha));
     const int offsets[] = {0, 60, 128, 132, 148, 152, 220};
-    for (size_t i = 0; i < sizeof offsets / sizeof *offsets; i++) { p[offsets[i]] ^= 0xff; assert(!update_verify(p, sizeof p, sha)); p[offsets[i]] ^= 0xff; }
-    p[63] = 0xff; assert(!update_verify(p, sizeof p, sha));
+    for (size_t i = 0; i < sizeof offsets / sizeof *offsets; i++) { p[offsets[i]] ^= 0xff; hash(p, sizeof p, sha); assert(!update_verify(p, sizeof p, sha)); p[offsets[i]] ^= 0xff; }
+    p[151] = 0x20; hash(p, sizeof p, sha); assert(!update_verify(p, sizeof p, sha));
+    p[151] = 0; p[150] = 0; hash(p, sizeof p, sha); assert(!update_verify(p, sizeof p, sha)); p[150] = 2;
+    p[63] = 0xff; hash(p, sizeof p, sha); assert(!update_verify(p, sizeof p, sha));
 }
 static void persistence(void) {
     wchar_t path[MAX_PATH]; swprintf_s(path, MAX_PATH, L"%hs\\update-%lu.txt", DFM_TEST_WORK, GetCurrentProcessId());
@@ -96,6 +107,50 @@ static void swap(void) {
     assert(held != INVALID_HANDLE_VALUE); assert(!update_swap(app, staged, backup)); CloseHandle(held);
     assert(get(app) == 'A' && get(staged) == 'B');
 }
+static PROCESS_INFORMATION child(const wchar_t *tail) {
+    wchar_t exe[MAX_PATH], cmd[2048]; GetModuleFileNameW(NULL, exe, MAX_PATH);
+    swprintf_s(cmd, 2048, L"\"%s\" %s", exe, tail);
+    STARTUPINFOW si = {sizeof si}; PROCESS_INFORMATION pi;
+    assert(CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)); CloseHandle(pi.hThread); return pi;
+}
+static void recovery(void) {
+    wchar_t app[MAX_PATH], backup[MAX_PATH + 40];
+    swprintf_s(app, MAX_PATH, L"%hs\\recover-%lu.exe", DFM_TEST_WORK, GetCurrentProcessId());
+    PROCESS_INFORMATION pi = child(L"--exit"); assert(WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0); CloseHandle(pi.hProcess);
+    swprintf_s(backup, MAX_PATH + 40, L"%s.old-%lu.exe", app, pi.dwProcessId);
+    unsigned char data[512] = {0}; fixture(data); DWORD n;
+    HANDLE f = CreateFileW(backup, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    assert(f != INVALID_HANDLE_VALUE && WriteFile(f, data, sizeof data, &n, NULL)); CloseHandle(f);
+    HANDLE gate = update_lock_install(app); assert(gate && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+    assert(GetFileAttributesW(backup) == INVALID_FILE_ATTRIBUTES);
+    /* Both rename boundaries: an existing replacement must never be overwritten by recovery. */
+    assert(CopyFileW(app, backup, FALSE)); gate = update_lock_install(app); assert(gate && GetFileAttributesW(backup) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+    wchar_t live_app[MAX_PATH], live_backup[MAX_PATH + 40], missing[MAX_PATH];
+    swprintf_s(live_app, MAX_PATH, L"%s.live", app); swprintf_s(live_backup, MAX_PATH + 40, L"%s.old-%lu.exe", live_app, GetCurrentProcessId());
+    assert(CopyFileW(app, live_backup, FALSE)); gate = update_lock_install(live_app); assert(gate && GetFileAttributesW(live_app) == INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+    swprintf_s(missing, MAX_PATH, L"%s.missing", app); gate = update_lock_install(missing); assert(gate && GetFileAttributesW(missing) == INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+}
+static void quoting(void) {
+    const wchar_t *args[] = {L"D:\\", L"D:\\with spaces\\", L"say \"hello\"", L"", L"end\\\\"};
+    wchar_t quoted[1024], cmd[2048];
+    for (int i = 0; i < 5; i++) {
+        assert(update_quote(args[i], quoted, 1024)); swprintf_s(cmd, 2048, L"app %s --loc folder", quoted);
+        int argc; wchar_t **argv = CommandLineToArgvW(cmd, &argc);
+        assert(argv && argc == 4 && !wcscmp(argv[1], args[i]) && !wcscmp(argv[2], L"--loc")); LocalFree(argv);
+    }
+    const wchar_t expected[] = {'"', 'D', ':', '\\', '\\', '"', 0};
+    assert(update_quote(args[0], quoted, 1024) && !wcscmp(quoted, expected));
+    assert(!update_quote(L"long", quoted, 3));
+}
+static void merging(void) {
+    wchar_t path[MAX_PATH], tail[1024]; swprintf_s(path, MAX_PATH, L"%hs\\merge-%lu.txt", DFM_TEST_WORK, GetCurrentProcessId());
+    update_saved stale = {0}, in = {0}, out; strcpy_s(in.skipped, 24, "v0.1.14");
+    assert(update_state_merge(path, &in, UP_SAVE_SKIP));
+    swprintf_s(tail, 1024, L"--merge \"%s\"", path); PROCESS_INFORMATION pi = child(tail);
+    stale.last_attempt = 42; assert(update_state_merge(path, &stale, UP_SAVE_ATTEMPT));
+    assert(WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0); DWORD code; assert(GetExitCodeProcess(pi.hProcess, &code) && !code); CloseHandle(pi.hProcess);
+    assert(update_state_read(path, &out) && out.last_attempt == 42 && !strcmp(out.skipped, "v0.1.14") && !strcmp(out.notified, "v0.1.15"));
+}
 static int live(void) {
     char *data = malloc(65536); DWORD n, http; update_release r;
     assert(data && update_fetch(UPDATE_FEED, false, data, 65536, &n, &http)); assert(http == 200 && update_parse(data, n, &r)); free(data);
@@ -105,7 +160,12 @@ static int live(void) {
     printf("PASS real WinHTTP TLS + structural release JSON + allowlisted CDN download + BCrypt SHA256 + x64 GUI PE: %s, %lu bytes\n", r.tag, n); return 0;
 }
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--exit")) return 0;
+    if (argc == 3 && !strcmp(argv[1], "--merge")) {
+        wchar_t path[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, argv[2], -1, path, MAX_PATH);
+        update_saved s = {0}; strcpy_s(s.notified, 24, "v0.1.15"); return update_state_merge(path, &s, UP_SAVE_NOTICE) ? 0 : 1;
+    }
     if (argc == 2 && !strcmp(argv[1], "--live")) return live();
-    versions(); parser(); urls(); pe(); persistence(); swap();
+    versions(); parser(); urls(); pe(); persistence(); swap(); recovery(); quoting(); merging();
     puts("PASS updater versions, structural JSON, URL policy, hash, PE, atomic state, swap and rollback"); return 0;
 }

@@ -965,11 +965,17 @@ int defaultfm_launcher_main(void) {
         args[kept++] = argv[i];
     }
     paths();
-    if (dfm_get_string(HKEY_CURRENT_USER, state_base, L"App", app, MAX_PATH) && !update_wait_install(app)) return 0;
-    if (dfm_get_string(HKEY_CURRENT_USER, state_base, L"App", app, MAX_PATH) && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) {
-        _snwprintf_s(cmd, 32768, _TRUNCATE, L"\"%s\" %s", app, tail);
-        STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi;
-        if (CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return 0; }
+    if (dfm_get_string(HKEY_CURRENT_USER, state_base, L"App", app, MAX_PATH)) {
+        HANDLE gate = update_lock_install(app); if (!gate) return 0;
+        bool launched = false;
+        if (GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) {
+            _snwprintf_s(cmd, 32768, _TRUNCATE, L"\"%s\" %s", app, tail);
+            STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi;
+            launched = CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) != 0;
+            if (launched) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+        }
+        update_unlock_install(gate);
+        if (launched) { free(args); LocalFree(argv); return 0; }
     }
     /* The app is gone: give Explorer its keys back first, then hand it the request. Nothing can call back here. */
     defaultfm_disable();

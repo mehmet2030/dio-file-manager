@@ -520,7 +520,7 @@ void act_open_terminal(void) {
 /* ---- keys and menus ---- */
 
 bool act_modal_open(void) {
-    return G.pop != POP_NONE || G.want_pop != POP_NONE || G.delete_open || G.conflict_open || views_modal_open();
+    return ui_update_is_open() || G.pop != POP_NONE || G.want_pop != POP_NONE || G.delete_open || G.conflict_open || views_modal_open();
 }
 
 void act_keys(void) {
@@ -611,7 +611,7 @@ static void context_menu(void) {
     cui_vec2 m = cui_mouse_pos(ui), vp = cui_viewport_size(ui);
     float x0 = A.sidebar_px, y0 = 46.0f + fsearch_strip_h();   /* below the header and the pill strip */
     bool in_header = A.view == VIEW_LIST && !ui_tree_shown() && A.vis_n > 0 && m.y < y0 + 40.0f;
-    bool open_here = cui_mouse_clicked(ui, CUI_MOUSE_RIGHT) && A.loc != LOC_OTHER && !G.delete_open && !G.conflict_open &&
+    bool open_here = !act_modal_open() && !update_installing() && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT) && A.loc != LOC_OTHER && !G.delete_open && !G.conflict_open &&
                      !A.sidebar_open && m.x >= x0 && m.x < vp.x && m.y >= y0 && m.y < vp.y && !in_header;
     if (open_here) { G.ctx_item = A.ctx_item; if (G.ctx_item) lnk_menu_open(); }
     if (ctxmenu_begin(ui, "ctxmenu", open_here)) {

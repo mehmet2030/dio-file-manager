@@ -62,7 +62,7 @@ add_dependencies(dfm-update-tests dfm-version)
 target_include_directories(dfm-update-tests PRIVATE ../src ${CMAKE_BINARY_DIR})
 target_compile_definitions(dfm-update-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 target_compile_options(dfm-update-tests PRIVATE /W4 /WX /utf-8)
-target_link_libraries(dfm-update-tests PRIVATE winhttp bcrypt user32)
+target_link_libraries(dfm-update-tests PRIVATE winhttp bcrypt user32 shell32)
 add_test(NAME dfm-update COMMAND dfm-update-tests)
 
 add_executable(dfm-folderview-tests test_folderview.c ../src/folderview.c)

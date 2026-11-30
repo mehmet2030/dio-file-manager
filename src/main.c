@@ -519,6 +519,7 @@ static void mouse_nav(void) {
 static void global_keys(void) {
     path_key = false;
     cui_ctx *ui = A.ui;
+    if (act_modal_open() || update_installing()) return;
     mouse_nav();
     int mods = cui_key_mods(ui);
     /* CUI forgets the field that holds the keyboard when a frame begins and learns it again as the fields are
@@ -1101,7 +1102,7 @@ int main(void) {
     while (cui_app_frame(g_app)) {
         window_frame(A.ui, o.test_state);
         frames++;
-        if (frames >= 3 && A.list_seen) update_first_frame();
+        if (frames >= 3 && (A.list_seen || A.loc == LOC_OTHER)) update_first_frame();
         if (shot && frames > 45 && sizes_settled() && ((A.list && fs_list_state(A.list) != FS_LOADING && A.list_seen) || A.loc == LOC_OTHER)) {
             if (o.select[0] && A.sel_n == 0)
                 for (int i = 0; i < A.vis_n; i++)

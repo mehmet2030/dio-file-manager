@@ -47,14 +47,17 @@ add_dependencies(dio-file-manager dfm-version)
 target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 # The file views use the pinned CUI internals for their row layout, popup input and sidebar hit strip.
 # The internal context layout must match the text-shaping build of CUI.
-set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
+set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c src/ui_update.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
   COMPILE_DEFINITIONS CUI_TEXT_SHAPING)
 target_compile_definitions(dio-file-manager PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32 winhttp bcrypt)
 # Whole-program optimization keeps the updater inside the existing 800 KB budget.
 set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
-target_compile_options(dio-file-manager PRIVATE /Gw $<$<CONFIG:MinSizeRel>:/Ob0>)
-target_compile_options(cui PRIVATE $<$<CONFIG:MinSizeRel>:/Ob0>)
+target_compile_options(dio-file-manager PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Oi>)
+target_compile_options(cui PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Oi>)
+set_source_files_properties(src/update.c src/ui_update.c src/defaultfm.c src/resident.c src/agent.c
+  PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:MinSizeRel>:/Ob0>")
+target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF>)
 cui_app_target(dio-file-manager)
 
 # The release exe stays within the size budget of docs/design.md (800 KB).

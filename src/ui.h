@@ -166,6 +166,7 @@ bool ui_dialog_begin(cui_ctx *ui, const char *title, bool *open, const char *des
 bool act_safe_to_restart(void);
 bool ui_ghost_renaming(void);
 void ui_update_open(void);
+bool ui_update_is_open(void);
 void ui_update_frame(void);
 void ui_update_footer(void);
 void ui_update_dot(cui_rect r);

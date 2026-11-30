@@ -572,7 +572,7 @@ void ui_ghost_frame(void) {
     poll_jobs();
     worker_poll();
     why_watch();
-    G.tab_ok = G.n && !G.job && !ui_popup_open_any(ui) && !cui_wants_keyboard(ui);   /* what a Tab press may take (see ui_ghost_grab_tab) */
+    G.tab_ok = !act_modal_open() && !update_installing() && G.n && !G.job && !ui_popup_open_any(ui) && !cui_wants_keyboard(ui);   /* what a Tab press may take (see ui_ghost_grab_tab) */
     if (G.tab_hit == 1 && G.tab_ok) { G.tab_hit = 0; accept_all(); }
     if (G.tab_hit && ++G.tab_age > 2) G.tab_hit = 0;
     G.f2_vis = G.f2_vis_next; G.f2_vis_next = false;
