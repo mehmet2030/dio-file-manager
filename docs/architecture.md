@@ -89,6 +89,8 @@ Shutdown drains already queued actions before closing pipes. A subsequent menu u
 Row IDs hash menu/shell session, depth, row index and original command, never captions. Keyboard input belongs to
 the deepest open popup. A new overlapping child ignores a stationary parent pointer until it moves. Geometry,
 clipped row rectangles, labels and IDs are included in test-state snapshots. Shell fixtures require --test-state.
+Shell row painting shares an icon gutter within each result only when that result contains an icon.
+The helper's hidden Windows IME window does not count as an extension dialog when deciding when to exit.
 
 `ui_actions.c` records a `ctx_act` while building context menus and dispatches it after `ctxmenu_end`.
 `ui_views.c` receives the latched item/background status for Trash. Sidebar, path submenu and Main Menu

@@ -317,6 +317,9 @@ static void session_end(void) {
     SetTimer(helper.hwnd, 1, 30000, NULL);
 }
 static BOOL CALLBACK owned_dialog(HWND h, LPARAM p) {
+    /* Windows keeps a hidden default IME owned by the STA; it is not an extension dialog. */
+    wchar_t cls[16];
+    if (!IsWindowVisible(h) && GetClassNameW(h, cls, 16) && !wcscmp(cls, L"IME")) return TRUE;
     for (HWND owner = GetWindow(h, GW_OWNER); owner; owner = GetWindow(owner, GW_OWNER))
         if (owner == helper.hwnd) { *(bool *)p = true; break; }
     return TRUE;

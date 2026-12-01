@@ -62,10 +62,14 @@ DFM_EXE and DFM_USE_WORK select the executable and isolated sandbox; DFM_SHELL_S
 DFM_SHELL_CASES optionally selects fixture, real, shift, dialog, async or reuse groups. The default runs all groups.
 Fixtures cover Light/Dark at 1280x800 and 360x280, hover/diagonal grace, deepest keyboard ownership, scrolling,
 Persian/icon states, depth limits, empty refresh, more than 32 changing labels, popup reuse and stale replies.
-The slow fixture records WM_NULL latency (under 50 ms); menu-close checks require zero idle frames and CPU ticks.
+Each loaded shell result checks that icon-free rows omit the gutter while mixed rows share one aligned column.
+The slow fixture records WM_NULL latency (under 50 ms) without test-state PNG serialization on the UI thread;
+menu-close checks move the pointer off controls and require zero idle frames and CPU ticks. Lost-ACK invocation
+must run exactly once, including after a new menu opens.
 Real Windows checks enumerate 7-Zip/CRC and background New/Git, create and inspect ASCII/Persian ZIPs, verify live
 watch appearance without F5, check Shift on an unselected item in each view, and open/dismiss the real 7-Zip dialog
-while using a new Dio menu. Send to compressed-folder creation runs when that target is installed. No default-desktop
+while using a new Dio menu, checking its thread's active window and focus. Send to compressed-folder creation runs
+when that target is installed. No default-desktop
 input is sent. Results and any failure reason are written to results.json. These scripts require installed 7-Zip.
 Action/sidebar/crash checks select changed rows by label instead of relying on their old positions.
 

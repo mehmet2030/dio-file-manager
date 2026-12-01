@@ -49,6 +49,8 @@ def ready_shell(a, depth):
         levels=snap(a)
         return len(levels)>depth and levels[depth]['rows'] and levels[depth]['rows'][0]['label'] != 'Loading…'
     a.until('Shell menu did not arrive',ready,8)
+    rows=snap(a)[depth]['rows']
+    assert all(bool(r['icon_gutter'])==any(x['icon'] for x in rows) for r in rows),rows
 
 def more(a):
     highlight(a,'More Options'); a.key(39); ready_shell(a,1)
@@ -139,6 +141,10 @@ def real_dialog_sendto():
         highlight(a,'Add to archive...',2);a.key(13)
         h,title,cls=native_window(a,lambda r:'Add to Archive' in r[1])
         assert desktop(U.GetWindowThreadProcessId(h,None))==desktop(a.tid)
+        class GUI(C.Structure):
+            _fields_=[('size',W.DWORD),('flags',W.DWORD),('active',W.HWND),('focus',W.HWND),('capture',W.HWND),('menu',W.HWND),('move',W.HWND),('caret',W.HWND),('rect',W.RECT)]
+        info=GUI();info.size=C.sizeof(info)
+        a.until('7-Zip dialog did not activate',lambda:U.GetGUIThreadInfo(U.GetWindowThreadProcessId(h,None),C.byref(info)) and info.active==h and bool(info.focus))
         a.rclick(*a.cell_xy(1));more(a)
         assert any(r['label']=='7-Zip' for r in snap(a)[1]['rows'])
         shot=capture(a,'real-dialog-new-menu')
@@ -148,7 +154,7 @@ def real_dialog_sendto():
         highlight(a,'Send to',1);a.key(39);ready_shell(a,2)
         send=[r['label'] for r in snap(a)[2]['rows']]
         compressed=next((x for x in send if 'zipped' in x.lower() or 'komprimiert' in x.lower()),None)
-        if not compressed:return dict(dialog=title,desktop=desktop(a.tid),shot=shot,sendto='Compressed folder not present',sendto_rows=send)
+        if not compressed:return dict(dialog=title,dialog_active=True,desktop=desktop(a.tid),shot=shot,sendto='Compressed folder not present',sendto_rows=send)
         highlight(a,compressed,2);a.key(13)
         archive=folder/'sendto-folder.zip';a.until('SendTo ZIP missing',archive.exists,20)
         def contents():
@@ -158,7 +164,7 @@ def real_dialog_sendto():
         a.until('SendTo contents missing',contents,20)
         a.until('SendTo live watch missing',lambda:archive.name in a.snap()['names'],15)
         a.key(27)
-        return dict(dialog=title,desktop=desktop(a.tid),shot=shot,sendto='passed',sendto_rows=send,zip_shot=capture(a,'real-sendto-zip'))
+        return dict(dialog=title,dialog_active=True,desktop=desktop(a.tid),shot=shot,sendto='passed',sendto_rows=send,zip_shot=capture(a,'real-sendto-zip'))
     finally:
         for h,title,cls in windows():
             if 'Add to Archive' in title:close_native(a,h)
@@ -205,6 +211,8 @@ def deterministic(theme,size):
         a.rclick(330 if size=='360x280' else 900,200 if size=='360x280' else 600); more(a)
         shots.append(capture(a,f'{theme}-{size}-background'))
         for _ in range(5): a.key(27)
+        assert not a.snap()['ctx'],'Menu remained open before idle measurement'
+        a.msg(0x200,0,a.point(4,48))
         # An idle window should draw no frames and use no CPU once menu animations finish.
         time.sleep(1)
         frames=Path(str(a.base)+'.frames'); before=len(frames.read_bytes().splitlines())
@@ -221,15 +229,18 @@ def asynchronous():
     os.environ['DFM_TEST_SHELL_MENU']='slow'
     a=App('slow-helper',WORK/'sandbox')
     try:
+        point=a.cell_xy(0)
         with Probe(a.hwnd) as probe:
-            a.rclick(*a.cell_xy(0));highlight(a,'More Options');a.key(39);ready_shell(a,1)
-            for _ in range(3):
-                a.key(27);a.key(27);a.rclick(*a.cell_xy(0));old=a.snap()['shell_session'];a.key(27)
-                a.rclick(*a.cell_xy(1));assert a.snap()['shell_session']!=old
-                more(a);assert a.snap()['selection']==['b-folder']
-            a.path(WORK/'sandbox/a-folder');time.sleep(1)
-            assert not a.snap()['ctx'] and not snap(a),'Navigation accepted stale shell result'
+            # PNG test-state capture runs on the UI thread; measure real input without capturing it.
+            a.rclick(*point);time.sleep(1)
         assert probe.longest<.05,probe.longest
+        more(a)
+        for _ in range(3):
+            a.key(27);a.key(27);a.rclick(*point);old=a.snap()['shell_session'];a.key(27)
+            a.rclick(*a.cell_xy(1));assert a.snap()['shell_session']!=old
+            more(a);assert a.snap()['selection']==['b-folder']
+        a.path(WORK/'sandbox/a-folder');time.sleep(1)
+        assert not a.snap()['ctx'] and not snap(a),'Navigation accepted stale shell result'
         return dict(wm_null_max_ms=probe.longest*1000,probes=probe.count)
     finally:a.close()
 
@@ -239,14 +250,14 @@ def reuse_and_limits():
     try:
         for _ in range(36):
             shift_click(a);row=snap(a)[0]['rows'][0];labels.add(row['label']);ids.add(row['id'])
-            a.key(39);ready_shell(a,1);slots=max(slots,a.snap()['popup_slots'])
+            highlight(a,row['label']);a.key(39);ready_shell(a,1);slots=max(slots,a.snap()['popup_slots'])
             a.key(27);a.key(27)
         assert len(labels)==36 and len(ids)==36 and slots<32,(labels,ids,slots)
     finally:a.close()
     os.environ['DFM_TEST_SHELL_MENU']='depth'
     a=App('depth-limit',WORK/'sandbox')
     try:
-        shift_click(a)
+        shift_click(a);highlight(a,'7-Zip')
         for depth in range(1,6):a.key(39);ready_shell(a,depth)
         assert snap(a)[5]['rows'][0]['flags']&2
         r=snap(a)[5]['rows'][0]['r'];a.click(r[0]+r[2]/2,r[1]+r[3]/2)
@@ -255,10 +266,21 @@ def reuse_and_limits():
     os.environ['DFM_TEST_SHELL_MENU']='empty'
     a=App('empty-refresh',WORK/'sandbox')
     try:
-        shift_click(a);a.key(39)
+        shift_click(a);highlight(a,'7-Zip');a.key(39)
         a.until('Empty dynamic submenu never refreshed',lambda:len(snap(a))>1 and snap(a)[1]['rows'][0]['label']=='CRC SHA',5)
     finally:a.close()
-    return dict(distinct_labels=len(labels),distinct_widget_ids=len(ids),popup_slots=slots,depth_limit='passed',empty_refresh='passed')
+    os.environ['DFM_TEST_SHELL_MENU']='lost-ack'
+    log=WORK/'lost-ack-actions.txt';assert not log.exists()
+    os.environ['DFM_TEST_SHELL_LOG']=str(log)
+    a=App('lost-ack',WORK/'sandbox')
+    try:
+        shift_click(a);highlight(a,'Option 5');a.key(13)
+        a.until('Lost ACK action was not invoked',log.exists)
+        shift_click(a);time.sleep(.4)
+        assert log.read_text()=='invoke\n','Lost ACK retried the action'
+    finally:
+        a.close();os.environ.pop('DFM_TEST_SHELL_LOG',None)
+    return dict(distinct_labels=len(labels),distinct_widget_ids=len(ids),popup_slots=slots,depth_limit='passed',empty_refresh='passed',lost_ack='passed')
 
 def run_case(name,fn):
     started=time.monotonic()

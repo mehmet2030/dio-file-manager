@@ -20,12 +20,12 @@ typedef struct cascade_row {
     const char *icon;
     cui_texture texture;
     unsigned flags;
-    bool submenu;
+    bool submenu, icon_gutter;
 } cascade_row;
 typedef struct cascade_level {
     cui_id id, parent_row;
     int parent_index, count, highlight, hovered;
-    bool keyboard, first, pointer_ready;
+    bool keyboard, first, pointer_ready, icons;
     double hover_since, grace;
     cui_vec2 apex, opened_mouse;
     cui_rect rect, view;
@@ -83,7 +83,7 @@ static bool cascade_begin(cui_ctx *ui, int d, cui_id id) {
     if (!shown) return false;
     cascade_depth = d;
     cascade_level *l = cascade + d;
-    l->id = id; l->count = 0; l->rect = cui_get_rect(ui, id);
+    l->id = id; l->count = 0; l->icons = true; l->rect = cui_get_rect(ui, id);
     cui_node *n = &ui->nodes[cui__current(ui)]; n->scale = n->opacity = 1; n->ty = 0; n->max_h = CUI_MIN(420, ui->vh - 16);
     cui_box box = {.width = CUI_FILL, .height = CUI_FIT};
     int scroll = cui__scroll_begin_ex(ui, cascade_scroll(d), &box, false);
@@ -112,7 +112,7 @@ static void paint_cascade_row(cui_ctx *ui, cui_node *n, void *data) {
     float x = b.x + 10, y = b.y + (b.h - 16) / 2;
     if (r->texture) cui_draw_image(ui, r->texture, (cui_rect){x,y,16,16}, (cui_rect){0,0,1,1}, CUI_CORNERS(0), ((cui_color){255,255,255,255}));
     else if (r->icon) cui_draw_icon(ui, r->icon, (cui_rect){x,y,16,16}, 16, secondary);
-    x += 26;
+    if (r->icon_gutter) x += 26;
     float tail = r->submenu || (r->flags & SM_CHECKED) ? 20.0f : 0.0f;
     float size = cui__fs(ui, (float)ui->theme.text_body);
     if (r->shortcut[0]) {
@@ -133,7 +133,7 @@ static bool cascade_item(cui_ctx *ui, const char *label, const char *shortcut, c
     int index = l->count++;
     cascade_row *r = l->rows + index;
     uint32_t identity[] = {menu_session, shell_session, (uint32_t)cascade_depth, (uint32_t)index, row_command, l->parent_row};
-    r->id = cui__hash(identity, sizeof identity, l->id); r->flags = flags; r->submenu = submenu;
+    r->id = cui__hash(identity, sizeof identity, l->id); r->flags = flags; r->submenu = submenu; r->icon_gutter = l->icons;
     snprintf(r->label, sizeof r->label, "%s", label); snprintf(r->shortcut, sizeof r->shortcut, "%s", shortcut ? shortcut : ""); r->icon = icon; r->texture = tex;
     r->rect = cui_get_rect(ui, r->id);
     cui_push_disabled(ui, (flags & SM_DISABLED) != 0);
@@ -230,13 +230,19 @@ static cui_texture shell_texture(shell_level *l, unsigned index) {
 }
 static void shell_render(unsigned slot, uint32_t token) {
     cui_ctx *ui = A.ui; shell_level *l = shell_levels + slot;
+    cascade[cascade_depth].icons = false;
     if (!shell_session) { ctxmenu_item(ui, "Could not load options", .disabled = true); return; }
     if (slot && l->token != token) { shell_free_level(l); l->token = token; }
     if (!l->tries && shell_session) { shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; }
     if (!l->result) { ctxmenu_item(ui, "Loading\xE2\x80\xA6", .disabled = true); return; }
     bool usable = false;
-    for (unsigned i = 0; i < l->result->count; i++) if (!(l->result->rows[i].flags & (SM_DISABLED | SM_SEPARATOR))) usable = true;
+    for (unsigned i = 0; i < l->result->count; i++) {
+        sm_row *r = l->result->rows + i;
+        if (!(r->flags & (SM_DISABLED | SM_SEPARATOR))) usable = true;
+        if (!(r->flags & SM_SEPARATOR) && r->icon_w && r->icon_h) cascade[cascade_depth].icons = true;
+    }
     if (!usable) {
+        cascade[cascade_depth].icons = false;
         if (slot && !l->result->failed && l->tries < 2) {
             if (ui->time - l->requested > .15) { free(l->result); l->result = NULL; shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; ctxmenu_item(ui, "Loading\xE2\x80\xA6", .disabled = true); return; }
             cui_request_wakeup(ui, .15f);
@@ -890,7 +896,7 @@ void menu_snapshot(FILE *f) {
             cascade_row *r = l->rows + i;
             fprintf(f, "%s{\"label\":\"", i ? "," : "");
             for (const char *c = r->label; *c; c++) { if (*c == '"' || *c == '\\') fputc('\\', f); if ((unsigned char)*c >= 32) fputc(*c, f); }
-            fprintf(f, "\",\"id\":%u,\"flags\":%u,\"submenu\":%d,\"r\":[%.1f,%.1f,%.1f,%.1f]}",r->id,r->flags,r->submenu,r->rect.x,r->rect.y,r->rect.w,r->rect.h);
+            fprintf(f, "\",\"id\":%u,\"flags\":%u,\"submenu\":%d,\"icon\":%d,\"icon_gutter\":%d,\"r\":[%.1f,%.1f,%.1f,%.1f]}",r->id,r->flags,r->submenu,r->texture != 0,r->icon_gutter,r->rect.x,r->rect.y,r->rect.w,r->rect.h);
         }
         fputs("]}", f);
     }
