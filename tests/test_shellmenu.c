@@ -97,7 +97,7 @@ static void expand_burst(const char *log) {
     r=answer();assert(!r->failed && r->token==3);free(r);
     /* CLOSE must also discard unstarted expansions, preserving the session's query. */
     for(unsigned i=0;i<64;i++)shellmenu_expand(id,2);
-    shellmenu_close();shellmenu_shutdown();await_log(log,"close");
+    shellmenu_close();await_log(log,"close");shellmenu_shutdown();
     puts("PASS 64-hover bursts retain latest EXPAND and deliver CLOSE");
 }
 static void parent_exit(const char *log) {
