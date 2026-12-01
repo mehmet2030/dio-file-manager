@@ -525,9 +525,9 @@ static void mouse_nav(void) {
 static void global_keys(void) {
     path_key = false;
     cui_ctx *ui = A.ui;
-    if (act_modal_open() || update_installing()) { nav_n = 0; return; }
+    if (act_modal_open() || update_installing()) { nav_n = 0; ui_zoom_keys(); return; }
     mouse_nav();
-    if (ui_popup_open_any(ui) || ui_growth_open()) return;   /* menus own navigation, activation and typing */
+    if (ui_popup_open_any(ui) || ui_growth_open()) { ui_zoom_keys(); return; }   /* menus own navigation, activation and typing */
     int mods = cui_key_mods(ui);
     /* CUI forgets the field that holds the keyboard when a frame begins and learns it again as the fields are
      * drawn, so before the fields only the last frame knows. Asking CUI here always said no: Enter in the path
