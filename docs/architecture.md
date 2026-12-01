@@ -42,8 +42,8 @@ Rollback retries transient file locks five times and removes failed staging afte
 `DFM_LOCAL_UPDATE_FEED` is a compile-time, loopback-only bootstrap option, with update-local.txt storage.
 Shipping builds ignore runtime feed overrides except `DFM_TEST_UPDATE_FEED` together with --test-state.
 The update smoke additionally uses the test-state-only DFM_TEST_UPDATE_CRASH hook.
-MinSizeRel keeps /GL + /LTCG, /Gw, /Oi, /OPT:REF and /OPT:ICF. Only cold update.c, ui_update.c,
-defaultfm.c, resident.c and agent.c disable inlining; CUI and file views retain their normal inlining.
+MinSizeRel keeps /GL + /LTCG, /Gw, /Oi, /OPT:REF and /OPT:ICF=5. The app uses /Ob2;
+CUI keeps its default /Ob1. /Zi and /DEBUG:FULL produce a release PDB without changing the executable size cap.
 `ui_update.c` owns consent, toast, footer, narrow indicator and dialog; the core never calls CUI or writes the real
 installation in a test. The first-update preview must serve a separately built production target.
 
@@ -57,6 +57,46 @@ pushes the branch to the fork, writes `cmake/cui-pin.cmake` and makes the merge 
 Never edit the pin by hand or point it at upstream. Two guards fail the build or the merge queue's full suite if the fix is lost:
 CMake stops at configure time when CUI lacks `cui__paint_edit_shaped`, and `tests/use/persian_input_smoke.py` types Persian into the real app.
 When #12 is merged upstream, pin an upstream commit that contains it and drop the fork.
+
+CUI_DEFAULT_FONTS=OFF avoids embedding unused Inter/Geist text fonts. `theme_load_fonts` loads text roles
+from Windows (Segoe UI and Vazirmatn, falling back to Segoe UI). The app compiles the pinned CUI font-data/inflate
+sources, inflates only the existing Lucide asset, loads it with copy=true and frees the decode buffer.
+/Gw and /OPT:REF discard the unused text arrays. The cached CUI source and icon glyphs are unchanged.
+
+## Menu dispatch and crash diagnostics
+
+`ui_actions.c` records a `ctx_act` while building context menus and dispatches it after `ctxmenu_end`.
+`ui_views.c` receives the latched item/background status for Trash. Sidebar, path submenu and Main Menu
+commands similarly run after closing their menu scopes; updater dialog scopes always close before returning.
+Selection helpers recount immediately, path/id snapshots allocate from actual selected items, rename checks
+for a missing item, and multi-file Open snapshots paths before shell calls can pump messages.
+
+`crash.c` is independent of CUI. Healthy GUI startup caches image/OS/version/PDB identity, destination paths and
+a fixed system-DLL allowlist, arms SEH/CRT handlers and reserves stack space (also on app workers).
+The numeric-only 64-entry breadcrumb ring records cold action boundaries and an abstract UI snapshot;
+its API accepts no text, paths or pointers. The exception filter uses a bounded static buffer and Win32 I/O,
+writes core evidence before a guarded x64 unwind, and never allocates or calls UI, network or symbol services.
+Reports contain exception/access type, module-relative offsets, identity and numeric state, never filenames,
+search/clipboard text, usernames, registers, raw memory or arbitrary module names. Writes replace
+`%APPDATA%/dio-file-manager/last-crash.txt` atomically, with a direct-write fallback. Capture is best effort.
+
+`ui_crash.c` atomically claims that file as `last-crash-view.<pid>.txt` without replacement, validates the
+bounded ASCII schema and keeps a sanitized copy in RAM. A second live window cannot delete the first claim;
+healthy startup removes only dead-owner claims. Malformed reports are rejected. Screenshot and pre-commit
+update-successor windows do not claim reports; a successor arms recovery after its parent commits the update.
+`ui_crash_notice` gates the update offer before either `offered` or `update_notified` changes.
+Crash triggers (`DFM_TEST_CRASH=ui|worker|startup`) require `--test-state`; ordinary launches ignore them.
+
+The release workflow attaches `dio-file-manager.pdb` beside the executable. /PDBALTPATH embeds only that basename
+in the executable's RSDS record, with no build path. Keep the PDB for the exact release that produced the report.
+On Windows, resolve a saved report offline with:
+
+```powershell
+python tools/symbolize.py last-crash.txt dio-file-manager.pdb
+```
+
+The tool checks PDB GUID/Age first, refuses mismatched symbols and uses local DbgHelp without a symbol server.
+It prints each resolvable module offset as a function and numeric source file:line; unknown frames stay unresolved.
 
 ## Files and owners
 

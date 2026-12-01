@@ -1,5 +1,23 @@
 # Operations checks
 
+## Menus and offline crash reports
+
+`dfm-crash` checks report privacy/schema bounds, numeric breadcrumbs, malformed reports,
+claim/dismiss isolation and executable RSDS hygiene. `dfm-update` also checks PDB-bearing PE fixtures.
+CTest runs 13 console checks; `dfm-foldersize` retains its 25 ms responsiveness gate.
+
+`tests/use/crash_smoke.py` requires DFM_EXE, DFM_USE_WORK and optionally DFM_CRASH_SHOTS.
+It uses the private desktop and preserves the clipboard. It exercises folder Open in Grid/List/Disk Tree,
+Recent/Search Open Item Location, Starred Unstar, Fresh Open Folder, Trash Restore and Empty-confirmation Escape
+(never confirms Empty Trash), sidebar Remove, path submenu and queued Ctrl+A/Ctrl+C.
+UI/worker AV captures must omit private canaries and resolve with the matching PDB through `tools/symbolize.py`
+to the exact numeric fault line. Recovery checks click the arrival “Report…” action, isolate two live window claims,
+preserve an update's offered/notified state while the crash notice/dialog is active, then deliver that update.
+Copy retry, Open File, Dismiss and quiet relaunch are covered. Twelve full-window arrival/menu/dialog captures
+cover light/dark at 1280x800 and 360x280. All profiles, reports and screenshots stay in the task sandbox.
+`persian_input_smoke.py` checks joined Persian text with runtime Windows fonts; inspect its frames and the crash
+frames for text and embedded Lucide icons after font/build changes.
+
 ## Automatic updates
 
 `dfm-update` compiles update.c with /W4 /WX. Its console cases cover strict versions and local suffixes,
@@ -21,6 +39,8 @@ CPU checks (<0.1% of one core) separately for idle, offered and ready states; sl
 A mid-body stall checks Cancel and shutdown under 200 ms, then Check and Retry. Other Locations, a drive root
 and a spaced path survive a real A-to-B restart. Modal Delete/Enter, skip-to-manual-check and mutex-held
 launcher/resident launches are checked. Clipboard copy/paste is wrapped in preserved_clipboard.
+Rollback covers both the test-only return-5 failure and a real startup SEH AV in the update successor,
+including identical restored bytes, a usable original window, an intact launcher and a saved crash report.
 Whole-window light/dark captures include the footer/toast and dialog at 1280x800, plus the narrow
 indicator, Main Menu, sidebar sheet and dialog at 360x280. metrics.json and cpu-*.log record measurements.
 The state snapshot has an `update` object with state, open, attention, tag, version, error, done and control rectangles.

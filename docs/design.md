@@ -21,6 +21,23 @@ Local bootstrap builds label this surface Local update preview and use a separat
 The v0.1.14 target is a shipping build with only the GitHub feed.
 
 The 819,200-byte executable cap remains unchanged. MinSizeRel uses whole-program optimization across the app and CUI.
+Text uses runtime Windows fonts (Segoe UI and Vazirmatn, falling back to Segoe UI). CUI_DEFAULT_FONTS is OFF;
+only the existing Lucide icon font is embedded.
+
+## Crash recovery and menus
+
+Context, sidebar, path and Main Menu commands run after their menu construction scope ends.
+Navigation, Unstar and sidebar removal therefore cannot invalidate the menu being drawn.
+Trash uses the item/background choice from the current right-click, and selection changes take effect immediately.
+
+After an unexpected close, the next ordinary window offers one neutral ten-second “Closed unexpectedly” toast
+with “Report…” and a session-only Crash Report row above the update row in Main Menu.
+The 304 px dialog explains that the report stays on this PC and contains no file names or paths.
+Copy Report copies the exact saved report and dismisses it only after a successful copy; Open File keeps it available;
+Dismiss removes it. Escape closes the dialog while leaving the menu entry available for this session.
+Menus, dialogs and the sidebar sheet dismiss the toast. Update arrival toasts wait until the crash notice/dialog closes,
+without marking the update as delivered. A second window cannot claim or remove the first window's report.
+Healthy launches show no crash controls. There is no upload, telemetry, screenshot or memory dump.
 
 Dio File Manager works and looks like GNOME Files (Nautilus 46/47, libadwaita),
 painted in Dio's colours so it feels like Dio Tools. Omid's words (2026-11-13):

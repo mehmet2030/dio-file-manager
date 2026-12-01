@@ -64,7 +64,8 @@ def sibling_menus(folder):
         (child/'new.txt').write_text('fresh fixture')
         a.until('Fresh group missing', lambda: any(Path(g[0]) == child for g in a.snap()['fresh']), 15)
         index = next(i for i,g in enumerate(a.snap()['fresh']) if Path(g[0]) == child)
-        a.rclick(*a.cell_xy(index)); menu_pick(a,1)
+        x,y,w,h = a.snap()['row']
+        a.rclick(x+100,y+(index+.5)*h); menu_pick(a,1)
         a.until('Fresh Open Folder did not navigate', lambda: a.snap()['loc'] == 0 and Path(a.snap()['path']) == child)
     finally: a.close()
     a = base.App('trash-and-sidebar', folder)
@@ -80,9 +81,10 @@ def sibling_menus(folder):
             a.key(39)
         else: raise AssertionError('Own Trash fixture missing')
         a.rclick(*a.cell_xy(a.snap()['cursor'])); a.key(27)
-        a.rclick(a.snap()['vw']-40,a.snap()['vh']-45)
+        a.rclick(a.snap()['vw']-40,a.snap()['vh']-160)
         assert a.snap()['ctx']
-        menu_pick(a,2)  # Only opens confirmation. Never empty the real Recycle Bin.
+        # Click the second row; only open confirmation, never empty the real Recycle Bin.
+        a.click(a.snap()['vw']-100,a.snap()['vh']-106)
         assert a.snap()['views'] & 2
         a.key(27)
         a.key(36)
@@ -90,9 +92,10 @@ def sibling_menus(folder):
             if a.snap()['selection'] == [victim.name]: break
             a.key(39)
         else: raise AssertionError('Own Trash fixture missing after background menu')
-        a.rclick(*a.cell_xy(a.snap()['cursor'])); menu_pick(a,1)
+        x,y = a.cell_xy(a.snap()['cursor'])
+        a.rclick(x,y); a.click(x+40,y+18)
         a.until('Trash item menu did not restore', victim.exists, 10)
-        a.path(folder)
+        a.close(); a = base.App('sidebar-remove',folder)
         a.key(ord('D'),(17,))
         row=next(r for r in a.snap()['sbrows'] if r['key'] == str(folder))
         a.rclick(*centre(row['r'])); a.click(*centre(a.snap()['sbmenu']['remove']))
@@ -175,6 +178,72 @@ def open_report(a):
     a.key(38); a.key(38); a.key(13)
     a.until('Crash dialog missing', lambda: a.snap()['crash']['open'])
 
+def toast_report(a):
+    s = a.snap()
+    assert s['crash']['toast']
+    x,y,w,h = s['toast_rect']
+    a.click(x+w-84,y+h/2)
+    a.until('Report toast action did not open dialog', lambda: a.snap()['crash']['open'])
+
+def recovery_claim(path, saved, folder):
+    path.write_bytes(saved)
+    a = base.App('claim-first',folder)
+    claimed = path.with_name(f'last-crash-view.{a.proc.pid}.txt')
+    try:
+        a.until('First window did not claim report', lambda: a.snap()['crash']['toast'])
+        assert not path.exists() and claimed.read_bytes() == saved
+        b = base.App('claim-second',folder)
+        try:
+            assert not b.snap()['crash']['available'] and not b.snap()['crash']['toast']
+            main_menu(b); assert len(b.snap()['menu_rows']) == 7
+            assert not path.with_name(f'last-crash-view.{b.proc.pid}.txt').exists()
+        finally: b.close()
+        assert claimed.read_bytes() == saved and a.snap()['crash']['available']
+        toast_report(a); rect_click(a,'dismiss')
+        assert not claimed.exists()
+    finally: a.close()
+    print('PASS two-window claim isolation and arrival Report action',flush=True)
+
+def update_deferral(path, saved, folder):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    tag = 'v99.0.0'
+    class Feed(BaseHTTPRequestHandler):
+        def log_message(self, *_): pass
+        def do_GET(self):
+            data = json.dumps({'tag_name':tag,'draft':False,'prerelease':False,
+                'html_url':'https://github.com/omid3098/dio-file-manager/releases/tag/'+tag,
+                'assets':[{'name':'dio-file-manager.exe','size':base.EXE.stat().st_size,
+                'digest':'sha256:'+'0'*64,'browser_download_url':origin+'/asset'}]}).encode()
+            self.send_response(200); self.send_header('Content-Length',str(len(data)))
+            self.end_headers(); self.wfile.write(data)
+    server = ThreadingHTTPServer(('127.0.0.1',0),Feed)
+    origin = f'http://127.0.0.1:{server.server_port}'
+    thread = threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+    os.environ['DFM_TEST_UPDATE_FEED'] = origin+'/releases/latest'
+    path.write_bytes(saved)
+    a = None
+    state = path.with_name('update.txt')
+    try:
+        a = base.App('update-deferral',folder)
+        a.until('Crash notice missing',lambda: a.snap()['crash']['toast'])
+        a.until('Update did not arrive behind crash notice',lambda: a.snap()['update']['state'] == 2,12)
+        def deferred():
+            s = a.snap()
+            assert s['update_notice'] and s['update_offered'] == '' and not s['update_toast'], s
+            assert not state.exists() or f'notified {tag}' not in state.read_text()
+        assert a.snap()['crash']['toast']
+        deferred(); toast_report(a); deferred()
+        a.key(27)
+        a.until('Deferred update toast was consumed',lambda: a.snap()['update_toast'])
+        assert a.snap()['update_offered'] == tag
+        a.until('Update notice was not persisted after delivery',lambda: state.exists() and f'notified {tag}' in state.read_text())
+    finally:
+        if a: a.close()
+        os.environ.pop('DFM_TEST_UPDATE_FEED',None)
+        server.shutdown(); server.server_close(); thread.join()
+    print('PASS update toast deferral preserves offered/notified until crash notice closes',flush=True)
+
 def recovery():
     import shutil
     profile = WORK/'appdata'
@@ -199,6 +268,8 @@ def recovery():
         fault_line = next(i for i,line in enumerate((base.ROOT/'src/crash.c').read_text().splitlines(),1) if '*p = 1; return 0;' in line)
         assert result.returncode == 0 and re.search(r'fault_ip: .* test_crash_av \(.*[\\/]crash\.c:'+str(fault_line)+r'\)',result.stdout), result.stdout+result.stderr
     saved = reports[-1].read_bytes()
+    recovery_claim(path,saved,canary)
+    update_deferral(path,saved,canary)
     shots = Path(os.environ.get('DFM_CRASH_SHOTS',WORK/'shots')); shots.mkdir(parents=True,exist_ok=True)
     for theme in ('light','dark'):
         for size in ('1280x800','360x280'):
