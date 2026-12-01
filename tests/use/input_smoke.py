@@ -700,11 +700,7 @@ def inside():
         x,y = a.cell_xy(0)
         a.rclick(x,y)
         a.snap('star-menu')
-        # Choose Star by row, independent of the popup's clamped screen position. Count from the bottom (a file's menu ends
-        # Star, Copy Path, Properties; Up from nothing lands on the last row), so rows added above, such as "Suggest names", do not matter.
-        for _ in range(3):
-            a.key(38)
-        a.key(13)
+        a.menu_choose('Star')
         a.until('Star menu did not persist the sandbox path', lambda: saved.exists() and str(SAND/'starred.txt') in saved.read_text(encoding='utf-8'))
         a.restart()
         a.click(*sidebar_row(a, 'starred'))

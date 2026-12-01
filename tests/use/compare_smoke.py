@@ -115,23 +115,21 @@ class Cmp(base.App):
             self.cell(s['names'].index(n), (17,) if i else ())
         return self.snap()
 
-    def context_menu(self, name, row=None):
-        """Right-click a picture; with row, walk enabled rows with the arrow keys and press Enter."""
+    def context_menu(self, name, label=None):
+        """Right-click a picture and optionally choose a menu label with the keyboard."""
         s = self.snap()
         x, y = self.cell_xy(s['names'].index(name))
         self.rclick(x, y)
         s = self.snap()
         assert s['ctx'], 'Context menu did not open'
-        if row is not None:
-            for _ in range(row):
-                self.key(40)
-            self.key(13)
+        if label is not None:
+            self.menu_choose(label)
             s = self.snap()
         return s
 
     def open_compare(self, a_name, b_name, wait=True):
         self.pick(a_name, b_name)
-        s = self.context_menu(b_name, 2)    # Open, Compare Pictures (disabled Open With is skipped)
+        s = self.context_menu(b_name, 'Compare Pictures')
         assert s['cmp']['open'] == 1, f'Compare did not open: {s["cmp"]}'
         if wait:
             self.until('Pictures never loaded', lambda: all(x['tex'] for x in self.snap()['cmp']['side']), 20)
@@ -307,10 +305,8 @@ def inside():
         base_ws, _ = memory(a.proc)
         a.pick('8k_a.png', '8k_b.png')
         s = a.context_menu('8k_b.png')
-        for _ in range(2):
-            a.key(40)
         t0 = time.monotonic()
-        a.key(13)
+        a.menu_choose('Compare Pictures')
         worst = 0
         while time.monotonic() - t0 < 30:
             worst = max(worst, a.msg(0))
