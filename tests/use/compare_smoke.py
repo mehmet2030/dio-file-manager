@@ -116,7 +116,7 @@ class Cmp(base.App):
         return self.snap()
 
     def context_menu(self, name, row=None):
-        """Right-click a picture; with row, walk down to that row with the arrow keys and press Enter (Open, Open With greyed out but still a step, Compare Pictures: three steps)."""
+        """Right-click a picture; with row, walk enabled rows with the arrow keys and press Enter."""
         s = self.snap()
         x, y = self.cell_xy(s['names'].index(name))
         self.rclick(x, y)
@@ -131,7 +131,7 @@ class Cmp(base.App):
 
     def open_compare(self, a_name, b_name, wait=True):
         self.pick(a_name, b_name)
-        s = self.context_menu(b_name, 3)    # Open, Open With (greyed out), Compare Pictures
+        s = self.context_menu(b_name, 2)    # Open, Compare Pictures (disabled Open With is skipped)
         assert s['cmp']['open'] == 1, f'Compare did not open: {s["cmp"]}'
         if wait:
             self.until('Pictures never loaded', lambda: all(x['tex'] for x in self.snap()['cmp']['side']), 20)
@@ -307,7 +307,7 @@ def inside():
         base_ws, _ = memory(a.proc)
         a.pick('8k_a.png', '8k_b.png')
         s = a.context_menu('8k_b.png')
-        for _ in range(3):
+        for _ in range(2):
             a.key(40)
         t0 = time.monotonic()
         a.key(13)
