@@ -330,6 +330,7 @@ def leaf_hover():
         assert len(snap(a))==1,'Keyboard-open in-triangle stationary hover left AI open'
         evidence.update(keyboard_grace_close='passed',keyboard_grace_entry_seconds=entered,keyboard_grace_frames=ticks,keyboard_grace_shot=capture(a,'leaf-hover-keyboard-grace-closed'))
         # A lower leaf is visited after AI was already added to the closing frame.
+        x,y,w,h=copy;a.msg(0x200,0,a.point(x+w/2,y+h/2));time.sleep(.05)
         highlight(a,'AI');a.key(39);assert len(snap(a))==2
         time.sleep(1)
         below=next(r for r in snap(a)[0]['rows'] if r['label']=='Move to Trash')['r']
