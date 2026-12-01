@@ -653,8 +653,8 @@ static void context_menu(void) {
         }
         free_paths(paths, n);
     }
-    if (!open_here && G.shell_gen != A.nav_gen && ctxmenu_is_open(ui)) ui_popups_close_all(ui);
     if (ctxmenu_begin(ui, "ctxmenu", open_here)) {
+        if (!open_here && G.shell_gen != A.nav_gen) { ctxmenu_end(ui); ui_popups_close_all(ui); return; }
         enum ctx_act act = CTX_NONE;
         if (G.shell_direct) ctxmenu_shell_items(true); else act = menu_items();
         ctxmenu_end(ui);

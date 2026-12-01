@@ -71,6 +71,7 @@ pipe-handle allowlist, CREATE_NO_WINDOW and System32 working directory. Both req
 frames are limited to 1 MiB, 128 rows/paths, 512 submenu tokens and 32x32 icon pixels. The helper validates every
 terminated path before calling shell APIs; the client validates result strings, IDs, icon dimensions and frame lengths.
 Replies must match helper, session and submenu token; closed or navigated sessions are discarded.
+The navigation-generation guard closes only the content menu; sidebar row menus keep their own scope.
 
 Item selections use IShellFolder::GetUIObjectOf; folder backgrounds use CreateViewObject. IContextMenu3/2 receives
 WM_INITMENUPOPUP only for requested children, with a bounded 120 ms STA pump and one immediate retry if empty.
