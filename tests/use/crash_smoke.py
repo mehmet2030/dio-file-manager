@@ -2,6 +2,7 @@
 import ctypes as C
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,99 @@ def menu_pick(a, downs=0):
     assert a.snap()['ctx']
     for _ in range(downs): a.key(40)
     a.key(13)
+
+def centre(r):
+    assert r[2] > 0 and r[3] > 0, r
+    return r[0]+r[2]/2, r[1]+r[3]/2
+
+def sidebar(a, name):
+    row = next(r for r in a.snap()['sbrows'] if r['key'] == name)
+    a.click(*centre(row['r']))
+    return a.wait_ready()
+
+def sibling_menus(folder):
+    from shortcut_smoke import make_links
+    recent = WORK/'recent-links'; recent.mkdir(exist_ok=True)
+    target = folder/'a-folder'/'inside.txt'
+    make_links([(recent/'inside.lnk', target)])
+    os.environ['DFM_TEST_RECENT'] = str(recent)
+    a = base.App('recent-location', folder, extra=('--loc','recent'))
+    try:
+        assert a.snap()['names'] == ['inside.txt']
+        a.rclick(*a.cell_xy(0)); menu_pick(a,3)
+        a.until('Recent location did not open', lambda: Path(a.snap()['path']) == target.parent and a.snap()['selection'] == [target.name])
+    finally: a.close()
+    a = base.App('search-location', folder)
+    try:
+        a.key(ord('F'),(17,))
+        for ch in 'inside': a.msg(0x102,ord(ch))
+        a.until('Search result missing', lambda: a.snap()['searching'] and a.snap()['names'] == [target.name], 12)
+        a.rclick(*a.cell_xy(0)); menu_pick(a,3)
+        a.until('Search location did not open', lambda: Path(a.snap()['path']) == target.parent and a.snap()['selection'] == [target.name] and not a.snap()['searching'])
+    finally: a.close()
+    a = base.App('star-unstar', folder)
+    try:
+        a.rclick(*a.cell_xy(1))
+        for _ in range(3): a.key(38)
+        a.key(13); sidebar(a,'starred')
+        assert a.snap()['names'] == ['note-0.txt']
+        a.rclick(*a.cell_xy(0))
+        for _ in range(3): a.key(38)
+        a.key(13)
+        a.until('Unstar did not remove the item', lambda: a.snap()['count'] == 0)
+    finally: a.close()
+    fresh = WORK/'fresh-files'; fresh.mkdir(exist_ok=True)
+    os.environ['DFM_TEST_FRESH_ONLY'] = str(fresh)
+    a = base.App('fresh-open', fresh, extra=('--loc','fresh'))
+    try:
+        child = fresh/'new-folder'; child.mkdir(exist_ok=True)
+        (child/'new.txt').write_text('fresh fixture')
+        a.until('Fresh group missing', lambda: any(Path(g[0]) == child for g in a.snap()['fresh']), 15)
+        index = next(i for i,g in enumerate(a.snap()['fresh']) if Path(g[0]) == child)
+        a.rclick(*a.cell_xy(index)); menu_pick(a,1)
+        a.until('Fresh Open Folder did not navigate', lambda: a.snap()['loc'] == 0 and Path(a.snap()['path']) == child)
+    finally: a.close()
+    a = base.App('trash-and-sidebar', folder)
+    victim = folder/'unique-crash-menu-trash.txt'; victim.write_text('restore me')
+    try:
+        a.key(0x74); a.until('Trash fixture missing', lambda: victim.name in a.snap()['names'])
+        a.cell(a.snap()['names'].index(victim.name)); a.key(46)
+        a.until('Trash job did not finish', lambda: not victim.exists() and not a.snap()['act'] & 2)
+        sidebar(a,'trash')
+        a.key(36)
+        for _ in range(a.snap()['count']):
+            if a.snap()['selection'] == [victim.name]: break
+            a.key(39)
+        else: raise AssertionError('Own Trash fixture missing')
+        a.rclick(*a.cell_xy(a.snap()['cursor'])); a.key(27)
+        a.rclick(a.snap()['vw']-40,a.snap()['vh']-45)
+        assert a.snap()['ctx']
+        menu_pick(a,2)  # Only opens confirmation. Never empty the real Recycle Bin.
+        assert a.snap()['views'] & 2
+        a.key(27)
+        a.key(36)
+        for _ in range(a.snap()['count']):
+            if a.snap()['selection'] == [victim.name]: break
+            a.key(39)
+        else: raise AssertionError('Own Trash fixture missing after background menu')
+        a.rclick(*a.cell_xy(a.snap()['cursor'])); menu_pick(a,1)
+        a.until('Trash item menu did not restore', victim.exists, 10)
+        a.path(folder)
+        a.key(ord('D'),(17,))
+        row=next(r for r in a.snap()['sbrows'] if r['key'] == str(folder))
+        a.rclick(*centre(row['r'])); a.click(*centre(a.snap()['sbmenu']['remove']))
+        assert not any(r['key'] == str(folder) for r in a.snap()['sbrows'])
+    finally: a.close()
+    parent=WORK/'path-menu'; parent.mkdir(exist_ok=True)
+    for name in ('a','b'): (parent/name).mkdir(exist_ok=True)
+    a = base.App('path-submenu', parent/'b')
+    try:
+        a.click(*centre(a.snap()['path_submenu']))
+        a.key(40); a.key(13)
+        a.until('Path submenu did not navigate', lambda: Path(a.snap()['path']) == parent/'a')
+        a.click(*centre(a.snap()['path_submenu'])); a.key(27)
+    finally: a.close()
+    print('PASS Recent/Search location, Unstar, Fresh Open Folder, Trash item/background, sidebar Remove, path submenu', flush=True)
 
 def menu_regressions():
     folder = WORK / 'menu-files'
@@ -63,6 +157,7 @@ def menu_regressions():
                 assert h and shell.DragQueryFileW(h,0xffffffff,None,0) == 13
             finally: base.U.CloseClipboard()
     finally: a.close()
+    sibling_menus(folder)
     print('PASS menu Open and queued selection', flush=True)
 
 
@@ -101,7 +196,8 @@ def recovery():
         captured = WORK/f'captured-{kind}.txt'; captured.write_text(text,encoding='ascii'); reports.append(captured)
         result = subprocess.run([sys.executable,str(base.ROOT/'tools/symbolize.py'),str(captured),str(base.EXE.with_suffix('.pdb'))],capture_output=True,text=True,creationflags=subprocess.CREATE_NO_WINDOW)
         (WORK/f'symbolize-{kind}.txt').write_text(result.stdout+result.stderr,encoding='utf-8')
-        assert result.returncode == 0 and 'test_crash_av' in result.stdout and 'crash.c:' in result.stdout, result.stdout+result.stderr
+        fault_line = next(i for i,line in enumerate((base.ROOT/'src/crash.c').read_text().splitlines(),1) if '*p = 1; return 0;' in line)
+        assert result.returncode == 0 and re.search(r'fault_ip: .* test_crash_av \(.*[\\/]crash\.c:'+str(fault_line)+r'\)',result.stdout), result.stdout+result.stderr
     saved = reports[-1].read_bytes()
     shots = Path(os.environ.get('DFM_CRASH_SHOTS',WORK/'shots')); shots.mkdir(parents=True,exist_ok=True)
     for theme in ('light','dark'):
@@ -112,9 +208,9 @@ def recovery():
                 a.until('Arrival toast missing',lambda: a.snap()['crash']['toast'])
                 def picture(name):
                     time.sleep(.35); a.snap(); shutil.copyfile(str(a.base)+'.png',shots/f'{name}-{theme}-{size}.png')
-                picture('arrival'); main_menu(a); picture('menu')
-                a.key(38); a.key(38); a.key(13)
-                a.until('Crash dialog missing',lambda: a.snap()['crash']['open']); picture('dialog')
+                picture('arrival'); main_menu(a); a.key(38); picture('menu')
+                a.key(38); a.key(13)
+                a.until('Crash dialog missing',lambda: a.snap()['crash']['open']); time.sleep(.45); picture('dialog')
                 state = a.snap()
                 for key in ('copy','open_file','dismiss'):
                     x,y,w,h = state['crash'][key]

@@ -1,7 +1,13 @@
 /* The Dio (Halo) theme from docs/design.md, light and dark, and the fonts. */
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "ui.h"
+
+/* Pinned CUI assets; the linker drops the four unused embedded text fonts. */
+extern const unsigned char cui_font_lucide[];
+extern const unsigned int cui_font_lucide_size, cui_font_lucide_packed;
+extern size_t cui__inflate(const void *src, size_t src_len, void *dst, size_t dst_cap);
 
 typedef struct palette {
     unsigned bg, surface, raised, fg, muted, subtle, line_base, accent, accent_fg;
@@ -75,8 +81,16 @@ static cui_font load_first(cui_ctx *ui, const char *const *candidates, int n) {
     return -1;
 }
 
-/* Segoe UI Variable for the interface; Vazirmatn (else Segoe UI) for Persian letters. Nothing is embedded. */
+/* Segoe UI Variable for text; Vazirmatn (else Segoe UI) for Persian. Only icons are embedded. */
 void theme_load_fonts(cui_ctx *ui) {
+    void *icons = malloc(cui_font_lucide_size);
+    if (icons) {
+        if (cui__inflate(cui_font_lucide, cui_font_lucide_packed, icons, cui_font_lucide_size) == cui_font_lucide_size) {
+            cui_font f = cui_font_load_memory(ui, icons, cui_font_lucide_size, true);
+            if (f >= 0) cui_font_set_role(ui, CUI_FONT_ICONS, f);
+        }
+        free(icons);
+    }
     char local[MAX_PATH] = "", v_reg[MAX_PATH], v_med[MAX_PATH];
     DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", local, sizeof local);
     snprintf(v_reg, sizeof v_reg, "%s\\Microsoft\\Windows\\Fonts\\Vazirmatn-Regular.ttf", n ? local : "");

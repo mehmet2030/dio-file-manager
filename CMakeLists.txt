@@ -9,6 +9,8 @@ include(FetchContent)
 set(CUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(CUI_TEXT_SHAPING ON CACHE BOOL "" FORCE)
+# Text uses Windows fonts; retain only Lucide from CUI's embedded fonts.
+set(CUI_DEFAULT_FONTS OFF CACHE BOOL "" FORCE)
 # CUI is pinned in cmake/cui-pin.cmake, which tools/update_cui.py writes: omid3098's fork of yappologistic/CUI, branch dfm-rtl-input
 # (upstream plus pull request #12, right-to-left text fields). Move CUI only with `python tools/update_cui.py <upstream-commit>`;
 # a hand edit to upstream drops the Persian text box fix. See docs/architecture.md.
@@ -33,6 +35,7 @@ endif()
 file(GLOB DFM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 # The .rc embeds the icon (resource id 1: CUI loads it as the window class icon).
 add_executable(dio-file-manager ${DFM_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src/dio-file-manager.rc)
+target_sources(dio-file-manager PRIVATE ${cui_SOURCE_DIR}/src/cui_font_data.c ${cui_SOURCE_DIR}/src/cui_inflate.c)
 target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set(DFM_LOCAL_UPDATE_FEED "" CACHE STRING "Loopback-only local bootstrap feed (never for releases)")
 if(DFM_LOCAL_UPDATE_FEED)
@@ -53,13 +56,9 @@ target_compile_definitions(dio-file-manager PRIVATE UNICODE _UNICODE WIN32_LEAN_
 target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32 winhttp bcrypt)
 # Whole-program optimization keeps the updater inside the existing 800 KB budget.
 set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
-target_compile_options(dio-file-manager PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
+target_compile_options(dio-file-manager PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob2> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
 target_compile_options(cui PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
-set_source_files_properties(src/update.c src/ui_update.c src/defaultfm.c src/resident.c src/agent.c
-  src/crash.c src/ui_crash.c src/ui_ghost.c src/ui_what.c src/ui_compare.c src/ui_actions.c src/ui_views.c
-  src/ui_growth.c src/growth.c src/ops.c src/trash.c src/recent.c src/shell.c src/shortcut.c src/clip.c src/sidebar.c src/starred.c src/folderview.c src/dlgtext.c
-  PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:MinSizeRel>:/Ob0>")
-target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/DEBUG:FULL> $<$<CONFIG:MinSizeRel>:/PDBALTPATH:dio-file-manager.pdb> $<$<CONFIG:MinSizeRel>:/NOCOFFGRPINFO> $<$<CONFIG:MinSizeRel>:/EMITTOOLVERSIONINFO:NO> $<$<CONFIG:MinSizeRel>:/INCREMENTAL:NO> $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF>)
+target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/DEBUG:FULL> $<$<CONFIG:MinSizeRel>:/PDBALTPATH:dio-file-manager.pdb> $<$<CONFIG:MinSizeRel>:/NOCOFFGRPINFO> $<$<CONFIG:MinSizeRel>:/EMITTOOLVERSIONINFO:NO> $<$<CONFIG:MinSizeRel>:/INCREMENTAL:NO> $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF=5>)
 cui_app_target(dio-file-manager)
 
 # The release exe stays within the size budget of docs/design.md (800 KB).

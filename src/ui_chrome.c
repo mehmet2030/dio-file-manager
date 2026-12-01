@@ -120,13 +120,14 @@ static void row_menu(void) {
 enum { PATH_PREF = 144, PATH_MIN = 116, PATH_FLOOR = 40, DRAG_MIN = 32, ICON_BTN_W = 36, VIEW_BTN_W = 66 };   /* VIEW_BTN_W: the icon, the chevron and the button padding */
 
 /* The "Use as Default File Manager" item lives in the main menu. Its rectangles are kept for real-input checks. */
-static struct { bool on, was_open; cui_rect button, item, kb_item; } dfm_menu;
+static struct { bool on, was_open; cui_rect button, item, kb_item, path_sep; } dfm_menu;
 
 void ui_default_fm_snapshot(FILE *f) {
     fprintf(f, ",\"default_fm\":%d,\"menu_button\":[%.2f,%.2f,%.2f,%.2f],\"dfm_item\":[%.2f,%.2f,%.2f,%.2f],\"kb_item\":[%.2f,%.2f,%.2f,%.2f]", app_default_fm(),
             dfm_menu.button.x, dfm_menu.button.y, dfm_menu.button.w, dfm_menu.button.h,
             dfm_menu.item.x, dfm_menu.item.y, dfm_menu.item.w, dfm_menu.item.h,
             dfm_menu.kb_item.x, dfm_menu.kb_item.y, dfm_menu.kb_item.w, dfm_menu.kb_item.h);
+    fprintf(f, ",\"path_submenu\":[%.2f,%.2f,%.2f,%.2f]", dfm_menu.path_sep.x, dfm_menu.path_sep.y, dfm_menu.path_sep.w, dfm_menu.path_sep.h);
 }
 
 /* tier 0: everything in the header; 1: search in the menu (a wide window only: a narrow one is always tier 0). */
@@ -643,6 +644,9 @@ void ui_content_header(void) {
         for (int i = 0; i < n; i++) segs[i] = seg_label[i];
         cui_path_bar_result pr = cui_path_bar(ui, "pathbar", segs, n, .icon = home_first ? CUI_ICON_HOUSE : NULL, .width = CUI_PX(hp.path_w),
                                               .menus = A.loc == LOC_FOLDER, .no_edit = A.loc != LOC_FOLDER, .text = A.path);
+        cui_push_id(ui, "pathbar"); cui_push_id_int(ui, n - 2);
+        dfm_menu.path_sep = cui_get_rect(ui, cui_make_id(ui, "sep"));
+        cui_pop_id(ui); cui_pop_id(ui);
         cui_rect bar = cui_last_rect(ui);   /* CUI reports the bar's full width, also the part its row cuts off */
         if (bar.w > hp.path_w) bar.w = hp.path_w;
         chrome_nodrag(bar);
