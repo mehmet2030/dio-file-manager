@@ -201,6 +201,15 @@ def deterministic(theme,size):
         a.key(27); assert len(snap(a))==2
         a.key(37); assert len(snap(a))==1
         a.key(27); assert not a.snap()['ctx']
+        # Sample after the full cascade closes, before the unrelated 30-second Trash badge refresh.
+        a.msg(0x200,0,a.point(4,48));time.sleep(1)
+        frames=Path(str(a.base)+'.frames'); before=len(frames.read_bytes().splitlines())
+        def cpu():
+            values=(W.FILETIME*4)(); K.GetProcessTimes.argtypes=[W.HANDLE]+[C.POINTER(W.FILETIME)]*4
+            assert K.GetProcessTimes(int(a.proc._handle),*[C.byref(values[i]) for i in range(4)])
+            return sum((values[i].dwHighDateTime<<32)+values[i].dwLowDateTime for i in (2,3))
+        c0=cpu(); time.sleep(1); c1=cpu(); after=len(frames.read_bytes().splitlines())
+        assert after==before and c1==c0,(after-before,c1-c0)
         a.rclick(*a.cell_xy(0)); hover(a,'AI')
         a.until('AI hover did not open',lambda:len(snap(a))==2)
         shots.append(capture(a,f'{theme}-{size}-ai'))
@@ -211,17 +220,7 @@ def deterministic(theme,size):
         a.rclick(330 if size=='360x280' else 900,200 if size=='360x280' else 600); more(a)
         shots.append(capture(a,f'{theme}-{size}-background'))
         for _ in range(5): a.key(27)
-        assert not a.snap()['ctx'],'Menu remained open before idle measurement'
-        a.msg(0x200,0,a.point(4,48))
-        # An idle window should draw no frames and use no CPU once menu animations finish.
-        time.sleep(1)
-        frames=Path(str(a.base)+'.frames'); before=len(frames.read_bytes().splitlines())
-        def cpu():
-            values=(W.FILETIME*4)(); K.GetProcessTimes.argtypes=[W.HANDLE]+[C.POINTER(W.FILETIME)]*4
-            assert K.GetProcessTimes(int(a.proc._handle),*[C.byref(values[i]) for i in range(4)])
-            return sum((values[i].dwHighDateTime<<32)+values[i].dwLowDateTime for i in (2,3))
-        c0=cpu(); time.sleep(1); c1=cpu(); after=len(frames.read_bytes().splitlines())
-        assert after==before and c1==c0,(after-before,c1-c0)
+        assert not a.snap()['ctx'],'Background menu remained open'
         return dict(shots=shots,idle_frames=after-before,idle_cpu_percent=(c1-c0)/100000)
     finally:a.close()
 

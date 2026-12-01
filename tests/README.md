@@ -64,7 +64,8 @@ Fixtures cover Light/Dark at 1280x800 and 360x280, hover/diagonal grace, deepest
 Persian/icon states, depth limits, empty refresh, more than 32 changing labels, popup reuse and stale replies.
 Each loaded shell result checks that icon-free rows omit the gutter while mixed rows share one aligned column.
 The slow fixture records WM_NULL latency (under 50 ms) without test-state PNG serialization on the UI thread;
-menu-close checks move the pointer off controls and require zero idle frames and CPU ticks. Lost-ACK invocation
+menu-close checks move the pointer off controls and require zero idle frames and CPU ticks after the full cascade
+closes, before the separate 30-second Trash badge refresh. Lost-ACK invocation
 must run exactly once, including after a new menu opens.
 Real Windows checks enumerate 7-Zip/CRC and background New/Git, create and inspect ASCII/Persian ZIPs, verify live
 watch appearance without F5, check Shift on an unselected item in each view, and open/dismiss the real 7-Zip dialog
