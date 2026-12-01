@@ -69,6 +69,8 @@ static struct {
 
     char reselect[1024];     /* a listed name: as long as the listing allows */
 
+    bool shell_allowed, shell_direct;
+    unsigned shell_gen;
     bool ctx_item;                 /* the open context menu is the item menu */
     shortcut_job *lnk_read;        /* the shortcut under the open item menu: where it points */
     shortcut_job *lnk_check;       /* Open File Location was chosen: does the target exist */
@@ -387,7 +389,7 @@ static void lnk_menu_open(void) {
     char p[FS_PATH_MAX];
     app_path_of(i, p, sizeof p);
     G.lnk_read = shortcut_read_start(p);
-    shortcut_wait(G.lnk_read, 100);
+    /* The completed read adds its row without holding the UI thread. */
 }
 
 /* The item shows for exactly one .lnk that has a file path (not a Store app, a Control Panel item or a web address). */
@@ -567,56 +569,58 @@ static enum ctx_act menu_items(void) {
     if (A.loc == LOC_TRASH) return views_trash_menu(G.ctx_item);
     if (A.loc == LOC_FRESH) {
         if (G.ctx_item && A.sel_n > 0) {
-            if (cui_menu_item(ui, "Open Folder", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter", .disabled = A.sel_n != 1)) act = CTX_OPEN;
-            if (cui_menu_item(ui, "Move New Files to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act = CTX_FRESH_TRASH;
-        } else if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+            if (ctxmenu_item(ui, "Open Folder", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter", .disabled = A.sel_n != 1)) act = CTX_OPEN;
+            if (ctxmenu_item(ui, "Move New Files to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act = CTX_FRESH_TRASH;
+        } else if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
         return act;
     }
     bool folder_ok = in_folder();
     bool virt = A.loc != LOC_FOLDER || A.searching;   /* Recent, Starred or search results: items from many folders */
     if (G.ctx_item && A.sel_n > 0) {
         bool one = A.sel_n == 1;
-        if (cui_menu_item(ui, "Open", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter")) act = CTX_OPEN;
-        if (cui_menu_item(ui, "Open With\xE2\x80\xA6", .icon = CUI_ICON_EXTERNAL_LINK, .disabled = !one)) act = CTX_OPEN_WITH;
-        if (cmp_can_open() && cui_menu_item(ui, "Compare Pictures", .icon = CUI_ICON_LAYERS)) act = CTX_COMPARE;   /* only with exactly two pictures selected */
-        if (lnk_item_shown() && cui_menu_item(ui, "Open File Location", .icon = CUI_ICON_ARROW_UP_RIGHT)) act = CTX_OPEN_FILE_LOC;
-        if (virt && cui_menu_item(ui, "Open Item Location", .icon = CUI_ICON_MAP_PIN, .disabled = !one)) act = CTX_OPEN_ITEM_LOC;
+        if (ctxmenu_item(ui, "Open", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter")) act = CTX_OPEN;
+        if (ctxmenu_item(ui, "Open With\xE2\x80\xA6", .icon = CUI_ICON_EXTERNAL_LINK, .disabled = !one)) act = CTX_OPEN_WITH;
+        if (cmp_can_open() && ctxmenu_item(ui, "Compare Pictures", .icon = CUI_ICON_LAYERS)) act = CTX_COMPARE;   /* only with exactly two pictures selected */
+        if (lnk_item_shown() && ctxmenu_item(ui, "Open File Location", .icon = CUI_ICON_ARROW_UP_RIGHT)) act = CTX_OPEN_FILE_LOC;
+        if (virt && ctxmenu_item(ui, "Open Item Location", .icon = CUI_ICON_MAP_PIN, .disabled = !one)) act = CTX_OPEN_ITEM_LOC;
         cui_menu_separator(ui);
-        if (!virt && cui_menu_item(ui, "Cut", .icon = CUI_ICON_SCISSORS, .shortcut = "Ctrl X")) act = CTX_CUT;
-        if (cui_menu_item(ui, "Copy", .icon = CUI_ICON_COPY, .shortcut = "Ctrl C")) act = CTX_COPY;
+        if (!virt && ctxmenu_item(ui, "Cut", .icon = CUI_ICON_SCISSORS, .shortcut = "Ctrl X")) act = CTX_CUT;
+        if (ctxmenu_item(ui, "Copy", .icon = CUI_ICON_COPY, .shortcut = "Ctrl C")) act = CTX_COPY;
         cui_menu_separator(ui);
-        if (!virt && cui_menu_item(ui, "Rename\xE2\x80\xA6", .icon = CUI_ICON_PENCIL, .shortcut = "F2", .disabled = !one)) act = CTX_RENAME;
+        if (!virt && ctxmenu_item(ui, "Rename\xE2\x80\xA6", .icon = CUI_ICON_PENCIL, .shortcut = "F2", .disabled = !one)) act = CTX_RENAME;
         if (!virt && ctxmenu_submenu_begin(ui, "AI")) {
             char sl[96];
             ui_ghost_menu_label(sl, sizeof sl);
-            if (cui_menu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) act = CTX_AI_SUGGEST;
-            if (cui_menu_item(ui, "What is this", .icon = CUI_ICON_INFO, .disabled = !one)) act = CTX_AI_WHAT;
-            if (cui_menu_item(ui, "Why is this here?", .icon = CUI_ICON_SPARKLES, .shortcut = "?", .disabled = !one)) act = CTX_AI_WHY;
+            if (ctxmenu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) act = CTX_AI_SUGGEST;
+            if (ctxmenu_item(ui, "What is this", .icon = CUI_ICON_INFO, .disabled = !one)) act = CTX_AI_WHAT;
+            if (ctxmenu_item(ui, "Why is this here?", .icon = CUI_ICON_SPARKLES, .shortcut = "?", .disabled = !one)) act = CTX_AI_WHY;
             ctxmenu_end(ui);
         }
-        if (A.loc != LOC_RECENT && cui_menu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act = CTX_TRASH;
-        if (A.loc == LOC_RECENT && cui_menu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) act = CTX_REMOVE_RECENT;
+        if (A.loc != LOC_RECENT && ctxmenu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act = CTX_TRASH;
+        if (A.loc == LOC_RECENT && ctxmenu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) act = CTX_REMOVE_RECENT;
         cui_menu_separator(ui);
-        if (cui_menu_item(ui, app_selection_all_starred() ? "Unstar" : "Star", .icon = CUI_ICON_STAR)) act = CTX_STAR;
+        if (ctxmenu_item(ui, app_selection_all_starred() ? "Unstar" : "Star", .icon = CUI_ICON_STAR)) act = CTX_STAR;
         int sel0 = one ? first_selected() : -1;
         if (sel0 >= 0 && (app_item(sel0)->flags & FS_DIR)) {
             char fp[FS_PATH_MAX];
             app_path_of(sel0, fp, sizeof fp);
-            if (!app_sidebar_has(fp) && cui_menu_item(ui, "Add to Sidebar", .icon = CUI_ICON_BOOKMARK)) act = CTX_ADD_SIDEBAR;
+            if (!app_sidebar_has(fp) && ctxmenu_item(ui, "Add to Sidebar", .icon = CUI_ICON_BOOKMARK)) act = CTX_ADD_SIDEBAR;
         }
-        if (cui_menu_item(ui, "Copy Path", .icon = CUI_ICON_LINK, .disabled = !one)) act = CTX_COPY_PATH;
-        if (cui_menu_item(ui, "Properties", .icon = CUI_ICON_INFO, .shortcut = "Alt Enter", .disabled = !one)) act = CTX_PROPS;
+        if (ctxmenu_item(ui, "Copy Path", .icon = CUI_ICON_LINK, .disabled = !one)) act = CTX_COPY_PATH;
+        if (G.shell_allowed) ctxmenu_shell_more();
+        if (ctxmenu_item(ui, "Properties", .icon = CUI_ICON_INFO, .shortcut = "Alt Enter", .disabled = !one)) act = CTX_PROPS;
     } else if (virt) {
-        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+        if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
     } else {
         bool can_paste = folder_ok && IsClipboardFormatAvailable(CF_HDROP);
-        if (cui_menu_item(ui, "New Folder", .icon = CUI_ICON_PLUS, .shortcut = "Ctrl Shift N", .disabled = !folder_ok)) act = CTX_NEW_FOLDER;
-        if (cui_menu_item(ui, "Paste", .icon = CUI_ICON_CLIPBOARD, .shortcut = "Ctrl V", .disabled = !can_paste)) act = CTX_PASTE;
+        if (ctxmenu_item(ui, "New Folder", .icon = CUI_ICON_PLUS, .shortcut = "Ctrl Shift N", .disabled = !folder_ok)) act = CTX_NEW_FOLDER;
+        if (ctxmenu_item(ui, "Paste", .icon = CUI_ICON_CLIPBOARD, .shortcut = "Ctrl V", .disabled = !can_paste)) act = CTX_PASTE;
         cui_menu_separator(ui);
-        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+        if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
         cui_menu_separator(ui);
-        if (cui_menu_item(ui, "Open in Terminal", .icon = CUI_ICON_TERMINAL)) act = CTX_TERMINAL;
-        if (cui_menu_item(ui, "Properties", .icon = CUI_ICON_INFO)) act = CTX_PROPS;
+        if (ctxmenu_item(ui, "Open in Terminal", .icon = CUI_ICON_TERMINAL)) act = CTX_TERMINAL;
+        if (G.shell_allowed) ctxmenu_shell_more();
+        if (ctxmenu_item(ui, "Properties", .icon = CUI_ICON_INFO)) act = CTX_PROPS;
     }
     return act;
 }
@@ -632,9 +636,27 @@ static void context_menu(void) {
     bool in_header = A.view == VIEW_LIST && !ui_tree_shown() && A.vis_n > 0 && m.y < y0 + 40.0f;
     bool open_here = !act_modal_open() && !update_installing() && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT) && A.loc != LOC_OTHER && !G.delete_open && !G.conflict_open &&
                      !A.sidebar_open && m.x >= x0 && m.x < vp.x && m.y >= y0 && m.y < vp.y && !in_header;
-    if (open_here) { ui_crash_note(CR_CTX_OPEN, 0, 0); G.ctx_item = A.ctx_item; if (G.ctx_item) lnk_menu_open(); }
+    if (open_here) {
+        ui_crash_note(CR_CTX_OPEN, 0, 0); G.ctx_item = A.ctx_item; G.shell_gen = A.nav_gen;
+        if (G.ctx_item) lnk_menu_open();
+        bool virt = A.loc != LOC_FOLDER || A.searching;
+        size_t n = 0; char **paths = G.ctx_item ? selected_paths(&n) : NULL;
+        G.shell_allowed = A.loc != LOC_TRASH && A.loc != LOC_FRESH && A.loc != LOC_OTHER &&
+            (G.ctx_item ? (n > 0 && (!virt || A.sel_n == 1)) : !virt);
+        G.shell_direct = G.shell_allowed && (cui_key_mods(ui) & CUI_MOD_SHIFT);
+        if (G.shell_allowed) {
+            POINT point = {(LONG)(m.x * cui_dpi_scale(ui)), (LONG)(m.y * cui_dpi_scale(ui))}; ClientToScreen(hwnd(), &point);
+            unsigned mods = cui_key_mods(ui), flags = G.shell_direct ? SM_EXTENDED : 0;
+            if (mods & CUI_MOD_SHIFT) flags |= SM_SHIFT;
+            if (mods & CUI_MOD_CTRL) flags |= SM_CTRL;
+            ctxmenu_shell_start(A.path, (const char *const *)paths, n, flags, point);
+        }
+        free_paths(paths, n);
+    }
+    if (!open_here && G.shell_gen != A.nav_gen && ctxmenu_is_open(ui)) ui_popups_close_all(ui);
     if (ctxmenu_begin(ui, "ctxmenu", open_here)) {
-        enum ctx_act act = menu_items();
+        enum ctx_act act = CTX_NONE;
+        if (G.shell_direct) ctxmenu_shell_items(true); else act = menu_items();
         ctxmenu_end(ui);
         if (act) ui_crash_note(CR_CTX_PICK, (uint16_t)act, 0);
         switch (act) {
@@ -1032,6 +1054,7 @@ int act_state(void) {
 }
 
 void act_shutdown(void) {
+    shellmenu_shutdown();
     for (file_job *j = G.jobs; j; j = j->next) ops_cancel(j->job);
     while (G.jobs) { file_job *j = G.jobs; G.jobs = j->next; ops_free(j->job); free(j); }
     if (G.recent_thread) { WaitForSingleObject(G.recent_thread, INFINITE); CloseHandle(G.recent_thread); free_paths(G.recent_paths, G.recent_n); }

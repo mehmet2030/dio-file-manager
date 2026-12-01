@@ -60,7 +60,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
     if (m == WM_SIZE && A.ui) ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
     if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
-    if (m == WM_DFM_SIZES || m == WM_DFM_WATCH) { if (A.ui) cui_request_redraw(A.ui); return 0; }
+    if (m == WM_DFM_SIZES || m == WM_DFM_WATCH || m == WM_DFM_SHELLMENU) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
     if (m == WM_DFM_TERMINAL) { act_terminal_failed((void *)l); return 0; }
@@ -1008,6 +1008,7 @@ int main(void) {
     options o;
     dfm_request rq;
     int rrc;
+    if (shellmenu_helper_main(&rrc)) return rrc;
     if (resident_main(&rrc)) return rrc;                              /* the Win+E process: no window, no CUI */
     if (defaultfm_cleanup_main(&rrc)) return rrc;                     /* RunOnce after a turn-off: delete the launcher, no window */
     memset(&rq, 0, sizeof rq);
@@ -1046,6 +1047,7 @@ int main(void) {
                                             .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
     if (!g_app) return 1;
     test_mode = o.test_state[0] != 0;
+    shellmenu_test_mode(test_mode);
     if (test_mode) {   /* checks never start another app on the owner's desktop; they read what would open */
         static char opened[FS_PATH_MAX + 16];
         snprintf(opened, sizeof opened, "%s.opened", o.test_state);

@@ -182,12 +182,12 @@ enum ctx_act views_trash_menu(bool ctx_item) {
     cui_ctx *ui = A.ui;
     bool busy = views_task_busy();
     if (ctx_item && A.sel_n > 0) {
-        if (cui_menu_item(ui, "Restore", .icon = CUI_ICON_UNDO_2, .disabled = busy)) act = CTX_TRASH_RESTORE;
+        if (ctxmenu_item(ui, "Restore", .icon = CUI_ICON_UNDO_2, .disabled = busy)) act = CTX_TRASH_RESTORE;
         cui_menu_separator(ui);
-        if (cui_menu_item(ui, "Delete Permanently", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete", .disabled = busy)) act = CTX_TRASH_DELETE;
+        if (ctxmenu_item(ui, "Delete Permanently", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete", .disabled = busy)) act = CTX_TRASH_DELETE;
     } else {
-        if (cui_menu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
-        if (cui_menu_item(ui, "Empty Trash\xE2\x80\xA6", .icon = CUI_ICON_TRASH_2, .disabled = A.vis_n == 0 || busy)) act = CTX_TRASH_EMPTY;
+        if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+        if (ctxmenu_item(ui, "Empty Trash\xE2\x80\xA6", .icon = CUI_ICON_TRASH_2, .disabled = A.vis_n == 0 || busy)) act = CTX_TRASH_EMPTY;
     }
     return act;
 }

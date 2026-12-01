@@ -57,6 +57,13 @@ target_compile_options(dfm-keymatch-tests PRIVATE /W4 /WX /utf-8)
 target_link_libraries(dfm-keymatch-tests PRIVATE user32)
 add_test(NAME dfm-keymatch COMMAND dfm-keymatch-tests)
 
+add_executable(dfm-shellmenu-tests test_shellmenu.c ../src/shellmenu.c)
+target_include_directories(dfm-shellmenu-tests PRIVATE ../src)
+target_compile_definitions(dfm-shellmenu-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(dfm-shellmenu-tests PRIVATE /W4 /WX /utf-8 /UNDEBUG)
+target_link_libraries(dfm-shellmenu-tests PRIVATE user32 gdi32 shell32 ole32 uuid shlwapi)
+add_test(NAME dfm-shellmenu COMMAND dfm-shellmenu-tests)
+
 add_executable(dfm-update-tests test_update.c ../src/update.c)
 add_dependencies(dfm-update-tests dfm-version)
 target_include_directories(dfm-update-tests PRIVATE ../src ${CMAKE_BINARY_DIR})

@@ -102,9 +102,10 @@ static void row_menu(void) {
     cui_ctx *ui = A.ui;
     memset(&smenu_remove, 0, sizeof smenu_remove); memset(&smenu_show, 0, sizeof smenu_show);
     if (!ctxmenu_begin(ui, "sbmenu", sbm.open_here)) return;
-    bool remove = sbm.key[0] && cui_menu_item(ui, "Remove from Sidebar", .icon = CUI_ICON_X);
-    bool show = sidebar_any_hidden() && cui_menu_item(ui, "Show Hidden Places", .icon = CUI_ICON_EYE);
-    smenu_remove = cui_get_rect(ui, cui_make_id(ui, "Remove from Sidebar")); smenu_show = cui_get_rect(ui, cui_make_id(ui, "Show Hidden Places"));
+    bool remove = sbm.key[0] && ctxmenu_item(ui, "Remove from Sidebar", .icon = CUI_ICON_X);
+    if (sbm.key[0]) smenu_remove = ctxmenu_last_rect();
+    bool show = sidebar_any_hidden() && ctxmenu_item(ui, "Show Hidden Places", .icon = CUI_ICON_EYE);
+    if (sidebar_any_hidden()) smenu_show = ctxmenu_last_rect();
     ctxmenu_end(ui);
     if (remove && !(sbm.added ? sidebar_remove(sbm.key) : sidebar_hide(sbm.key))) cui_toast(ui, "Could not save the sidebar", .tone = CUI_TONE_DANGER);
     if (show && !restore_hidden_rows()) cui_toast(ui, "Could not save the sidebar", .tone = CUI_TONE_DANGER);

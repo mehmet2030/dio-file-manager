@@ -5,6 +5,7 @@
 #include <cui/cui_app.h>
 #include "fs.h"
 #include "crash.h"
+#include "shellmenu.h"
 #include <stdio.h>
 
 enum { LOC_FOLDER = 0, LOC_RECENT, LOC_STARRED, LOC_TRASH, LOC_OTHER, LOC_FRESH };
@@ -221,6 +222,12 @@ void ui_what_frame(void);
 void ui_what_snapshot(FILE *f);
 void ui_what_shutdown(void);
 bool ctxmenu_submenu_begin(cui_ctx *ui, const char *label);
+bool ctxmenu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *opts);
+cui_rect ctxmenu_last_rect(void);
+#define ctxmenu_item(ui, label, ...) ctxmenu_item_ex((ui), (label), &(cui_menu_item_opts){__VA_ARGS__})
+void ctxmenu_shell_start(const char *folder, const char *const *paths, size_t count, unsigned flags, POINT point);
+void ctxmenu_shell_items(bool direct);
+void ctxmenu_shell_more(void);
 void ui_ghost_drop(void);                  /* drops suggested names that wait for Accept (nothing was renamed) */
 void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a choice, after() starts (Suggest names when NULL) */
 void act_rename(void);

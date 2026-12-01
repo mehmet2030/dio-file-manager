@@ -12,6 +12,241 @@
 #include "clip.h"
 #include "dlgtext.h"
 
+enum { CASCADE_MAX = 5, CASCADE_ROWS = 128 };
+typedef struct cascade_row {
+    cui_id id;
+    cui_rect rect;
+    char label[768], shortcut[128];
+    const char *icon;
+    cui_texture texture;
+    unsigned flags;
+    bool submenu;
+} cascade_row;
+typedef struct cascade_level {
+    cui_id id, parent_row;
+    int parent_index, count, highlight, hovered;
+    bool keyboard, first, pointer_ready;
+    double hover_since, grace;
+    cui_vec2 apex, opened_mouse;
+    cui_rect rect, view;
+    cascade_row rows[CASCADE_ROWS];
+} cascade_level;
+static cascade_level cascade[CASCADE_MAX + 1];
+static int cascade_depth = -1, key_depth;
+static bool cascade_enter, cascade_right;
+static uint32_t shell_session;
+typedef struct shell_level { uint32_t token; sm_result *result; cui_texture textures[SM_ROWS]; unsigned tries; double requested; } shell_level;
+static shell_level shell_levels[CASCADE_MAX + 1];
+
+static cui_id cascade_id(int d) { return 0xDFC50000u + (cui_id)d; }
+static cui_id cascade_scroll(int d) { return 0xDFC51000u + (cui_id)d; }
+static void cascade_close(cui_ctx *ui, int d) {
+    for (int i = d; i <= CASCADE_MAX; i++) {
+        cui_popup *p = cui__popup_get(ui, cascade_id(i), false);
+        if (p) { p->open = false; p->s.x = p->s.v = 0; }
+    }
+}
+static int cascade_deepest(cui_ctx *ui) {
+    int d = 0;
+    for (int i = 1; i <= CASCADE_MAX; i++) { cui_popup *p = cui__popup_get(ui, cascade_id(i), false); if (!p || !p->open) break; d = i; }
+    return d;
+}
+static int cascade_next(cascade_level *l, int from, int dir) {
+    for (int i = 0; i < l->count; i++) { from = (from + dir + l->count) % l->count; if (!(l->rows[from].flags & (SM_DISABLED | SM_SEPARATOR))) return from; }
+    return -1;
+}
+static void cascade_keys(cui_ctx *ui) {
+    key_depth = cascade_deepest(ui);
+    cascade_level *l = cascade + key_depth;
+    if (ui->kpressed[CUI_KEY_ESCAPE] || (key_depth && ui->kpressed[CUI_KEY_LEFT])) {
+        if (key_depth) { cascade_close(ui, key_depth); cascade_level *p = l - 1; p->highlight = l->parent_index; p->keyboard = true; }
+        else cui__close_all_popups(ui);
+        ui->kpressed[CUI_KEY_ESCAPE] = ui->kpressed[CUI_KEY_LEFT] = 0;
+        cascade_enter = cascade_right = false; return;
+    }
+    if (ui->kpressed[CUI_KEY_DOWN] || ui->kpressed[CUI_KEY_UP]) {
+        int dir = ui->kpressed[CUI_KEY_DOWN] ? 1 : -1;
+        int from = l->highlight < 0 && dir < 0 ? 0 : l->highlight;
+        l->highlight = cascade_next(l, from, dir); l->keyboard = true;
+        ui->kpressed[CUI_KEY_DOWN] = ui->kpressed[CUI_KEY_UP] = 0;
+    }
+    cascade_enter = ui->kpressed[CUI_KEY_ENTER]; cascade_right = ui->kpressed[CUI_KEY_RIGHT];
+    ui->kpressed[CUI_KEY_ENTER] = ui->kpressed[CUI_KEY_RIGHT] = 0;
+}
+static bool cascade_begin(cui_ctx *ui, int d, cui_id id) {
+    cui_popup *p = cui__popup_get(ui, id, false);
+    if (!p || !p->open) return false;
+    bool escape = ui->kpressed[CUI_KEY_ESCAPE]; ui->kpressed[CUI_KEY_ESCAPE] = 0;
+    bool shown = cui__popup_begin(ui, id, 0, CUI_PLACE_RIGHT_START, CUI_MIN(280, ui->vw - 24), 6, 0, false);
+    ui->kpressed[CUI_KEY_ESCAPE] = escape;
+    if (!shown) return false;
+    cascade_depth = d;
+    cascade_level *l = cascade + d;
+    l->id = id; l->count = 0; l->rect = cui_get_rect(ui, id);
+    cui_node *n = &ui->nodes[cui__current(ui)]; n->scale = n->opacity = 1; n->ty = 0; n->max_h = CUI_MIN(420, ui->vh - 16);
+    cui_box box = {.width = CUI_FILL, .height = CUI_FIT};
+    int scroll = cui__scroll_begin_ex(ui, cascade_scroll(d), &box, false);
+    ui->nodes[scroll].max_h = CUI_MIN(408, ui->vh - 28); l->view = cui_get_rect(ui, cascade_scroll(d));
+    return true;
+}
+static bool in_triangle(cui_vec2 p, cui_vec2 a, cui_vec2 b, cui_vec2 c) {
+    float u = (p.x-b.x)*(a.y-b.y)-(a.x-b.x)*(p.y-b.y);
+    float v = (p.x-c.x)*(b.y-c.y)-(b.x-c.x)*(p.y-c.y);
+    float w = (p.x-a.x)*(c.y-a.y)-(c.x-a.x)*(p.y-a.y);
+    return (u >= 0 && v >= 0 && w >= 0) || (u <= 0 && v <= 0 && w <= 0);
+}
+static bool cascade_grace(cui_ctx *ui, int d) {
+    if (d >= CASCADE_MAX) return false;
+    cui_popup *child = cui__popup_get(ui, cascade_id(d + 1), false);
+    cascade_level *l = cascade + d;
+    if (!child || !child->open || ui->time > l->grace) return false;
+    cui_rect r = cui_get_rect(ui, child->id);
+    float edge = r.x > l->apex.x ? r.x : r.x + r.w;
+    return in_triangle((cui_vec2){ui->mx, ui->my}, l->apex, (cui_vec2){edge, r.y - 8}, (cui_vec2){edge, r.y + r.h + 8});
+}
+static void paint_cascade_row(cui_ctx *ui, cui_node *n, void *data) {
+    cascade_row *r = data;
+    cui_rect b = n->rect;
+    cui_color fg = cui_color_of(ui, CUI_COLOR_FOREGROUND), secondary = cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY);
+    float x = b.x + 10, y = b.y + (b.h - 16) / 2;
+    if (r->texture) cui_draw_image(ui, r->texture, (cui_rect){x,y,16,16}, (cui_rect){0,0,1,1}, CUI_CORNERS(0), ((cui_color){255,255,255,255}));
+    else if (r->icon) cui_draw_icon(ui, r->icon, (cui_rect){x,y,16,16}, 16, secondary);
+    x += 26;
+    float tail = r->submenu || (r->flags & SM_CHECKED) ? 20 : 0;
+    float size = cui__fs(ui, ui->theme.text_body);
+    if (r->shortcut[0]) {
+        float sw = cui_measure_text(ui, CUI_FONT_BODY, 12, r->shortcut, -1).width;
+        sw = CUI_MIN(sw, b.w * .35f);
+        cui__draw_text_ellipsis(ui, CUI_FONT_BODY, 12, b.x + b.w - 10 - tail - sw, b.y + (b.h - 16) / 2, sw, secondary, r->shortcut, -1, false);
+        tail += sw + 10;
+    }
+    cui_direction prev = ui->text_direction; ui->text_direction = CUI_DIRECTION_LTR;
+    cui__draw_text_ellipsis(ui, (r->flags & SM_DEFAULT) ? CUI_FONT_MEDIUM : CUI_FONT_BODY, size, x, b.y + (b.h - size * 1.3f) / 2, CUI_MAX(0, b.w - (x - b.x) - tail - 10), fg, r->label, -1, false);
+    ui->text_direction = prev;
+    if (r->submenu) cui_draw_icon(ui, CUI_ICON_CHEVRON_RIGHT, (cui_rect){b.x+b.w-26,y,16,16}, 16, secondary);
+    else if (r->flags & SM_CHECKED) cui_draw_icon(ui, (r->flags & SM_RADIO) ? CUI_ICON_CIRCLE_DOT : CUI_ICON_CHECK, (cui_rect){b.x+b.w-26,y,16,16}, 16, fg);
+}
+static bool cascade_item(cui_ctx *ui, const char *label, const char *shortcut, const char *icon, cui_texture tex, unsigned flags, bool submenu) {
+    cascade_level *l = cascade + cascade_depth;
+    if (l->count >= CASCADE_ROWS) return false;
+    int index = l->count++;
+    cascade_row *r = l->rows + index;
+    r->id = l->id ^ ((cui_id)(index + 1) * 0x9e3779b9u); r->flags = flags; r->submenu = submenu;
+    snprintf(r->label, sizeof r->label, "%s", label); snprintf(r->shortcut, sizeof r->shortcut, "%s", shortcut ? shortcut : ""); r->icon = icon; r->texture = tex;
+    r->rect = cui_get_rect(ui, r->id);
+    cui_push_disabled(ui, (flags & SM_DISABLED) != 0);
+    cui_interact hit = cui__interact(ui, r->id, CUI_IF_KEEP_FOCUS); cui_pop_disabled(ui);
+    if (ui->mx != l->opened_mouse.x || ui->my != l->opened_mouse.y) l->pointer_ready = true;
+    if (hit.hovered && l->pointer_ready && (ui->mx != ui->pmx || ui->my != ui->pmy || !l->keyboard)) {
+        if (l->hovered != index) { l->hovered = index; l->hover_since = ui->time; }
+        if (!cascade_grace(ui, cascade_depth)) { l->highlight = index; l->keyboard = false; }
+        if (cascade_depth < CASCADE_MAX && cascade[cascade_depth + 1].parent_index == index) { l->apex = (cui_vec2){ui->mx,ui->my}; l->grace = ui->time + .25; }
+        if (!submenu && ui->time - l->hover_since >= .12 && !cascade_grace(ui, cascade_depth)) cascade_close(ui, cascade_depth + 1);
+    }
+    int node = cui__node_new(ui, r->id); cui_node *n = ui->nodes + node;
+    n->w = CUI_FILL; n->h = CUI_PX(32); n->self_align = CUI_ALIGN_STRETCH;
+    n->radius = CUI_CORNERS(CUI_MAX(6, ui->theme.radius_panel - 6));
+    if (l->highlight == index && !(flags & SM_DISABLED)) n->bg = cui_color_of(ui, CUI_C(ui, ACTIVE));
+    n->opacity = flags & SM_DISABLED ? .4f : 1;
+    n->paint = paint_cascade_row; n->paint_data = r; cui__mark_interactive(ui, node, 0);
+    if (l->keyboard && l->highlight == index && r->rect.h > 0 && l->view.h > 0) {
+        cui_scroll_state *st = cui_state(ui, cascade_scroll(cascade_depth), sizeof *st);
+        if (r->rect.y < l->view.y) st->ty = st->y - (l->view.y - r->rect.y);
+        else if (r->rect.y + r->rect.h > l->view.y + l->view.h) st->ty = st->y + r->rect.y + r->rect.h - l->view.y - l->view.h;
+    }
+    bool chosen = !(flags & SM_DISABLED) && (hit.clicked || (cascade_depth == key_depth && cascade_enter && l->highlight == index));
+    if (chosen) { cascade_enter = false; if (!submenu) cui__close_all_popups(ui); }
+    return chosen;
+}
+bool ctxmenu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *o) {
+    if (cascade_depth < 0) return cui_menu_item_ex(ui, label, o);
+    return cascade_item(ui, label, o->shortcut, o->icon, 0, (o->disabled ? SM_DISABLED : 0) | (o->checked ? SM_CHECKED : 0), false);
+}
+cui_rect ctxmenu_last_rect(void) {
+    cascade_level *l = cascade + CUI_MAX(0, cascade_depth);
+    return l->count ? l->rows[l->count - 1].rect : (cui_rect){0};
+}
+
+static bool cascade_submenu(cui_ctx *ui, const char *label, const char *icon, cui_texture tex, unsigned flags) {
+    int d = cascade_depth;
+    if (d < 0 || d >= CASCADE_MAX) return false;
+    bool chosen = cascade_item(ui, label, NULL, icon, tex, flags, true);
+    cascade_level *l = cascade + d, *child = l + 1;
+    int index = l->count - 1; cascade_row *row = l->rows + index;
+    bool keyboard = d == key_depth && l->highlight == index && cascade_right;
+    bool hover = l->pointer_ready && !l->keyboard && l->hovered == index && ui->hot == row->id;
+    bool due = hover && ui->time - l->hover_since >= .12 && !cascade_grace(ui, d);
+    if (hover && !due) cui_request_wakeup(ui, .12f);
+    if (!(flags & SM_DISABLED) && (chosen || keyboard || due)) {
+        cui_popup *p = cui__popup_get(ui, cascade_id(d + 1), false);
+        if (!p || !p->open || child->parent_row != row->id) {
+            cascade_close(ui, d + 1); child->parent_row = row->id; child->parent_index = index;
+            child->highlight = child->hovered = -1; child->keyboard = chosen || keyboard; child->first = child->keyboard;
+            child->pointer_ready = false; child->opened_mouse = (cui_vec2){ui->mx,ui->my};
+            cui_scroll_state *st = cui_state(ui, cascade_scroll(d + 1), sizeof *st); memset(st, 0, sizeof *st);
+            cui__popup_set(ui, cascade_id(d + 1), true);
+            l->apex = (cui_vec2){ui->mx,ui->my}; l->grace = ui->time + .25;
+        }
+        cascade_enter = cascade_right = false;
+    }
+    cui_popup *p = cui__popup_get(ui, cascade_id(d + 1), false);
+    if (!p || !p->open || child->parent_row != row->id) return false;
+    float width = CUI_MIN(280, ui->vw - 24), x = l->rect.x + l->rect.w + 6;
+    if (x + width > ui->vw - 12) x = l->rect.x - width - 6;
+    if (x < 12) x = l->rect.x > 12.5f ? 12 : ui->vw - width - 12;
+    p->at_mouse = true; p->mouse = (cui_vec2){x, CUI_MAX(12, row->rect.y - 6)};
+    return cascade_begin(ui, d + 1, cascade_id(d + 1));
+}
+
+static void shell_free_level(shell_level *l) {
+    for (unsigned i = 0; i < SM_ROWS; i++) if (l->textures[i]) cui_image_destroy(A.ui, l->textures[i]);
+    free(l->result); memset(l, 0, sizeof *l);
+}
+static void shell_clear(void) {
+    if (shell_session) shellmenu_close(); shell_session = 0;
+    for (int i = 0; i <= CASCADE_MAX; i++) shell_free_level(shell_levels + i);
+}
+void ctxmenu_shell_start(const char *folder, const char *const *paths, size_t count, unsigned flags, POINT point) {
+    shell_clear(); shell_session = shellmenu_open((HWND)A.hwnd, folder, paths, count, flags, point);
+    shell_levels[0].requested = cui_time(A.ui); shell_levels[0].tries = 1;
+}
+static cui_texture shell_texture(shell_level *l, unsigned index) {
+    sm_row *r = l->result->rows + index;
+    if (!l->textures[index] && r->icon_w && r->icon_h) {
+        unsigned char pixels[SM_ICON * SM_ICON * 4]; unsigned count = r->icon_w * r->icon_h;
+        memcpy(pixels, r->rgba, count * 4);
+        bool mono = true;
+        for (unsigned k = 0; k < count; k++) if (pixels[4*k+3] && (pixels[4*k] >= 48 || pixels[4*k+1] >= 48 || pixels[4*k+2] >= 48)) mono = false;
+        if (mono && A.ui->mode == CUI_THEME_DARK) {
+            cui_color c = cui_color_of(A.ui, CUI_COLOR_TEXT_SECONDARY);
+            for (unsigned k = 0; k < count; k++) { pixels[4*k] = c.r; pixels[4*k+1] = c.g; pixels[4*k+2] = c.b; }
+        }
+        l->textures[index] = cui_image_create(A.ui, (int)r->icon_w, (int)r->icon_h, pixels);
+    }
+    return l->textures[index];
+}
+static void shell_render(unsigned slot, uint32_t token) {
+    cui_ctx *ui = A.ui; shell_level *l = shell_levels + slot;
+    if (slot && l->token != token) { shell_free_level(l); l->token = token; }
+    if (!l->tries && shell_session) { shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; }
+    if (!l->result) { ctxmenu_item(ui, "Loading\xE2\x80\xA6", .disabled = true); return; }
+    if (!l->result->count) {
+        if (slot && !l->result->failed && l->tries < 2 && ui->time - l->requested > .15) { free(l->result); l->result = NULL; shellmenu_expand(shell_session, token); l->tries++; return; }
+        ctxmenu_item(ui, l->result->failed ? "Could not load options" : "No options available", .disabled = true); return;
+    }
+    for (unsigned i = 0; i < l->result->count; i++) {
+        sm_row *r = l->result->rows + i;
+        if (r->flags & SM_SEPARATOR) { cui_menu_separator(ui); continue; }
+        if (r->submenu && slot < CASCADE_MAX) {
+            if (cascade_submenu(ui, r->label, NULL, shell_texture(l, i), r->flags)) { shell_render(slot + 1, r->submenu); ctxmenu_end(ui); }
+        } else if (cascade_item(ui, r->label, r->shortcut, NULL, shell_texture(l, i), r->flags, false)) shellmenu_invoke(shell_session, r->cmd);
+    }
+}
+void ctxmenu_shell_items(bool direct) { (void)direct; shell_render(0, 0); }
+void ctxmenu_shell_more(void) {
+    if (cascade_submenu(A.ui, "More Options", CUI_ICON_ELLIPSIS, 0, 0)) { shell_render(0, 0); ctxmenu_end(A.ui); }
+}
+
 /* What CUI's own helpers do, kept here so a CUI update that renames one cannot break the build. */
 static inline float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 static inline bool rect_has(cui_rect r, float x, float y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
@@ -292,12 +527,19 @@ bool ctxmenu_begin(cui_ctx *ui, const char *id, bool open_here) {
     if (open_here) {
         menu_active = pid;
         cui__close_all_popups(ui);
+        cascade_close(ui, 1);
+        memset(cascade, 0, sizeof cascade);
+        for (int d = 0; d <= CASCADE_MAX; d++) cascade[d].highlight = cascade[d].hovered = -1;
+        cascade[0].pointer_ready = true;
+        cui_scroll_state *st = cui_state(ui, cascade_scroll(0), sizeof *st); memset(st, 0, sizeof *st);
         cui__popup_set(ui, pid, true);
         cui_popup *p = cui__popup_get(ui, pid, false);
         if (p) { p->at_mouse = true; p->mouse = cui_mouse_pos(ui); }
     }
-    if (!cui__popup_get(ui, pid, false)) return false;
-    return cui__popup_begin(ui, pid, 0, CUI_PLACE_BOTTOM_START, 0, 6, 0, true);
+    cui_popup *p = cui__popup_get(ui, pid, false);
+    if (!p || !p->open) return false;
+    cascade_keys(ui);
+    return cascade_begin(ui, 0, pid);
 }
 
 /* The popover of CUI's cui_popover_begin, built as a menu popup so Up and Down move a highlight through its menu items. */
@@ -309,29 +551,18 @@ bool popover_menu_begin(cui_ctx *ui, const char *id, int placement, float width,
     return cui__popup_begin(ui, pid, p->anchor, placement, width, pad, gap, true);
 }
 
-void ctxmenu_end(cui_ctx *ui) { cui__popup_end(ui); }
+void ctxmenu_end(cui_ctx *ui) {
+    if (cascade_depth >= 0) {
+        cascade_level *l = cascade + cascade_depth;
+        if (l->first) { int first = cascade_next(l, -1, 1); if (first >= 0) { l->highlight = first; l->first = false; cui_request_redraw(ui); } }
+        cui__scroll_end_ex(ui); cascade_depth--;
+    }
+    cui__popup_end(ui);
+}
 
 /* CUI menu items close all popups on choice; a submenu keeps its parent open. */
 bool ctxmenu_submenu_begin(cui_ctx *ui, const char *label) {
-    cui_id row = cui_make_id(ui, label), child = row ^ 0xA17u;
-    cui_id parent = ui->pb_depth ? ui->pb_stack[ui->pb_depth - 1].id : 0;
-    cui_popup *sub = cui__popup_get(ui, child, false);
-    bool enter = ui->kpressed[CUI_KEY_ENTER];
-    if (sub && sub->open) ui->kpressed[CUI_KEY_ENTER] = 0; /* Enter belongs to the child, not its highlighted parent. */
-    bool chosen = cui_menu_item(ui, label, .icon = CUI_ICON_SPARKLES, .shortcut = "\xE2\x80\xBA");
-    ui->kpressed[CUI_KEY_ENTER] = enter;
-    cui__menu_nav *nav = cui_state(ui, parent ^ 0x4E4156u, sizeof *nav);
-    bool right = nav->highlight == nav->item_count - 1 && cui_key_pressed(ui, CUI_KEY_RIGHT);
-    if (chosen || right) {
-        cui_popup *p = cui__popup_get(ui, parent, false);
-        if (p) p->open = true;
-        cui__popup_set(ui, child, true);
-        ui->kpressed[CUI_KEY_RIGHT] = 0;
-    }
-    if (cui_key_pressed(ui, CUI_KEY_LEFT)) { cui__popup_set(ui, child, false); ui->kpressed[CUI_KEY_LEFT] = 0; }
-    cui_popup *p = cui__popup_get(ui, parent, false);
-    if (!p || !p->open) cui__popup_set(ui, child, false);
-    return cui__popup_begin(ui, child, row, CUI_PLACE_RIGHT_START, 0, 8, 0, true);
+    return cascade_submenu(ui, label, CUI_ICON_SPARKLES, 0, 0);
 }
 
 bool ctxmenu_is_open(cui_ctx *ui) {
@@ -599,7 +830,19 @@ enum { ROWS_MAX = 16 };
 static cui_rect all_rows[ROWS_MAX], all_view;   /* every row of the open menu and its scrolling column (test state) */
 static int all_rows_n, hl_index;
 
-void menu_frame_begin(void) { memset(&hl_row, 0, sizeof hl_row); memset(&hl_view, 0, sizeof hl_view); memset(all_rows, 0, sizeof all_rows); memset(&all_view, 0, sizeof all_view); all_rows_n = 0; hl_index = -1; }
+void menu_frame_begin(void) {
+    memset(&hl_row, 0, sizeof hl_row); memset(&hl_view, 0, sizeof hl_view); memset(all_rows, 0, sizeof all_rows); memset(&all_view, 0, sizeof all_view); all_rows_n = 0; hl_index = -1;
+    cascade_depth = -1;
+    if (!ctxmenu_is_open(A.ui)) { cascade_close(A.ui, 1); if (shell_session) shell_clear(); }
+    sm_result *r;
+    while ((r = shellmenu_take()) != NULL) {
+        bool used = false;
+        if (r->session == shell_session) for (int i = 0; i <= CASCADE_MAX; i++) if (shell_levels[i].token == r->token && shell_levels[i].tries) {
+            sm_result *old = shell_levels[i].result; shell_levels[i].result = r; free(old); used = true; break;
+        }
+        if (!used) free(r);
+    }
+}
 
 void menu_rows_begin(const char *scroll_id) { rows_scroll = cui_make_id(A.ui, scroll_id); rows_seen = 0; }
 
@@ -625,6 +868,21 @@ bool menu_row(const char *label, bool chosen) {
 
 /* Test state: where the menu's highlighted row is and the part of the menu that shows rows. */
 void menu_snapshot(FILE *f) {
+    fprintf(f, ",\"cascades\":[");
+    int deepest = ctxmenu_is_open(A.ui) ? cascade_deepest(A.ui) : -1;
+    for (int d = 0; d <= deepest; d++) {
+        cascade_level *l = cascade + d;
+        fprintf(f, "%s{\"highlight\":%d,\"rect\":[%.1f,%.1f,%.1f,%.1f],\"view\":[%.1f,%.1f,%.1f,%.1f],\"rows\":[", d ? "," : "", l->highlight,
+            l->rect.x,l->rect.y,l->rect.w,l->rect.h,l->view.x,l->view.y,l->view.w,l->view.h);
+        for (int i = 0; i < l->count; i++) {
+            cascade_row *r = l->rows + i;
+            fprintf(f, "%s{\"label\":\"", i ? "," : "");
+            for (const char *c = r->label; *c; c++) { if (*c == '"' || *c == '\\') fputc('\\', f); if ((unsigned char)*c >= 32) fputc(*c, f); }
+            fprintf(f, "\",\"flags\":%u,\"submenu\":%d,\"r\":[%.1f,%.1f,%.1f,%.1f]}",r->flags,r->submenu,r->rect.x,r->rect.y,r->rect.w,r->rect.h);
+        }
+        fputs("]}", f);
+    }
+    fprintf(f, "],\"shell_session\":%u", shell_session);
     fprintf(f, ",\"menu_row\":[%.2f,%.2f,%.2f,%.2f],\"menu_view\":[%.2f,%.2f,%.2f,%.2f],\"menu_index\":%d,\"menu_scroll\":[%.2f,%.2f,%.2f,%.2f],\"menu_rows\":[",
             hl_row.x, hl_row.y, hl_row.w, hl_row.h, hl_view.x, hl_view.y, hl_view.w, hl_view.h, hl_index, all_view.x, all_view.y, all_view.w, all_view.h);
     for (int i = 0; i < all_rows_n; i++) fprintf(f, "%s[%.2f,%.2f,%.2f,%.2f]", i ? "," : "", all_rows[i].x, all_rows[i].y, all_rows[i].w, all_rows[i].h);
