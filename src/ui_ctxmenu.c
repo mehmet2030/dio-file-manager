@@ -36,16 +36,20 @@ static int cascade_depth = -1, key_depth;
 static bool cascade_enter, cascade_right;
 static uint32_t shell_session;
 static uint32_t menu_session, row_command;
-typedef struct shell_level { uint32_t token; sm_result *result; cui_texture textures[SM_ROWS]; unsigned tries; double requested; } shell_level;
+typedef struct shell_level { uint32_t token; sm_result *result; cui_texture textures[SM_ROWS]; unsigned tries, depth; double requested; } shell_level;
 static shell_level shell_levels[CASCADE_MAX + 1];
+static void shell_free_level(shell_level *l);
 
 static cui_id cascade_id(int d) { return 0xDFC50000u + (cui_id)d; }
 static cui_id cascade_scroll(int d) { return 0xDFC51000u + (cui_id)d; }
 static void cascade_close(cui_ctx *ui, int d) {
     for (int i = d; i <= CASCADE_MAX; i++) {
         cui_popup *p = cui__popup_get(ui, cascade_id(i), false);
-        if (p) { p->open = false; p->s.x = p->s.v = 0; }
+        if (p) { if (p->open || p->s.x > 0) cui_request_redraw(ui); p->open = false; p->s.x = p->s.v = 0; }
     }
+    /* More Options adds a popup depth without adding a shell result slot. */
+    for (int i = 1; i <= CASCADE_MAX; i++)
+        if (shell_levels[i].depth >= (unsigned)d && !shell_levels[i].result) shell_free_level(shell_levels + i);
 }
 static int cascade_deepest(cui_ctx *ui) {
     int d = 0;
@@ -141,7 +145,8 @@ static bool cascade_item(cui_ctx *ui, const char *label, const char *shortcut, c
     if (ui->mx != l->opened_mouse.x || ui->my != l->opened_mouse.y) l->pointer_ready = true;
     if (hit.hovered && l->pointer_ready && (ui->mx != ui->pmx || ui->my != ui->pmy || !l->keyboard)) {
         if (l->hovered != index) { l->hovered = index; l->hover_since = ui->time; }
-        if (!cascade_grace(ui, cascade_depth)) { l->highlight = index; l->keyboard = false; }
+        l->keyboard = false;
+        if (!cascade_grace(ui, cascade_depth)) l->highlight = index;
         if (cascade_depth < CASCADE_MAX && cascade[cascade_depth + 1].parent_index == index) { l->apex = (cui_vec2){ui->mx,ui->my}; l->grace = ui->time + .25; }
         if (!submenu && cascade_deepest(ui) > cascade_depth) {
             bool grace = cascade_grace(ui, cascade_depth);
@@ -242,7 +247,11 @@ static void shell_render(unsigned slot, uint32_t token) {
     cui_ctx *ui = A.ui; shell_level *l = shell_levels + slot;
     cascade[cascade_depth].icons = false;
     if (!shell_session) { ctxmenu_item(ui, "Could not load options", .disabled = true); return; }
-    if (slot && l->token != token) { shell_free_level(l); l->token = token; }
+    if (slot && l->token != token) {
+        for (unsigned i = slot; i <= CASCADE_MAX; i++) shell_free_level(shell_levels + i);
+        l->token = token;
+    }
+    l->depth = (unsigned)cascade_depth;
     if (!l->tries && shell_session) { shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; }
     if (!l->result) { ctxmenu_item(ui, "Loading\xE2\x80\xA6", .disabled = true); return; }
     bool usable = false;

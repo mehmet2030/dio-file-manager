@@ -310,8 +310,66 @@ def leaf_hover():
         ticks=[float(line.split()[0]) for line in natural]
         assert len(ticks)>=2 and .10<=ticks[-1]-ticks[0]<.5,('Missing autonomous dwell frame',ticks)
         assert len(snap(a))==1,'Stationary Copy hover left AI open'
-        return dict(stationary_close='passed',natural_frames=len(ticks),dwell_seconds=ticks[-1]-ticks[0],shot=capture(a,'leaf-hover-closed'))
+        evidence=dict(stationary_close='passed',natural_frames=len(ticks),dwell_seconds=ticks[-1]-ticks[0],shot=capture(a,'leaf-hover-closed'))
+        # Keep keyboard ownership until Right, then move inside the grace triangle.
+        rows=snap(a)[0]['rows'];ai=next(r['r'] for r in rows if r['label']=='AI')
+        below=next(r['r'] for r in rows if r['label']=='Move to Trash')
+        apex=(ai[0]+20,ai[1]+ai[3]/2)
+        a.msg(0x200,0,a.point(*apex));a.key(38);highlight(a,'AI')
+        started=time.monotonic();a.msg(0x100,39,1);a.msg(0x101,39,0xC0000001)
+        levels=snap(a);assert len(levels)==2
+        child=levels[1]['rect'];x,y,w,h=below;point=(x+w-24,y+2)
+        edge=child[0] if child[0]>apex[0] else child[0]+child[2]
+        fraction=(point[0]-apex[0])/(edge-apex[0])
+        assert 0<fraction<1 and apex[1]+fraction*(child[1]-8-apex[1])<point[1]<apex[1]+fraction*(child[1]+child[3]+8-apex[1]),(apex,point,child)
+        before=frames.read_text().splitlines();a.msg(0x200,0,a.point(*point))
+        entered=time.monotonic()-started;assert entered<.25,('Missed grace window',entered)
+        time.sleep(.65)
+        ticks=[float(line.split()[0]) for line in frames.read_text().splitlines()[len(before):]]
+        assert len(ticks)>=3 and .10<=ticks[-1]-ticks[0]<.5,('Missing grace expiry frame',ticks)
+        assert len(snap(a))==1,'Keyboard-open in-triangle stationary hover left AI open'
+        evidence.update(keyboard_grace_close='passed',keyboard_grace_entry_seconds=entered,keyboard_grace_frames=ticks,keyboard_grace_shot=capture(a,'leaf-hover-keyboard-grace-closed'))
+        # A lower leaf is visited after AI was already added to the closing frame.
+        highlight(a,'AI');a.key(39);assert len(snap(a))==2
+        time.sleep(1)
+        below=next(r for r in snap(a)[0]['rows'] if r['label']=='Move to Trash')['r']
+        time.sleep(.5);before=frames.read_text().splitlines();time.sleep(.25)
+        assert frames.read_text().splitlines()==before,'Springs have not settled'
+        x,y,w,h=below;a.msg(0x200,0,a.point(x+w/2,y+h/2))
+        time.sleep(.65)
+        ticks=[float(line.split()[0]) for line in frames.read_text().splitlines()[len(before):]]
+        assert len(ticks)>=3 and .10<=ticks[-2]-ticks[0]<.5 and ticks[-1]-ticks[-2]<.05,('Missing clean follow-up frame',ticks)
+        assert len(snap(a))==1,'Stationary lower leaf left AI open'
+        evidence.update(below_close='passed',below_frames=ticks,below_shot=capture(a,'leaf-hover-below-closed'))
+        return evidence
     finally:a.close()
+
+def sibling_return():
+    os.environ['DFM_TEST_SHELL_MENU']='sibling-return'
+    log=WORK/'sibling-return-expansions.txt';assert not log.exists()
+    os.environ['DFM_TEST_SHELL_LOG']=str(log)
+    a=App('sibling-return',WORK/'sandbox')
+    try:
+        shift_click(a);highlight(a,'A');a.key(39);ready_shell(a,1)
+        highlight(a,'X',1);a.key(39)
+        a.until('Slow X never started',lambda:log.exists() and 'expand 3' in log.read_text())
+        a.key(37);highlight(a,'Y',1);a.key(39)
+        assert snap(a)[2]['rows'][0]['label']=='Loading…'
+        a.key(37);a.key(37);highlight(a,'B');a.key(39);ready_shell(a,1)
+        assert snap(a)[1]['rows'][0]['label']=='B loaded'
+        assert log.read_text().splitlines()==['expand 1','expand 3','expand 2'],'Y was not coalesced out of the pending queue'
+        a.key(37);highlight(a,'A');a.key(39);ready_shell(a,1)
+        highlight(a,'Y',1);a.key(39);ready_shell(a,2)
+        assert snap(a)[2]['rows'][0]['label']=='Y loaded'
+        first=list(log.read_text().splitlines())
+        shot=capture(a,'slow-sibling-return-y-loaded')
+        # Closing and reopening an unfulfilled child also permits a fresh request.
+        a.key(37);highlight(a,'X',1);a.key(39);a.key(37)
+        highlight(a,'X',1);a.key(39);ready_shell(a,2)
+        assert snap(a)[2]['rows'][0]['label']=='X loaded'
+        return dict(returned_y='Y loaded',expansions=first,reopened_pending_x='X loaded',shot=shot)
+    finally:
+        a.close();os.environ.pop('DFM_TEST_SHELL_LOG',None)
 
 def disabled_rows():
     os.environ['DFM_TEST_SHELL_MENU']='disabled'
@@ -372,7 +430,7 @@ def run_case(name,fn):
         traceback.print_exc();RESULTS.append(dict(name=name,result='FAILED',error=str(e)));print('FAIL',name,e,flush=True)
 
 def inside():
-    selected=os.environ.get('DFM_SHELL_CASES','fixture,real,shift,dialog,async,reuse,starred,leaf,disabled').split(',')
+    selected=os.environ.get('DFM_SHELL_CASES','fixture,real,shift,dialog,async,reuse,starred,leaf,disabled,sibling').split(',')
     for theme in ('light','dark'):
         for size in ('1280x800','360x280'):
             if 'fixture' in selected:run_case(f'fixture-{theme}-{size}',lambda t=theme,s=size:deterministic(t,s))
@@ -383,6 +441,7 @@ def inside():
     if 'reuse' in selected:run_case('popup-reuse-depth-empty',reuse_and_limits)
     if 'starred' in selected:run_case('real-starred-shell',starred_shell)
     if 'leaf' in selected:run_case('stationary-leaf-hover',leaf_hover)
+    if 'sibling' in selected:run_case('slow-sibling-switch-return',sibling_return)
     if 'disabled' in selected:run_case('named-disabled-submenu',disabled_rows)
     (WORK/'results.json').write_text(json.dumps(RESULTS,ensure_ascii=False,indent=2),encoding='utf-8')
     return int(any(r['result']!='passed' for r in RESULTS))

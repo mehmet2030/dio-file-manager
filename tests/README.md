@@ -60,11 +60,14 @@ independently beyond the real 30-second idle timeout (the console target therefo
 
 `tests/use/shellmenu_smoke.py` runs on correct/hidden.py's desktop with a gaming check before each app launch.
 DFM_EXE and DFM_USE_WORK select the executable and isolated sandbox; DFM_SHELL_SHOTS selects whole-window PNGs.
-DFM_SHELL_CASES optionally selects fixture, real, shift, dialog, async, reuse, starred, leaf or disabled groups. The default runs all groups.
+DFM_SHELL_CASES optionally selects fixture, real, shift, dialog, async, reuse, starred, leaf, disabled or sibling groups. The default runs all groups.
 Fixtures cover Light/Dark at 1280x800 and 360x280, hover/diagonal grace, deepest keyboard ownership, scrolling,
 Persian/icon states, depth limits, empty refresh, more than 32 changing labels, popup reuse and stale replies.
 Focused cases check real Starred More Options/Shift without helper restarts, stationary leaf closure after springs
-settle (no redraws during dwell), named disabled submenu labels, and leftward New cascading after the first left flip.
+settle (no redraws during dwell), the natural clean frame after closing over a lower leaf, keyboard-open diagonal
+grace followed by a stationary leaf, named disabled submenu labels, and leftward New cascading after the first left flip.
+The sibling fixture holds X while Y queues, switches from their ancestor A to B (dropping queued Y), then returns
+to A/Y and requires its real items; it also closes and reopens an unfulfilled X expansion.
 Each loaded shell result checks that icon-free rows omit the gutter while mixed rows share one aligned column.
 The slow fixture records WM_NULL latency (under 50 ms) without test-state PNG serialization on the UI thread;
 menu-close checks move the pointer off controls and require zero idle frames and zero shell-helper CPU ticks after

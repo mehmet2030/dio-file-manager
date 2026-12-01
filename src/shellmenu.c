@@ -459,6 +459,15 @@ static void fixture_rows(sm_result *r) {
         for (unsigned k = 0; k < 256; k++) { row->rgba[4*k] = i == 0 ? 50 : 8; row->rgba[4*k+1] = i == 0 ? 25 : 8; row->rgba[4*k+2] = 8; row->rgba[4*k+3] = i == 0 ? 128 : 255; }
         shellmenu_pixels(row->rgba, 256);
     }
+    const char *mode = getenv("DFM_TEST_SHELL_MENU");
+    if (mode && !strcmp(mode, "sibling-return")) {
+        r->count = r->token < 2 ? 2 : 1;
+        for (unsigned i = 0; i < r->count; i++) {
+            sm_row *row = r->rows + i; row->flags = 0;
+            row->submenu = r->token == 0 ? i + 1 : r->token == 1 ? i + 3 : 0;
+            strcpy(row->label, r->token == 0 ? (i ? "B" : "A") : r->token == 1 ? (i ? "Y" : "X") : r->token == 2 ? "B loaded" : r->token == 3 ? "X loaded" : "Y loaded");
+        }
+    }
 }
 
 typedef struct fixture_async { IUnknown *thread, *process; } fixture_async;
@@ -491,6 +500,10 @@ static void request_run(sm_frame *f) {
         if (!helper.fixture) hr = query_shell(f);
     } else if (f->session != helper.session) return;
     if (helper.fixture && f->op == SM_EXPAND && !strcmp(getenv("DFM_TEST_SHELL_MENU"), "slow-expand")) { fixture_log("expand"); Sleep(750); }
+    if (helper.fixture && f->op == SM_EXPAND && !strcmp(getenv("DFM_TEST_SHELL_MENU"), "sibling-return")) {
+        char entry[32]; snprintf(entry, sizeof entry, "expand %u", f->token); fixture_log(entry);
+        if (f->token == 3) Sleep(2500);
+    }
     if (f->op == SM_INVOKE) {
         helper.invoked = true;
         if (helper.fixture) {
