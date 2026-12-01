@@ -57,9 +57,7 @@ def add_by_menu(a, index):
     a.cell(index)
     a.rclick(*a.cell_xy(index))
     a.until('the item menu did not open', lambda: a.snap()['ctx'], 3)
-    for _ in range(3):   # counted from the end (Up from the top lands on the last row, hovered or not): Properties, Copy Path, Add to Sidebar
-        a.key(0x26)
-    a.key(13)
+    a.menu_choose('Add to Sidebar')
     a.until('the item menu did not close', lambda: not a.snap()['ctx'], 3)
     time.sleep(.2)
 
@@ -249,9 +247,7 @@ def inside():
         a.cell(0)
         a.rclick(*a.cell_xy(0))
         a.until('the item menu did not open', lambda: a.snap()['ctx'], 3)
-        for _ in range(7):   # Open, Open With, Open Item Location, Copy, Move to Trash, Star, Add
-            a.key(0x28)
-        a.key(13)
+        a.menu_choose('Add to Sidebar')
         a.until('the item menu did not close', lambda: not a.snap()['ctx'], 3)
         time.sleep(.3)
 

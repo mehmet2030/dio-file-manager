@@ -241,6 +241,15 @@ class App:
         row = index // s['cols'] - s['first']
         self.click(x + 16 + (col+.5)*(w-32)/s['cols'], y + row*h + 40, mods)
 
+    def menu_choose(self, label):
+        for _ in range(130):
+            level=self.snap()['cascades'][-1]
+            if level['highlight']>=0 and level['rows'][level['highlight']]['label']==label:
+                self.key(13)
+                return
+            self.key(40)
+        raise AssertionError('Menu row missing: '+label)
+
     def snap(self, label=None):
         self.wait_unminimized()
         s, png_size = self._raw_snap()

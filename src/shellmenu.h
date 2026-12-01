@@ -30,6 +30,7 @@ typedef struct sm_result {
 void shellmenu_clean(const wchar_t *src, char *label, size_t cap, char *shortcut, size_t sc_cap);
 unsigned shellmenu_filter(sm_row *rows, unsigned count, bool root, bool background);
 bool shellmenu_frame_valid(const sm_frame *f, bool reply);
+bool shellmenu_query_valid(const sm_frame *f);
 void shellmenu_pixels(unsigned char *bgra, unsigned count);
 bool shellmenu_helper_main(int *exit_code);
 void shellmenu_test_mode(bool enabled);

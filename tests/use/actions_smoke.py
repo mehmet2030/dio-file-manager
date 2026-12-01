@@ -395,7 +395,7 @@ def inside():
         unexpected.unlink(missing_ok=True)
         for use_menu in (True, False):
             if use_menu:
-                menu(a, 10)   # AI features share one submenu before Move to Trash.
+                a.rclick(*a.cell_xy(0));a.menu_choose('Properties')
             else:
                 a.cell(0); a.key(13, (18,))
             h, title, cls = native_window(a, lambda r: r[2] == '#32770' and 'action target' in r[1])

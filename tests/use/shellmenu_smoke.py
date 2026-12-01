@@ -14,7 +14,7 @@ sys.stderr.reconfigure(encoding='utf-8',errors='backslashreplace')
 
 os.environ.setdefault('DFM_USE_WORK', str(Path(__file__).resolve().parents[2]/'.agent-work/shellmenu'))
 from input_smoke import App, ROOT, WORK, U, K
-from actions_smoke import Probe, windows, desktop, close_native
+from actions_smoke import Probe, windows, desktop, close_native, native_window
 
 SHOTS = Path(os.environ.get('DFM_SHELL_SHOTS', WORK/'shots'))
 RESULTS = []
@@ -57,6 +57,113 @@ def shift_click(a, index=0):
     a.keys((16,)); a.rclick(*a.cell_xy(index)); a.keys(())
     ready_shell(a,0)
 
+def real_shell(theme, size='1280x800'):
+    os.environ.pop('DFM_TEST_SHELL_MENU',None)
+    folder=WORK/f'real-{theme}-{size}'; folder.mkdir(exist_ok=True)
+    for name in ('ascii-folder','پوشه تست','sendto-folder'):
+        (folder/name).mkdir(exist_ok=True)
+        (folder/name/'inside.txt').write_text('archive evidence',encoding='utf-8')
+    a=App(f'real-{theme}-{size}',folder,theme=theme,extra=('--size',size))
+    shots=[]; menus={}
+    try:
+        assert desktop(a.tid).startswith('correct-hidden-')
+        a.rclick(*a.cell_xy(0)); more(a)
+        menus['root']=[r['label'] for r in snap(a)[1]['rows']]
+        shots.append(capture(a,f'real-{theme}-{size}-more'))
+        highlight(a,'7-Zip',1); a.key(39); ready_shell(a,2)
+        menus['7zip']=[r['label'] for r in snap(a)[2]['rows']]
+        shots.append(capture(a,f'real-{theme}-{size}-7zip'))
+        crc=next((r['label'] for r in snap(a)[2]['rows'] if 'CRC' in r['label'] and r['submenu']),None)
+        if crc:
+            highlight(a,crc,2); a.key(39); ready_shell(a,3)
+        else:
+            a.key(37); crc=next(r['label'] for r in snap(a)[1]['rows'] if 'CRC' in r['label'] and r['submenu'])
+            highlight(a,crc,1); a.key(39); ready_shell(a,2)
+        shots.append(capture(a,f'real-{theme}-{size}-crc'))
+        for _ in range(6):a.key(27)
+        if size=='1280x800':
+            for name in ('ascii-folder','پوشه تست'):
+                archive=folder/(name+'.zip');assert not archive.exists(),'Use a fresh DFM_USE_WORK for archive checks'
+                a.rclick(*a.cell_xy(a.snap()['names'].index(name))); more(a)
+                highlight(a,'7-Zip',1);a.key(39);ready_shell(a,2)
+                label=next(r['label'] for r in snap(a)[2]['rows'] if '.zip"' in r['label'] and not r['label'].startswith('Compress and'))
+                highlight(a,label,2);a.key(13)
+                a.until('Real archive not created',archive.exists,20)
+                def valid_archive():
+                    try:
+                        with zipfile.ZipFile(archive) as z:
+                            return any(n.endswith('/inside.txt') or n=='inside.txt' for n in z.namelist()) and any(z.read(n)==b'archive evidence' for n in z.namelist() if n.endswith('inside.txt'))
+                    except (OSError,zipfile.BadZipFile):return False
+                a.until('Archive contents missing',valid_archive,20)
+                a.until('Live watch did not show archive',lambda:archive.name in a.snap()['names'],15)
+                shots.append(capture(a,f'real-{theme}-'+('persian' if name.startswith('پ') else 'ascii')+'-zip'))
+            a.rclick(900,600);more(a)
+            menus['background']=[r['label'] for r in snap(a)[1]['rows']]
+            assert any(r.startswith('New') for r in menus['background']),menus
+            shots.append(capture(a,f'real-{theme}-background'))
+            new=next(r for r in menus['background'] if r.startswith('New'))
+            highlight(a,new,1);a.key(39);ready_shell(a,2)
+            shots.append(capture(a,f'real-{theme}-background-new'))
+            for _ in range(4):a.key(27)
+        return dict(shots=shots,menus=menus)
+    finally:a.close()
+
+def real_shift_views():
+    os.environ.pop('DFM_TEST_SHELL_MENU',None)
+    evidence=[]
+    for view,extra in (('grid',('--zoom','3')),('grid',('--zoom','1')),('list',('--zoom','0')),('tree',())):
+        a=App('shift-'+str(len(evidence)),WORK/'sandbox',view=view,extra=extra)
+        try:
+            if view=='tree':
+                a.until('Tree rectangles missing',lambda:len(a.snap()['tree']['items'])>=2,15)
+                s=a.snap();item=next(r for r in s['tree']['items'] if r['n']=='b-folder')
+                point=(s['tree']['ox']+item['x']+item['w']/2,s['tree']['oy']+item['y']+item['h']/2)
+            elif view=='list' or extra==('--zoom','1'):
+                x,y,w,h=a.snap()['row'];point=(x+100,y+1.5*h)
+            else:point=a.cell_xy(1)
+            a.key(36);a.keys((16,));a.rclick(*point);a.keys(());ready_shell(a,0)
+            assert a.snap()['selection']==['b-folder'],a.snap()['selection']
+            assert any(r['label']=='7-Zip' for r in snap(a)[0]['rows'])
+            evidence.append(dict(view=view,extra=extra,tree=a.snap().get('tree'),shot=capture(a,'real-shift-'+str(len(evidence)))))
+        finally:a.close()
+    return dict(views=evidence)
+
+def real_dialog_sendto():
+    os.environ.pop('DFM_TEST_SHELL_MENU',None)
+    folder=WORK/'real-dialog';folder.mkdir(exist_ok=True)
+    for name in ('dialog-folder','sendto-folder'):
+        (folder/name).mkdir(exist_ok=True);(folder/name/'inside.txt').write_text('archive evidence')
+    a=App('real-dialog',folder)
+    try:
+        a.rclick(*a.cell_xy(0));more(a);highlight(a,'7-Zip',1);a.key(39);ready_shell(a,2)
+        highlight(a,'Add to archive...',2);a.key(13)
+        h,title,cls=native_window(a,lambda r:'Add to Archive' in r[1])
+        assert desktop(U.GetWindowThreadProcessId(h,None))==desktop(a.tid)
+        a.rclick(*a.cell_xy(1));more(a)
+        assert any(r['label']=='7-Zip' for r in snap(a)[1]['rows'])
+        shot=capture(a,'real-dialog-new-menu')
+        close_native(a,h)
+        for _ in range(3):a.key(27)
+        a.rclick(*a.cell_xy(a.snap()['names'].index('sendto-folder')));more(a)
+        highlight(a,'Send to',1);a.key(39);ready_shell(a,2)
+        send=[r['label'] for r in snap(a)[2]['rows']]
+        compressed=next((x for x in send if 'zipped' in x.lower() or 'komprimiert' in x.lower()),None)
+        if not compressed:return dict(dialog=title,desktop=desktop(a.tid),shot=shot,sendto='Compressed folder not present',sendto_rows=send)
+        highlight(a,compressed,2);a.key(13)
+        archive=folder/'sendto-folder.zip';a.until('SendTo ZIP missing',archive.exists,20)
+        def contents():
+            try:
+                with zipfile.ZipFile(archive) as z:return any(n.endswith('inside.txt') for n in z.namelist())
+            except (OSError,zipfile.BadZipFile):return False
+        a.until('SendTo contents missing',contents,20)
+        a.until('SendTo live watch missing',lambda:archive.name in a.snap()['names'],15)
+        a.key(27)
+        return dict(dialog=title,desktop=desktop(a.tid),shot=shot,sendto='passed',sendto_rows=send,zip_shot=capture(a,'real-sendto-zip'))
+    finally:
+        for h,title,cls in windows():
+            if 'Add to Archive' in title:close_native(a,h)
+        a.close()
+
 def deterministic(theme,size):
     os.environ['DFM_TEST_SHELL_MENU']='fixture'
     a=App(f'fixture-{theme}-{size}',WORK/'sandbox',theme=theme,extra=('--size',size))
@@ -65,6 +172,13 @@ def deterministic(theme,size):
         a.wait_ready(); a.rclick(*a.cell_xy(0)); more(a)
         shots.append(capture(a,f'{theme}-{size}-more'))
         hover(a,'7-Zip',1); ready_shell(a,2)
+        if size=='1280x800':
+            parent=snap(a)[1];child=snap(a)[2];r=parent['rows'][0]['r'];cr=child['rect']
+            edge=r[0]+r[2]-52 if cr[0]>r[0] else r[0]+52
+            a.msg(0x200,0,a.point(edge,r[1]+r[3]/2))
+            a.msg(0x200,0,a.point(edge+(28 if cr[0]>r[0] else -28),r[1]+r[3]+3))
+            time.sleep(.16)
+            assert len(snap(a))==3 and snap(a)[1]['highlight']==0,'Diagonal grace closed child'
         hover(a,'CRC SHA',2); ready_shell(a,3)
         shots.append(capture(a,f'{theme}-{size}-cascade'))
         # Deepest arrows skip disabled and separator rows, then restore one parent at a time.
@@ -103,6 +217,49 @@ def deterministic(theme,size):
         return dict(shots=shots,idle_frames=after-before,idle_cpu_percent=(c1-c0)/100000)
     finally:a.close()
 
+def asynchronous():
+    os.environ['DFM_TEST_SHELL_MENU']='slow'
+    a=App('slow-helper',WORK/'sandbox')
+    try:
+        with Probe(a.hwnd) as probe:
+            a.rclick(*a.cell_xy(0));highlight(a,'More Options');a.key(39);ready_shell(a,1)
+            for _ in range(3):
+                a.key(27);a.key(27);a.rclick(*a.cell_xy(0));old=a.snap()['shell_session'];a.key(27)
+                a.rclick(*a.cell_xy(1));assert a.snap()['shell_session']!=old
+                more(a);assert a.snap()['selection']==['b-folder']
+            a.path(WORK/'sandbox/a-folder');time.sleep(1)
+            assert not a.snap()['ctx'] and not snap(a),'Navigation accepted stale shell result'
+        assert probe.longest<.05,probe.longest
+        return dict(wm_null_max_ms=probe.longest*1000,probes=probe.count)
+    finally:a.close()
+
+def reuse_and_limits():
+    os.environ['DFM_TEST_SHELL_MENU']='changing'
+    a=App('popup-reuse',WORK/'sandbox');labels=set();ids=set();slots=0
+    try:
+        for _ in range(36):
+            shift_click(a);row=snap(a)[0]['rows'][0];labels.add(row['label']);ids.add(row['id'])
+            a.key(39);ready_shell(a,1);slots=max(slots,a.snap()['popup_slots'])
+            a.key(27);a.key(27)
+        assert len(labels)==36 and len(ids)==36 and slots<32,(labels,ids,slots)
+    finally:a.close()
+    os.environ['DFM_TEST_SHELL_MENU']='depth'
+    a=App('depth-limit',WORK/'sandbox')
+    try:
+        shift_click(a)
+        for depth in range(1,6):a.key(39);ready_shell(a,depth)
+        assert snap(a)[5]['rows'][0]['flags']&2
+        r=snap(a)[5]['rows'][0]['r'];a.click(r[0]+r[2]/2,r[1]+r[3]/2)
+        a.key(39);assert len(snap(a))==6,'Depth-limit container was invoked'
+    finally:a.close()
+    os.environ['DFM_TEST_SHELL_MENU']='empty'
+    a=App('empty-refresh',WORK/'sandbox')
+    try:
+        shift_click(a);a.key(39)
+        a.until('Empty dynamic submenu never refreshed',lambda:len(snap(a))>1 and snap(a)[1]['rows'][0]['label']=='CRC SHA',5)
+    finally:a.close()
+    return dict(distinct_labels=len(labels),distinct_widget_ids=len(ids),popup_slots=slots,depth_limit='passed',empty_refresh='passed')
+
 def run_case(name,fn):
     started=time.monotonic()
     try:
@@ -113,15 +270,21 @@ def run_case(name,fn):
         traceback.print_exc();RESULTS.append(dict(name=name,result='FAILED',error=str(e)));print('FAIL',name,e,flush=True)
 
 def inside():
+    selected=os.environ.get('DFM_SHELL_CASES','fixture,real,shift,dialog,async,reuse').split(',')
     for theme in ('light','dark'):
         for size in ('1280x800','360x280'):
-            run_case(f'fixture-{theme}-{size}',lambda t=theme,s=size:deterministic(t,s))
+            if 'fixture' in selected:run_case(f'fixture-{theme}-{size}',lambda t=theme,s=size:deterministic(t,s))
+            if 'real' in selected:run_case(f'real-{theme}-{size}',lambda t=theme,s=size:real_shell(t,s))
+    if 'shift' in selected:run_case('real-shift-views',real_shift_views)
+    if 'dialog' in selected:run_case('real-dialog-sendto',real_dialog_sendto)
+    if 'async' in selected:run_case('slow-helper-stale-responsiveness',asynchronous)
+    if 'reuse' in selected:run_case('popup-reuse-depth-empty',reuse_and_limits)
     (WORK/'results.json').write_text(json.dumps(RESULTS,ensure_ascii=False,indent=2),encoding='utf-8')
     return int(any(r['result']!='passed' for r in RESULTS))
 
 def main():
     for name in ('tmp','sandbox/a-folder','sandbox/b-folder','appdata'):(WORK/name).mkdir(parents=True,exist_ok=True)
-    (WORK/'sandbox/a-folder/inside.txt').write_text('archive evidence',encoding='utf-8')
+    for name in ('a-folder','b-folder'):(WORK/'sandbox'/name/'inside.txt').write_text('archive evidence',encoding='utf-8')
     os.environ.update(TEMP=str(WORK/'tmp'),TMP=str(WORK/'tmp'))
     if '--inside' in sys.argv:return inside()
     subprocess.run([sys.executable,r'C:\Users\Omid\.agents\tools\gaming.py','check'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)

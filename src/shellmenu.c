@@ -62,6 +62,17 @@ bool shellmenu_frame_valid(const sm_frame *f, bool reply) {
     if (f->op == SM_QUERY) return f->count <= 128 && f->bytes > sizeof *f && (f->bytes - sizeof *f) % sizeof(wchar_t) == 0;
     return f->bytes == sizeof *f && !f->count;
 }
+bool shellmenu_query_valid(const sm_frame *f) {
+    if (!shellmenu_frame_valid(f, false) || f->op != SM_QUERY) return false;
+    const wchar_t *p = (const wchar_t *)(f + 1), *end = (const wchar_t *)((const char *)f + f->bytes);
+    for (unsigned i = 0; i <= f->count; i++) {
+        const wchar_t *start = p;
+        while (p < end && *p) p++;
+        if (p == end || p == start || p - start >= 32768) return false;
+        p++;
+    }
+    return p + 1 == end && !*p;
+}
 
 /* GDI menu bitmaps are PARGB; CUI's image shader multiplies straight RGB by alpha. */
 void shellmenu_pixels(unsigned char *p, unsigned count) {
@@ -88,6 +99,7 @@ static bool write_exact(HANDLE h, const void *p, DWORD bytes) {
 
 /* The window thread only queues snapshots. Process startup, pipe writes and reads belong to this worker. */
 typedef struct request { struct request *next; sm_frame f; wchar_t paths[1]; } request;
+enum { REQUEST_MAX = 16 };
 static struct {
     SRWLOCK lock;
     HANDLE wake, stop, thread;
@@ -95,6 +107,7 @@ static struct {
     sm_result *results;
     HWND notify;
     uint32_t session;
+    unsigned queued;
     bool test;
 } client = { .lock = SRWLOCK_INIT };
 typedef struct connection { HANDLE process, in, out; DWORD pid; uint32_t id; } connection;
@@ -157,7 +170,7 @@ static DWORD WINAPI client_worker(void *unused) {
         for (;;) {
             AcquireSRWLockExclusive(&client.lock);
             request *q = client.head;
-            if (q) { client.head = q->next; if (!client.head) client.tail = NULL; }
+            if (q) { client.head = q->next; client.queued--; if (!client.head) client.tail = NULL; }
             uint32_t current = client.session;
             ReleaseSRWLockExclusive(&client.lock);
             if (!q) break;
@@ -191,7 +204,14 @@ static DWORD WINAPI client_worker(void *unused) {
                     ReleaseSRWLockExclusive(&client.lock); free(r);
                 } else ok = false;
             }
-            if (!ok) disconnect(&c, true);
+            if (!ok) {
+                bool action = false;
+                AcquireSRWLockShared(&client.lock);
+                for (request *pending = client.head; pending; pending = pending->next)
+                    if (pending->f.op == SM_INVOKE && pending->f.session == q->f.session) action = true;
+                ReleaseSRWLockShared(&client.lock);
+                if (!action) disconnect(&c, true);
+            }
             free(q);
         }
         if (stopping) break;
@@ -200,13 +220,24 @@ static DWORD WINAPI client_worker(void *unused) {
     return 0;
 }
 
-static void enqueue(request *q) {
-    if (!q) return;
+static bool enqueue(request *q) {
+    if (!q) return false;
     AcquireSRWLockExclusive(&client.lock);
+    /* Retain action ordering; stale enumeration snapshots need no pipe round trip. */
+    request **p = &client.head;
+    client.tail = NULL;
+    while (*p) {
+        request *old = *p;
+        if ((old->f.op == SM_QUERY || old->f.op == SM_EXPAND) && old->f.session != client.session) {
+            *p = old->next; client.queued--; free(old);
+        } else { client.tail = old; p = &old->next; }
+    }
+    if (client.queued == REQUEST_MAX) { ReleaseSRWLockExclusive(&client.lock); free(q); return false; }
     if (client.tail) client.tail->next = q; else client.head = q;
-    client.tail = q;
+    client.tail = q; client.queued++;
     ReleaseSRWLockExclusive(&client.lock);
     SetEvent(client.wake);
+    return true;
 }
 static void command(uint32_t session, unsigned op, uint32_t token) {
     if (!client.thread) return;
@@ -229,7 +260,7 @@ uint32_t shellmenu_open(HWND notify, const char *folder, const char *const *path
     q->f = (sm_frame){SM_MAGIC, (uint32_t)(sizeof(sm_frame) + units * sizeof(wchar_t)), SM_QUERY, 1, id, 0, (uint32_t)count, flags, point.x, point.y};
     wchar_t *p = q->paths;
     for (size_t i = 0; i <= count; i++) p += MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, i ? paths[i - 1] : folder, -1, p, (int)units);
-    enqueue(q); return id;
+    return enqueue(q) ? id : 0;
 }
 void shellmenu_expand(uint32_t session, uint32_t token) { command(session, SM_EXPAND, token); }
 void shellmenu_invoke(uint32_t session, uint32_t cmd) { command(session, SM_INVOKE, cmd); }
@@ -244,7 +275,7 @@ sm_result *shellmenu_take(void) {
 }
 void shellmenu_shutdown(void) {
     if (client.thread) { SetEvent(client.stop); CancelSynchronousIo(client.thread); WaitForSingleObject(client.thread, INFINITE); CloseHandle(client.thread); CloseHandle(client.wake); CloseHandle(client.stop); client.thread = NULL; }
-    request *q; while ((q = client.head) != NULL) { client.head = q->next; free(q); } client.tail = NULL;
+    request *q; while ((q = client.head) != NULL) { client.head = q->next; free(q); } client.tail = NULL; client.queued = 0;
     sm_result *r; while ((r = shellmenu_take()) != NULL) free(r);
 }
 
@@ -263,7 +294,7 @@ static IUnknownVtbl ref_vtbl = {ref_query, ref_add, ref_release};
 typedef struct menu_token { HMENU menu; UINT position; } menu_token;
 static struct {
     HWND hwnd;
-    HANDLE in, out, reader;
+    HANDLE in, out, reader, slots;
     uint32_t id, session, flags;
     POINT point;
     wchar_t folder[32768];
@@ -286,12 +317,14 @@ static void session_end(void) {
     SetTimer(helper.hwnd, 1, 30000, NULL);
 }
 static BOOL CALLBACK owned_dialog(HWND h, LPARAM p) {
-    if (GetWindow(h, GW_OWNER) == helper.hwnd) *(bool *)p = true;
+    for (HWND owner = GetWindow(h, GW_OWNER); owner; owner = GetWindow(owner, GW_OWNER))
+        if (owner == helper.hwnd) { *(bool *)p = true; break; }
     return TRUE;
 }
 static bool can_exit(void) {
-    bool owned = false; EnumThreadWindows(GetCurrentThreadId(), owned_dialog, (LPARAM)&owned);
-    return !helper.session && helper.thread_refs <= helper.thread_base && helper.process.refs <= helper.process_base && !owned;
+    bool owned = false; EnumWindows(owned_dialog, (LPARAM)&owned);
+    return !helper.session && InterlockedCompareExchange(&helper.thread_refs, 0, 0) <= helper.thread_base &&
+        InterlockedCompareExchange(&helper.process.refs, 0, 0) <= helper.process_base && !owned;
 }
 static void check_exit(void) {
     if (!helper.session && (helper.eof || GetTickCount64() - helper.idle >= 30000)) {
@@ -302,8 +335,10 @@ static void pump(unsigned milliseconds) {
     ULONGLONG end = GetTickCount64() + milliseconds;
     MSG m;
     do {
-        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
-            if (m.message == WM_APP + 1 || m.message == WM_APP + 3 || m.message == WM_QUIT) { PostMessageW(helper.hwnd, m.message, m.wParam, m.lParam); return; }
+        while (PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE)) {
+            /* Keep INVOKE ahead of pipe EOF while a dynamic submenu pumps messages. */
+            if (m.message == WM_APP + 1 || m.message == WM_APP + 3 || m.message == WM_QUIT) return;
+            if (!PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) break;
             TranslateMessage(&m); DispatchMessageW(&m);
         }
         MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
@@ -342,6 +377,7 @@ static unsigned enumerate(HMENU menu, sm_row *rows) {
         if (mi.fType & MFT_RADIOCHECK) r->flags |= SM_RADIO;
         r->cmd = mi.wID <= 0x7fff ? mi.wID : 0;
         if (mi.hSubMenu) r->submenu = token_for(mi.hSubMenu, (UINT)i);
+        if (mi.hSubMenu ? !r->submenu : !r->cmd) r->flags |= SM_DISABLED;
         shellmenu_clean(label, r->label, sizeof r->label, r->shortcut, sizeof r->shortcut);
         if (r->cmd && helper.cm) IContextMenu_GetCommandString(helper.cm, r->cmd - 1, GCS_VERBW, NULL, (LPSTR)r->verb, 127);
         r->verb[127] = 0; bitmap(r, mi.hbmpItem); n++;
@@ -407,6 +443,9 @@ static void fixture_rows(sm_result *r) {
         sm_row *row = r->rows + i; row->cmd = 100 + i;
         snprintf(row->label, sizeof row->label, "Option %u", i + 1);
         if (i == 0) { strcpy(row->label, r->token == 0 ? "7-Zip" : r->token == 1 ? "CRC SHA" : "More checks"); if (r->token < 3) row->submenu = r->token + 1; }
+        const char *mode = getenv("DFM_TEST_SHELL_MENU");
+        if (mode && !strcmp(mode, "changing") && !i) snprintf(row->label, sizeof row->label, "Changing %u", helper.session);
+        if (mode && !strcmp(mode, "depth") && !i) row->submenu = r->token + 1;
         if (i == 1) { strcpy(row->label, "Disabled"); row->flags = SM_DISABLED; }
         if (i == 2) { row->flags = SM_SEPARATOR; row->label[0] = 0; }
         if (i == 3) { strcpy(row->label, "پوشه تست و یک نام فارسی خیلی طولانی برای بررسی نمایش منو"); row->flags = SM_CHECKED | SM_RADIO; }
@@ -424,8 +463,11 @@ static void fixture_log(const char *text) {
 }
 static DWORD WINAPI fixture_work(void *data) {
     fixture_async *work = data;
-    Sleep(650); fixture_log("finished");
-    IUnknown_Release(work->thread); IUnknown_Release(work->process); free(work); return 0;
+    const char *delay = getenv("DFM_TEST_SHELL_ASYNC_MS");
+    Sleep(delay ? min(40000u, strtoul(delay, NULL, 10)) : 650); fixture_log("finished");
+    if (work->thread) IUnknown_Release(work->thread);
+    if (work->process) IUnknown_Release(work->process);
+    free(work); return 0;
 }
 
 static void request_run(sm_frame *f) {
@@ -443,6 +485,7 @@ static void request_run(sm_frame *f) {
         if (mode && !strcmp(mode, "slow")) Sleep(750);
         if (!helper.fixture) hr = query_shell(f);
     } else if (f->session != helper.session) return;
+    if (helper.fixture && f->op == SM_EXPAND && !strcmp(getenv("DFM_TEST_SHELL_MENU"), "slow-expand")) Sleep(750);
     if (f->op == SM_INVOKE) {
         helper.invoked = true;
         if (helper.fixture) {
@@ -451,8 +494,11 @@ static void request_run(sm_frame *f) {
             if (mode && !strcmp(mode, "lifetime")) {
                 fixture_async *work = calloc(1, sizeof *work);
                 if (work && SUCCEEDED(SHGetThreadRef(&work->thread)) && SUCCEEDED(SHGetInstanceExplorer(&work->process))) {
+                    const char *kind = getenv("DFM_TEST_SHELL_REF");
+                    if (kind && !strcmp(kind, "thread")) { IUnknown_Release(work->process); work->process = NULL; }
+                    if (kind && !strcmp(kind, "process")) { IUnknown_Release(work->thread); work->thread = NULL; }
                     HANDLE thread = CreateThread(NULL, 0, fixture_work, work, 0, NULL);
-                    if (thread) CloseHandle(thread); else { IUnknown_Release(work->thread); IUnknown_Release(work->process); free(work); }
+                    if (thread) CloseHandle(thread); else { if (work->thread) IUnknown_Release(work->thread); if (work->process) IUnknown_Release(work->process); free(work); }
                 } else { if (work && work->thread) IUnknown_Release(work->thread); free(work); }
             }
             if (mode && !strcmp(mode, "lost-ack")) { session_end(); helper.eof = true; check_exit(); return; }
@@ -471,7 +517,12 @@ static void request_run(sm_frame *f) {
     }
     sm_result *r = calloc(1, sizeof *r); if (!r) return;
     r->token = f->token;
-    if (helper.fixture) fixture_rows(r);
+    if (helper.fixture) {
+        fixture_rows(r);
+        const char *mode = getenv("DFM_TEST_SHELL_MENU");
+        static unsigned empty_tries;
+        if (mode && !strcmp(mode, "empty") && r->token && !empty_tries++) r->count = 0;
+    }
     else if (SUCCEEDED(hr)) {
         HMENU menu = helper.root;
         if (f->op == SM_EXPAND) {
@@ -497,12 +548,14 @@ static DWORD WINAPI helper_reader(void *unused) {
     while (read_exact(helper.in, &f, sizeof f) && shellmenu_frame_valid(&f, false)) {
         sm_frame *q = malloc(f.bytes); if (!q) break; *q = f;
         if (!read_exact(helper.in, q + 1, f.bytes - sizeof f)) { free(q); break; }
+        if (f.op == SM_QUERY && !shellmenu_query_valid(q)) { free(q); break; }
+        if (WaitForSingleObject(helper.slots, INFINITE) != WAIT_OBJECT_0) { free(q); break; }
         if (!PostMessageW(helper.hwnd, WM_APP + 1, 0, (LPARAM)q)) { free(q); break; }
     }
     PostMessageW(helper.hwnd, WM_APP + 3, 0, 0); return 0;
 }
 static LRESULT CALLBACK helper_window(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_APP + 1) { sm_frame *q = (sm_frame *)l; request_run(q); free(q); return 0; }
+    if (m == WM_APP + 1) { sm_frame *q = (sm_frame *)l; request_run(q); free(q); ReleaseSemaphore(helper.slots, 1, NULL); return 0; }
     if (m == WM_APP + 3) { helper.eof = true; if (!helper.invoked) session_end(); check_exit(); return 0; }
     if (m == WM_TIMER || m == WM_APP + 2) { check_exit(); return 0; }
     if (m == WM_INITMENUPOPUP || m == WM_DRAWITEM || m == WM_MEASUREITEM || m == WM_MENUCHAR) {
@@ -531,13 +584,16 @@ bool shellmenu_helper_main(int *exit_code) {
     SHSetInstanceExplorer(&helper.process.iface);
     helper.thread_base = helper.thread_refs; helper.process_base = helper.process.refs;
     helper.idle = GetTickCount64(); SetTimer(helper.hwnd, 1, 30000, NULL);
-    helper.reader = CreateThread(NULL, 0, helper_reader, NULL, 0, NULL);
+    helper.slots = CreateSemaphoreW(NULL, REQUEST_MAX, REQUEST_MAX, NULL);
+    helper.reader = helper.slots ? CreateThread(NULL, 0, helper_reader, NULL, 0, NULL) : NULL;
     MSG msg;
     if (helper.reader) while (GetMessageW(&msg, NULL, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     session_end(); CancelSynchronousIo(helper.reader);
     if (helper.reader) { WaitForSingleObject(helper.reader, 1000); CloseHandle(helper.reader); }
+    if (helper.slots) CloseHandle(helper.slots);
     SHSetInstanceExplorer(NULL); SHSetThreadRef(NULL);
     if (helper.thread_ref) IUnknown_Release(helper.thread_ref);
+    IUnknown_Release(&helper.process.iface);
     DestroyWindow(helper.hwnd); CloseHandle(helper.in); CloseHandle(helper.out); OleUninitialize(); *exit_code = 0;
     return true;
 }

@@ -35,6 +35,7 @@ static cascade_level cascade[CASCADE_MAX + 1];
 static int cascade_depth = -1, key_depth;
 static bool cascade_enter, cascade_right;
 static uint32_t shell_session;
+static uint32_t menu_session, row_command;
 typedef struct shell_level { uint32_t token; sm_result *result; cui_texture textures[SM_ROWS]; unsigned tries; double requested; } shell_level;
 static shell_level shell_levels[CASCADE_MAX + 1];
 
@@ -112,8 +113,8 @@ static void paint_cascade_row(cui_ctx *ui, cui_node *n, void *data) {
     if (r->texture) cui_draw_image(ui, r->texture, (cui_rect){x,y,16,16}, (cui_rect){0,0,1,1}, CUI_CORNERS(0), ((cui_color){255,255,255,255}));
     else if (r->icon) cui_draw_icon(ui, r->icon, (cui_rect){x,y,16,16}, 16, secondary);
     x += 26;
-    float tail = r->submenu || (r->flags & SM_CHECKED) ? 20 : 0;
-    float size = cui__fs(ui, ui->theme.text_body);
+    float tail = r->submenu || (r->flags & SM_CHECKED) ? 20.0f : 0.0f;
+    float size = cui__fs(ui, (float)ui->theme.text_body);
     if (r->shortcut[0]) {
         float sw = cui_measure_text(ui, CUI_FONT_BODY, 12, r->shortcut, -1).width;
         sw = CUI_MIN(sw, b.w * .35f);
@@ -131,7 +132,8 @@ static bool cascade_item(cui_ctx *ui, const char *label, const char *shortcut, c
     if (l->count >= CASCADE_ROWS) return false;
     int index = l->count++;
     cascade_row *r = l->rows + index;
-    r->id = l->id ^ ((cui_id)(index + 1) * 0x9e3779b9u); r->flags = flags; r->submenu = submenu;
+    uint32_t identity[] = {menu_session, shell_session, (uint32_t)cascade_depth, (uint32_t)index, row_command, l->parent_row};
+    r->id = cui__hash(identity, sizeof identity, l->id); r->flags = flags; r->submenu = submenu;
     snprintf(r->label, sizeof r->label, "%s", label); snprintf(r->shortcut, sizeof r->shortcut, "%s", shortcut ? shortcut : ""); r->icon = icon; r->texture = tex;
     r->rect = cui_get_rect(ui, r->id);
     cui_push_disabled(ui, (flags & SM_DISABLED) != 0);
@@ -169,7 +171,8 @@ cui_rect ctxmenu_last_rect(void) {
 
 static bool cascade_submenu(cui_ctx *ui, const char *label, const char *icon, cui_texture tex, unsigned flags) {
     int d = cascade_depth;
-    if (d < 0 || d >= CASCADE_MAX) return false;
+    if (d < 0) return false;
+    if (d >= CASCADE_MAX) { cascade_item(ui, label, NULL, icon, tex, flags | SM_DISABLED, true); return false; }
     bool chosen = cascade_item(ui, label, NULL, icon, tex, flags, true);
     cascade_level *l = cascade + d, *child = l + 1;
     int index = l->count - 1; cascade_row *row = l->rows + index;
@@ -227,19 +230,27 @@ static cui_texture shell_texture(shell_level *l, unsigned index) {
 }
 static void shell_render(unsigned slot, uint32_t token) {
     cui_ctx *ui = A.ui; shell_level *l = shell_levels + slot;
+    if (!shell_session) { ctxmenu_item(ui, "Could not load options", .disabled = true); return; }
     if (slot && l->token != token) { shell_free_level(l); l->token = token; }
     if (!l->tries && shell_session) { shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; }
     if (!l->result) { ctxmenu_item(ui, "Loading\xE2\x80\xA6", .disabled = true); return; }
-    if (!l->result->count) {
-        if (slot && !l->result->failed && l->tries < 2 && ui->time - l->requested > .15) { free(l->result); l->result = NULL; shellmenu_expand(shell_session, token); l->tries++; return; }
+    bool usable = false;
+    for (unsigned i = 0; i < l->result->count; i++) if (!(l->result->rows[i].flags & (SM_DISABLED | SM_SEPARATOR))) usable = true;
+    if (!usable) {
+        if (slot && !l->result->failed && l->tries < 2) {
+            if (ui->time - l->requested > .15) { free(l->result); l->result = NULL; shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; ctxmenu_item(ui, "Loading\xE2\x80\xA6", .disabled = true); return; }
+            cui_request_wakeup(ui, .15f);
+        }
         ctxmenu_item(ui, l->result->failed ? "Could not load options" : "No options available", .disabled = true); return;
     }
     for (unsigned i = 0; i < l->result->count; i++) {
         sm_row *r = l->result->rows + i;
         if (r->flags & SM_SEPARATOR) { cui_menu_separator(ui); continue; }
-        if (r->submenu && slot < CASCADE_MAX) {
+        row_command = r->cmd;
+        if (r->submenu) {
             if (cascade_submenu(ui, r->label, NULL, shell_texture(l, i), r->flags)) { shell_render(slot + 1, r->submenu); ctxmenu_end(ui); }
         } else if (cascade_item(ui, r->label, r->shortcut, NULL, shell_texture(l, i), r->flags, false)) shellmenu_invoke(shell_session, r->cmd);
+        row_command = 0;
     }
 }
 void ctxmenu_shell_items(bool direct) { (void)direct; shell_render(0, 0); }
@@ -525,6 +536,7 @@ bool ctxmenu_row_hovered(cui_ctx *ui) {
 bool ctxmenu_begin(cui_ctx *ui, const char *id, bool open_here) {
     cui_id pid = cui_make_id(ui, id) ^ 0xC7Cu;
     if (open_here) {
+        menu_session++;
         menu_active = pid;
         cui__close_all_popups(ui);
         cascade_close(ui, 1);
@@ -878,11 +890,11 @@ void menu_snapshot(FILE *f) {
             cascade_row *r = l->rows + i;
             fprintf(f, "%s{\"label\":\"", i ? "," : "");
             for (const char *c = r->label; *c; c++) { if (*c == '"' || *c == '\\') fputc('\\', f); if ((unsigned char)*c >= 32) fputc(*c, f); }
-            fprintf(f, "\",\"flags\":%u,\"submenu\":%d,\"r\":[%.1f,%.1f,%.1f,%.1f]}",r->flags,r->submenu,r->rect.x,r->rect.y,r->rect.w,r->rect.h);
+            fprintf(f, "\",\"id\":%u,\"flags\":%u,\"submenu\":%d,\"r\":[%.1f,%.1f,%.1f,%.1f]}",r->id,r->flags,r->submenu,r->rect.x,r->rect.y,r->rect.w,r->rect.h);
         }
         fputs("]}", f);
     }
-    fprintf(f, "],\"shell_session\":%u", shell_session);
+    fprintf(f, "],\"shell_session\":%u,\"popup_slots\":%d", shell_session, A.ui->popup_count);
     fprintf(f, ",\"menu_row\":[%.2f,%.2f,%.2f,%.2f],\"menu_view\":[%.2f,%.2f,%.2f,%.2f],\"menu_index\":%d,\"menu_scroll\":[%.2f,%.2f,%.2f,%.2f],\"menu_rows\":[",
             hl_row.x, hl_row.y, hl_row.w, hl_row.h, hl_view.x, hl_view.y, hl_view.w, hl_view.h, hl_index, all_view.x, all_view.y, all_view.w, all_view.h);
     for (int i = 0; i < all_rows_n; i++) fprintf(f, "%s[%.2f,%.2f,%.2f,%.2f]", i ? "," : "", all_rows[i].x, all_rows[i].y, all_rows[i].w, all_rows[i].h);

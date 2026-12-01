@@ -51,6 +51,24 @@ inside the task sandbox; never install a test executable over LOCALAPPDATA/Progr
 
 ## Merge queue
 
+`dfm-shellmenu-tests` builds with /W4 /WX and assertions enabled in MinSizeRel. It checks mnemonic/Persian label
+cleaning, root-only verb filtering, GUID pairs, separator compaction, original command offsets, frame/path bounds,
+PARGB conversion, isolated AV exit code with no last-crash.txt, a hung helper, shutdown INVOKE draining and lost-ACK
+non-retry. Its async fixture survives actual parent exit and holds each of the thread and process shell references
+independently beyond the real 30-second idle timeout (the console target therefore takes over a minute).
+
+`tests/use/shellmenu_smoke.py` runs on correct/hidden.py's desktop with a gaming check before each app launch.
+DFM_EXE and DFM_USE_WORK select the executable and isolated sandbox; DFM_SHELL_SHOTS selects whole-window PNGs.
+DFM_SHELL_CASES optionally selects fixture, real, shift, dialog, async or reuse groups. The default runs all groups.
+Fixtures cover Light/Dark at 1280x800 and 360x280, hover/diagonal grace, deepest keyboard ownership, scrolling,
+Persian/icon states, depth limits, empty refresh, more than 32 changing labels, popup reuse and stale replies.
+The slow fixture records WM_NULL latency (under 50 ms); menu-close checks require zero idle frames and CPU ticks.
+Real Windows checks enumerate 7-Zip/CRC and background New/Git, create and inspect ASCII/Persian ZIPs, verify live
+watch appearance without F5, check Shift on an unselected item in each view, and open/dismiss the real 7-Zip dialog
+while using a new Dio menu. Send to compressed-folder creation runs when that target is installed. No default-desktop
+input is sent. Results and any failure reason are written to results.json. These scripts require installed 7-Zip.
+Action/sidebar/crash checks select changed rows by label instead of relying on their old positions.
+
 `queue_check.py typecheck` builds the candidate in MinSizeRel, including the
 800 KB post-build limit. `changed-safe` builds and runs `input_smoke.py`,
 `search_smoke.py` and `actions_smoke.py`;

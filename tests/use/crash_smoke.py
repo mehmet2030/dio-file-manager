@@ -48,12 +48,10 @@ def sibling_menus(folder):
     a = base.App('star-unstar', folder)
     try:
         a.rclick(*a.cell_xy(1))
-        for _ in range(3): a.key(38)
-        a.key(13); sidebar(a,'starred')
+        a.menu_choose('Star'); sidebar(a,'starred')
         assert a.snap()['names'] == ['note-0.txt']
         a.rclick(*a.cell_xy(0))
-        for _ in range(3): a.key(38)
-        a.key(13)
+        a.menu_choose('Unstar')
         a.until('Unstar did not remove the item', lambda: a.snap()['count'] == 0)
     finally: a.close()
     fresh = WORK/'fresh-files'; fresh.mkdir(exist_ok=True)

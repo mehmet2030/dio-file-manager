@@ -1,4 +1,5 @@
 #define _CRT_SECURE_NO_WARNINGS
+#undef NDEBUG
 #include "shellmenu.h"
 #include <assert.h>
 #include <stdio.h>
@@ -48,6 +49,9 @@ static void protocol(void) {
     f.bytes--; assert(!shellmenu_frame_valid(&f,true)); f.bytes = SM_FRAME_MAX+1; assert(!shellmenu_frame_valid(&f,true));
     f.bytes = sizeof f; f.op = SM_INVOKE; f.count = 0; assert(shellmenu_frame_valid(&f,false));
     f.helper = 0; assert(!shellmenu_frame_valid(&f,false)); f.helper = 1; f.op = 99; assert(!shellmenu_frame_valid(&f,false));
+    struct { sm_frame f; wchar_t path[12]; } q={{SM_MAGIC,sizeof(sm_frame)+12*sizeof(wchar_t),SM_QUERY,1,1,0,0,0,0,0},L"C:\\Windows\0"};
+    assert(shellmenu_query_valid(&q.f));q.path[11]=L'x';assert(!shellmenu_query_valid(&q.f));
+    q.path[11]=0;q.f.count=1;assert(!shellmenu_query_valid(&q.f));q.f.count=0;q.path[0]=0;assert(!shellmenu_query_valid(&q.f));
     unsigned char rgba[] = {16,32,64,128, 0,0,0,0}; shellmenu_pixels(rgba,2); assert(rgba[0] == 127 && rgba[1] == 63 && rgba[2] == 31 && rgba[3] == 128);
     unsigned char opaque[] = {5,6,7,0}; shellmenu_pixels(opaque,1); assert(opaque[0] == 7 && opaque[3] == 255);
     puts("PASS bounded binary frames and straight-alpha pixels");
@@ -65,6 +69,62 @@ static void isolation(const char *mode, bool fail) {
     free(r); shellmenu_close(); shellmenu_shutdown();
     printf("PASS helper %s isolation\n",mode);
 }
+static void invoke_async(void) {
+    uint32_t id=shellmenu_open(NULL,"C:\\Windows",NULL,0,0,(POINT){0,0}); sm_result *r=answer(); assert(!r->failed); free(r);
+    shellmenu_invoke(id,103); shellmenu_shutdown();
+}
+static bool logged(const char *path, const char *needle) {
+    FILE *f=fopen(path,"rb"); char text[1024]={0};
+    if(f) { fread(text,1,sizeof text-1,f); fclose(f); }
+    return strstr(text,needle)!=NULL;
+}
+static void parent_exit(const char *log) {
+    wchar_t exe[32768],cmd[33000]; STARTUPINFOW si={0}; PROCESS_INFORMATION pi={0}; si.cb=sizeof si;
+    assert(GetModuleFileNameW(NULL,exe,32768)); swprintf(cmd,33000,L"\"%s\" --lifetime-parent",exe);
+    _putenv_s("DFM_TEST_SHELL_LOG",log); _putenv_s("DFM_TEST_SHELL_MENU","lifetime"); _putenv_s("DFM_TEST_SHELL_ASYNC_MS","1500");
+    assert(CreateProcessW(exe,cmd,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi));
+    assert(WaitForSingleObject(pi.hProcess,5000)==WAIT_OBJECT_0); CloseHandle(pi.hProcess);CloseHandle(pi.hThread);
+    assert(!logged(log,"finished"));
+    ULONGLONG until=GetTickCount64()+5000;
+    while(!logged(log,"finished") && GetTickCount64()<until)Sleep(10);
+    assert(logged(log,"finished")); puts("PASS async action survives actual parent process exit");
+}
+static void idle_lifetime(const char *kind) {
+    SECURITY_ATTRIBUTES sa={sizeof sa,NULL,TRUE}; HANDLE in=NULL,writer=NULL,reader=NULL,out=NULL;
+    assert(CreatePipe(&in,&writer,&sa,0) && CreatePipe(&reader,&out,&sa,0));
+    SetHandleInformation(writer,HANDLE_FLAG_INHERIT,0);SetHandleInformation(reader,HANDLE_FLAG_INHERIT,0);
+    wchar_t exe[32768],cmd[33000]; STARTUPINFOW si={0};PROCESS_INFORMATION pi={0};si.cb=sizeof si;
+    assert(GetModuleFileNameW(NULL,exe,32768));
+    swprintf(cmd,33000,L"\"%s\" --shell-menu %llu %llu 1 1",exe,(unsigned long long)(ULONG_PTR)in,(unsigned long long)(ULONG_PTR)out);
+    _putenv_s("DFM_TEST_SHELL_ASYNC_MS","33000");
+    _putenv_s("DFM_TEST_SHELL_REF",kind);
+    assert(CreateProcessW(exe,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi));CloseHandle(in);CloseHandle(out);CloseHandle(pi.hThread);
+    struct { sm_frame f; wchar_t path[12]; } q={{SM_MAGIC,sizeof(sm_frame)+12*sizeof(wchar_t),SM_QUERY,1,1,0,0,0,0,0},L"C:\\Windows\0"};
+    DWORD done;assert(WriteFile(writer,&q,q.f.bytes,&done,NULL));
+    sm_frame reply;assert(ReadFile(reader,&reply,sizeof reply,&done,NULL) && done==sizeof reply && shellmenu_frame_valid(&reply,true));
+    char *payload=malloc(reply.bytes-sizeof reply);assert(payload);DWORD remain=reply.bytes-(DWORD)sizeof reply;
+    while(remain) { assert(ReadFile(reader,payload,remain,&done,NULL) && done);remain-=done; }free(payload);
+    sm_frame invoke={SM_MAGIC,sizeof(sm_frame),SM_INVOKE,1,1,103,0,0,0,0};assert(WriteFile(writer,&invoke,sizeof invoke,&done,NULL));
+    assert(WaitForSingleObject(pi.hProcess,31000)==WAIT_TIMEOUT);
+    assert(WaitForSingleObject(pi.hProcess,6000)==WAIT_OBJECT_0);
+    DWORD code;assert(GetExitCodeProcess(pi.hProcess,&code) && code==0);
+    CloseHandle(writer);CloseHandle(reader);CloseHandle(pi.hProcess);_putenv_s("DFM_TEST_SHELL_ASYNC_MS","");
+    _putenv_s("DFM_TEST_SHELL_REF","");
+    printf("PASS %s reference survives real 30-second idle timeout; helper exits after release\n",kind);
+}
+static void lost_ack(const char *log) {
+    _putenv_s("DFM_TEST_SHELL_LOG",log);_putenv_s("DFM_TEST_SHELL_MENU","lost-ack");invoke_async();Sleep(300);
+    assert(logged(log,"invoke"));
+    FILE *f=fopen(log,"rb");assert(f);char text[128]={0};fread(text,1,sizeof text-1,f);fclose(f);
+    assert(!strcmp(text,"invoke\n"));puts("PASS lost ACK action runs exactly once and shutdown drains INVOKE");
+}
+static void inflight_shutdown(const char *log) {
+    _putenv_s("DFM_TEST_SHELL_LOG",log);_putenv_s("DFM_TEST_SHELL_MENU","slow-expand");
+    uint32_t id=shellmenu_open(NULL,"C:\\Windows",NULL,0,0,(POINT){0,0});sm_result *r=answer();assert(!r->failed);free(r);
+    shellmenu_expand(id,1);Sleep(50);shellmenu_invoke(id,103);shellmenu_shutdown();
+    ULONGLONG until=GetTickCount64()+4000;while(!logged(log,"invoke") && GetTickCount64()<until)Sleep(10);
+    assert(logged(log,"invoke"));puts("PASS shutdown during outstanding EXPAND preserves queued INVOKE");
+}
 static void lifetime(void) {
     char tmp[MAX_PATH], log[MAX_PATH];
     assert(GetTempPathA(MAX_PATH,tmp)); snprintf(log,sizeof log,"%sshellmenu-lifetime-%lu.txt",tmp,GetCurrentProcessId());
@@ -78,10 +138,21 @@ static void lifetime(void) {
     } while(!finished && GetTickCount64()<until);
     assert(finished); puts("PASS detached async invocation keeps both shell references across parent pipe EOF");
 }
-int main(void) {
+int main(int argc, char **argv) {
     int rc; if(shellmenu_helper_main(&rc)) return rc;
     SetErrorMode(SEM_NOGPFAULTERRORBOX); _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
-    cleaning(); filtering(); protocol(); shellmenu_test_mode(true);
+    shellmenu_test_mode(true);
+    if(argc==2 && !strcmp(argv[1],"--lifetime-parent")) { invoke_async();ExitProcess(0); }
+    cleaning(); filtering(); protocol();
+    char appdata[MAX_PATH], crash[MAX_PATH];assert(GetTempPathA(MAX_PATH,appdata));
+    snprintf(crash,sizeof crash,"%sno-crash-%lu",appdata,GetCurrentProcessId());assert(CreateDirectoryA(crash,NULL));_putenv_s("APPDATA",crash);
+    strncat(crash,"\\dio-file-manager\\last-crash.txt",sizeof crash-strlen(crash)-1);
     isolation("fixture",false); isolation("crash",true); isolation("hang",true); lifetime();
+    char tmp[MAX_PATH],log[MAX_PATH];assert(GetTempPathA(MAX_PATH,tmp));
+    snprintf(log,sizeof log,"%sparent-exit-%lu.txt",tmp,GetCurrentProcessId());parent_exit(log);
+    snprintf(log,sizeof log,"%slost-ack-%lu.txt",tmp,GetCurrentProcessId());lost_ack(log);
+    snprintf(log,sizeof log,"%sinflight-%lu.txt",tmp,GetCurrentProcessId());inflight_shutdown(log);
+    _putenv_s("DFM_TEST_SHELL_MENU","lifetime");idle_lifetime("thread");idle_lifetime("process");
+    assert(GetFileAttributesA(crash)==INVALID_FILE_ATTRIBUTES);puts("PASS helper crash leaves no last-crash.txt");
     puts("PASS shell menu console checks"); return 0;
 }

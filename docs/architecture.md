@@ -65,6 +65,31 @@ sources, inflates only the existing Lucide asset, loads it with copy=true and fr
 
 ## Menu dispatch and crash diagnostics
 
+`shellmenu.c` dispatches `--shell-menu` before updater leases, crash handlers or GUI startup. The UI queues
+UTF-16 path snapshots to one sleeping client worker. It lazily starts a disposable STA process with an inherited
+pipe-handle allowlist, CREATE_NO_WINDOW and System32 working directory. Both request queues have a 16-frame cap;
+frames are limited to 1 MiB, 128 rows/paths, 512 submenu tokens and 32x32 icon pixels. The helper validates every
+terminated path before calling shell APIs; the client validates result strings, IDs, icon dimensions and frame lengths.
+Replies must match helper, session and submenu token; closed or navigated sessions are discarded.
+
+Item selections use IShellFolder::GetUIObjectOf; folder backgrounds use CreateViewObject. IContextMenu3/2 receives
+WM_INITMENUPOPUP only for requested children, with a bounded 120 ms STA pump and one immediate retry if empty.
+The view permits one later empty/placeholder refresh. Root canonical leaf verbs remove commands Dio already owns;
+equal-caption GUID/empty-verb pairs are deduplicated conservatively. Owner-drawn items without a caption are omitted.
+GDI PARGB icons are converted once to straight RGBA for CUI; the UI owns and destroys the menu textures.
+
+Enumeration times out after three seconds and may terminate its disposable process. INVOKE detaches before writing,
+never reads or retries an acknowledgement, and preserves original command offsets, modifiers and the screen point.
+There is no kill-on-close job. The hidden ordinary top-level owner pumps its STA until no external thread/process
+shell references or owned dialogs remain, including dialogs created on other threads. Registration references are
+kept in an explicit baseline; EOF and the 30-second idle timer may exit only after those external owners release.
+Shutdown drains already queued actions before closing pipes. A subsequent menu uses a fresh helper after invocation.
+
+`ui_ctxmenu.c` adapts Halo rows for AI and shell menus, reusing one popup and scroll state per depth (five children).
+Row IDs hash menu/shell session, depth, row index and original command, never captions. Keyboard input belongs to
+the deepest open popup. A new overlapping child ignores a stationary parent pointer until it moves. Geometry,
+clipped row rectangles, labels and IDs are included in test-state snapshots. Shell fixtures require --test-state.
+
 `ui_actions.c` records a `ctx_act` while building context menus and dispatches it after `ctxmenu_end`.
 `ui_views.c` receives the latched item/background status for Trash. Sidebar, path submenu and Main Menu
 commands similarly run after closing their menu scopes; updater dialog scopes always close before returning.

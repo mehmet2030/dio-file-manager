@@ -305,14 +305,28 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   this app and Explorer both ways.
 - Delete moves to the Recycle Bin and shows a toast "“name” moved to Trash" with Undo.
   Shift+Delete deletes for ever after a confirm dialog.
-- Right click on an item: Open, Open With…, Cut, Copy, Rename, Move to Trash, Star, Copy Path,
-  Properties. On the background: New Folder, Paste, Select All, Open in Terminal, Properties.
+- Right click on an item: Open, Open With…, Cut, Copy, Rename, AI, Move to Trash, Star, Copy Path,
+  More Options, Properties. Folders also offer Add to Sidebar. On the background: New Folder, Paste,
+  Select All, Open in Terminal, More Options, Properties. More Options opens the installed Windows
+  shell extensions, including 7-Zip, Send to, and (on a folder background) New. Standard commands
+  already provided by Dio are removed only from root leaf entries; submenu contents retain their original commands.
+  More Options is available in real folders and on one real item in Recent, Starred or search, and hidden in Trash,
+  Just Made and Other Locations. Shift + right click opens these extensions directly with extended commands,
+  selecting an unselected item first in Grid, List, Details and Tree.
+  AI and shell extensions share Halo cascading menus, with a 120 ms hover dwell and 250 ms diagonal grace.
+  Arrows skip disabled rows; Right or Enter opens a submenu, Left or Esc returns one level.
+  Menus scroll vertically, ellipsize long shaped Persian labels, flip at the window edge and retain a reachable
+  parent edge at 360x280. At most five child levels open; further submenu containers remain disabled.
+  Checked, radio, default and disabled states and shell icons follow the theme. A pending request shows Loading…;
+  an empty or failed request leaves a quiet disabled status row. An initially empty dynamic child retries once.
+  Extension enumeration never blocks the window. An invoked extension can continue after Dio closes;
+  another right click remains available while its dialog is open. ZIP results arrive through the live folder watch.
   A Windows shortcut (.lnk) that is the only item selected also has Open File Location, right after Open With…
   (also in search results, Recent and Starred): it opens the folder that holds what the shortcut points to, in the
   same window as one history step, with that item selected and scrolled into view (a folder target opens its parent
   with the folder selected; a drive or share root opens itself). The shortcut file is only read, never resolved or
   rewritten, and both the read and the check that the target exists run on worker threads, so an offline network
-  target costs the window at most about 100 ms. A target that is gone or unreachable shows the toast "Can't find the
+  target never makes the window wait for the lookup. A target that is gone or unreachable shows the toast "Can't find the
   item this shortcut points to." and nothing else. An answer that arrives after the window left that listing (also away and back) or changed the search is dropped, and the selection waits for the listing it was made for only. A shortcut with no file path (a Store app, a Control Panel item)
   does not show the item.
   The menu opens at the pointer with its own width (as narrow in the list view and in an empty
