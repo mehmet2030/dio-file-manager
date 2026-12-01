@@ -70,15 +70,13 @@ def close_native(a, h):
     a.until('Native window did not close', lambda: not U.IsWindow(h))
 
 
-def menu(a, row, item=True):
+def menu(a, label, item=True):
     if item:
         a.rclick(*a.cell_xy(0))
     else:
         a.rclick(700, 420)
     assert a.snap()['ctx'], 'Context menu did not open'
-    for _ in range(row):
-        a.key(40)
-    a.key(13)
+    a.menu_choose(label)
 
 
 def click_rect(a, index):
@@ -298,14 +296,14 @@ def inside():
             CURRENT.write_text('', encoding='utf-8')   # any stand-in still starting leaves at once
         print(json.dumps(results[-1]), flush=True)
 
-    def launch(a, kind, row, item, answer=None):
+    def launch(a, kind, label, item, answer=None):
         """`answer`: (label, limit) the window must answer within `limit` seconds the whole time the menu item runs."""
         marker = WORK/(kind+'-launch.json')
         marker.unlink(missing_ok=True)
         probe = Probe(a.hwnd) if answer else None
         if probe: probe.__enter__()
         try:
-            menu(a, row, item)
+            menu(a, label, item)
             h, title, cls = native_window(a, lambda r: r[1].startswith('DFM shell stand-in '+kind))
         finally:
             if probe:
@@ -339,21 +337,20 @@ def inside():
         return probe.longest + .15
 
     def quiet(a):
-        launch(a, 'terminal', 4, False, ('2-terminal', control(a, '2-terminal')))
+        launch(a, 'terminal', 'Open in Terminal', False, ('2-terminal', control(a, '2-terminal')))
 
     def slow_loaded(a):
         """A slow process start (1.5 s, as on a busy computer) on one busy process per core: the window must still
         answer at once, because the app never starts the terminal on its window's thread."""
         busy = burners(os.cpu_count() or 4)
         try:
-            launch(a, 'terminal', 4, False, ('2b-terminal-slow-loaded', control(a, '2b-terminal-slow-loaded')))
+            launch(a, 'terminal', 'Open in Terminal', False, ('2b-terminal-slow-loaded', control(a, '2b-terminal-slow-loaded')))
         finally:
             for p in busy: p.kill()
             for p in busy: p.wait()
 
     def terminal_fails(a):
-        """The menu is walked with the Down key, which skips a disabled Paste: files on the clipboard (the user's own
-        copy) enable Paste and moved the choice to New Folder. So the check runs with the clipboard emptied."""
+        """Use a private empty clipboard and restore the user's copy after the failure check."""
         from clipboard_guard import open_clipboard, U as clip
         with preserved_clipboard(None):
             open_clipboard(None)
@@ -381,9 +378,7 @@ def inside():
         a.rclick(180, 150)
         with Probe(a.hwnd) as probe:
             assert a.snap()['ctx'], 'Context menu did not open'
-            for _ in range(4):
-                a.key(40)
-            a.key(13)
+            a.menu_choose('Open in Terminal')
         assert probe.longest < .25, f'The window did not answer for {probe.longest*1000:.0f} ms'
         time.sleep(3.5)   # idle: the worker fails after 2 s, and nothing else wakes the window
         after = pink('2c-terminal-fails-toast')
@@ -666,7 +661,7 @@ def inside():
         finally:
             os.environ.pop('DFM_TEST_COPY_DELAY_MS', None)
 
-    check('1-open-with', lambda a: launch(a, 'open-with', 2, True))
+    check('1-open-with', lambda a: launch(a, 'open-with', 'Open With...', True))
     check('2-terminal', quiet)
     os.environ['DFM_TEST_TERMINAL_DELAY_MS'] = '1500'   # the app reads it at its start
     try:
