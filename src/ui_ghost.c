@@ -140,6 +140,7 @@ static void make_unique(const char *dir, const char *old_name, char *name, size_
 /* ---- starting a run ---- */
 
 static bool start_run(const char *dir, const char *const *names, int n, bool single) {
+    ui_crash_note(CR_AGENT, 1, (uint16_t)(n > 65535 ? 65535 : n));
     char *prompt = malloc(200000);
     if (!prompt) return false;
     agent_build_prompt(dir, names, n, prompt, 200000);
@@ -203,6 +204,7 @@ static bool one_selected(char *name, size_t cap, bool *dir) {   /* name: 800 byt
 }
 
 void ui_ghost_why(void) {
+    ui_crash_note(CR_AGENT, 2, 0);
     char nm[800];
     bool dir;
     int a, m;
@@ -253,6 +255,7 @@ static void why_take(int st, const char *text) {
 /* ---- F2 ---- */
 
 void ui_ghost_f2(const char *path, const char *name) {
+    ui_crash_note(CR_AGENT, 3, 0);
     int a;
     G.f2_ready = false; G.f2_sug[0] = 0;
     snprintf(G.f2_path, sizeof G.f2_path, "%s", path);

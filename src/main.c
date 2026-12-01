@@ -58,6 +58,7 @@ static void nav_press(int dir) {
 
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
+    if (m == WM_SIZE && A.ui) ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
     if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DFM_SIZES || m == WM_DFM_WATCH) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
@@ -280,6 +281,7 @@ static void load_entry(const char *entry) {
         A.loc = LOC_FOLDER;
         snprintf(A.path, sizeof A.path, "%s", entry);
     }
+    ui_crash_note(CR_NAV, 0, 0);
     if (A.loc == LOC_FRESH) {
         A.sort_key = FS_SORT_MODIFIED;
         A.sort_desc = true;

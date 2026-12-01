@@ -195,12 +195,14 @@ static bool offset(const char *s) {
     return false;
 }
 bool crash_validate(crash_report *r, size_t n) {
-    if (!n || n > 8192 || r->text[n-1] != '\n' || strncmp(r->text, "format=dfm-crash-1\n", 19)) return false;
+    if (!n || n > 8192 || r->text[n-1] != '\n' ||
+        (strncmp(r->text, "format=dfm-crash-1\n", sizeof "format=dfm-crash-1\n" - 1) &&
+         strncmp(r->text, "format=dfm-crash-1\r\n", sizeof "format=dfm-crash-1\r\n" - 1))) return false;
     r->text[n] = 0; unsigned seen = 0, crumbs = 0;
     static const char *keys[] = {"format","version","arch","os","mode","image_size","timestamp","pdb_guid","pdb_age","exception","exc_flags","access","fault_addr","fault_ip","thread","uptime_ms","state","breadcrumbs","frames","crumb"};
     for (size_t pos = 0; pos < n;) {
         char line[512]; size_t k = 0;
-        while (pos < n && r->text[pos] != '\n') { unsigned char c = r->text[pos++]; if (c < 32 || c > 126 || k+1 >= sizeof line) return false; line[k++] = (char)c; }
+        while (pos < n && r->text[pos] != '\n') { unsigned char c = r->text[pos++]; if (c == '\r' && pos < n && r->text[pos] == '\n') break; if (c < 32 || c > 126 || k+1 >= sizeof line) return false; line[k++] = (char)c; }
         pos++; line[k] = 0; char *v = strchr(line, '='); if (!v) return false; *v++ = 0;
         unsigned id; for (id = 0; id < 20 && strcmp(line, keys[id]); id++); if (id == 20 || (id != 19 && (seen & (1u << id)))) return false;
         seen |= 1u << id; bool ok = false;

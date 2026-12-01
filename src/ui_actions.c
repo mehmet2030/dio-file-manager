@@ -153,6 +153,7 @@ static bool exists_path(const char *dir, const char *name) {
 /* ---- jobs ---- */
 
 static bool start_job(ops_kind kind, char **paths, size_t n, const char *dest, const char *name, const char *title) {
+    ui_crash_note(CR_JOB_START, (uint16_t)kind, (uint16_t)(n > 65535 ? 65535 : n));
     file_job *j = calloc(1, sizeof *j);
     if (!j) { toast_error(title, ERROR_NOT_ENOUGH_MEMORY, NULL); return false; }
     j->job = ops_start(kind, (const char *const *)paths, n, dest, name);
@@ -213,6 +214,7 @@ static bool same_dir(const char *a, const char *b) {
 }
 
 static void job_done(file_job *j) {
+    ui_crash_note(CR_JOB_DONE, (uint16_t)j->kind, (uint16_t)(j->st.errors != 0 || j->st.cancelled));
     unsigned errors = j->st.errors;
     DWORD code = j->st.error_code;
     char epath[FS_PATH_MAX];

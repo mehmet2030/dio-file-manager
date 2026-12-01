@@ -396,6 +396,7 @@ static DWORD session_over(int x, int y, DWORD keys, DWORD allowed) {
 
 static void perform_drop(void) {
     if (D.kind == K_NONE || D.effect == DROPEFFECT_NONE) return;
+    ui_crash_note(CR_DND, (uint16_t)D.kind, (uint16_t)D.effect);
     bool move = D.effect == DROPEFFECT_MOVE;
     size_t n = 0;
     char **p = calloc(D.src_n + 1, sizeof *p);
@@ -563,6 +564,7 @@ static IDataObject *make_drag_data(char ***paths, size_t *n) {
 }
 
 void dnd_run(void) {
+    ui_crash_note(CR_DND, 0, 0);
     D.drag_posted = false;
     if (A.loc == LOC_TRASH || A.loc == LOC_OTHER || A.loc == LOC_FRESH || !act_drop_allowed()) return;
     char **paths; size_t n;

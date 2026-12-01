@@ -111,6 +111,7 @@ float app_view_fade(void) {
 void app_set_zoomv(float v, bool animate) {
     if (v < 0) v = 0;
     if (v > Z_COUNT - 1) v = Z_COUNT - 1;
+    ui_crash_note(CR_VIEW_CFG, (uint16_t)(v * 100), (uint16_t)animate);
     if (animate && app_animations()) {
         if (fabsf(v - A.zv) < 0.0005f && !glide.on) return;
         glide.on = true; glide.from = A.zv; glide.to = v; glide.t0 = cui_time(A.ui);

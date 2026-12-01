@@ -47,6 +47,10 @@ int wmain(int argc, wchar_t **argv) {
     crash_test_lock(true); crash_format(&ep,other.text,sizeof other.text); crash_test_lock(false);
     assert(strstr(other.text,"breadcrumbs=unavailable\n") && crash_validate(&other,strlen(other.text)));
     char saved[4096]; strcpy_s(saved,sizeof saved,report.text);
+    size_t crlf = 0;
+    for (size_t i = 0; saved[i]; i++) { if (saved[i] == '\n') other.text[crlf++] = '\r'; other.text[crlf++] = saved[i]; }
+    assert(crash_validate(&other, crlf));
+    other.text[20] = '\r'; assert(!crash_validate(&other, crlf));
     const char *bad[]={"format=dfm-crash-1\nprivate=C:\\secret\n","format=dfm-crash-1\nversion=Omid\n","format=dfm-crash-1\n\x01\n"};
     for (int i=0;i<3;i++) { strcpy_s(report.text,sizeof report.text,bad[i]); assert(!crash_validate(&report,strlen(report.text))); }
     assert(!crash_validate(&report,0) && !crash_validate(&report,8193));

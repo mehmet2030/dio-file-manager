@@ -49,6 +49,8 @@ void ui_update_footer(void) {
 }
 void ui_update_frame(void) {
     cui_ctx *ui = A.ui; update_get(&S);
+    static int last_state = -1;
+    if ((int)S.state != last_state) { last_state = (int)S.state; ui_crash_note(CR_UPDATE, (uint16_t)S.state, 0); }
     if (!ui_crash_notice() && S.attention && S.state == UP_AVAILABLE && strcmp(offered, S.release.tag)) {
         strcpy_s(offered, sizeof offered, S.release.tag);
         if (S.notice) {
