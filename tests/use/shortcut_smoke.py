@@ -117,12 +117,6 @@ def close_menu(a):
     a.until('Esc did not close the menu', lambda: not a.snap()['ctx'])
 
 
-def choose(a, row):
-    for _ in range(row + 1):   # the first Down lands on the first row
-        a.key(40)
-    a.key(13)
-
-
 def inside():
     results = []
     prepare()
@@ -153,7 +147,7 @@ def inside():
         start = a.snap()['path']
         s = open_menu(a, link, picture and picture + '-menu')
         assert s['lnk']['item'] == 1, 'No Open File Location for ' + link
-        choose(a, 2)
+        a.menu_choose('Open File Location')
         a.until('Did not open the target folder', lambda: a.snap()['path'].lower() == str(folder).lower() and a.snap()['state'] != 0, 15)
         a.until('Target not selected', lambda: a.snap()['selection'] == [leaf], 10)
         s = a.snap(picture)
@@ -174,11 +168,11 @@ def inside():
 
     def sibling_target(a):
         a.snap('lnk-sibling-before')
-        open_menu(a, 'to-sibling.lnk'); choose(a, 2)
+        open_menu(a, 'to-sibling.lnk'); a.menu_choose('Open File Location')
         a.until('Sibling target not selected', lambda: a.snap()['selection'] == ['plain.txt'], 10)
 
     def drive_root(a):
-        open_menu(a, 'to-root.lnk'); choose(a, 2)
+        open_menu(a, 'to-root.lnk'); a.menu_choose('Open File Location')
         a.until('Drive root did not open', lambda: a.snap()['path'].upper().rstrip('\\') == 'C:' and a.snap()['state'] != 0, 15)
 
     def start_menu(a):
@@ -192,14 +186,14 @@ def inside():
         a.path(START)
         s = open_menu(a, 'Google Chrome.lnk', 'lnk-real-start-menu')
         assert s['lnk']['item'] == 1
-        choose(a, 2)
+        a.menu_choose('Open File Location')
         a.until('Chrome folder did not open', lambda: a.snap()['path'].lower().endswith(r'chrome\application') and a.snap()['state'] != 0, 15)
         a.until('chrome.exe not selected', lambda: a.snap()['selection'] == ['chrome.exe'], 10)
 
     def gone_target(a):
         open_menu(a, 'to-gone.lnk')
         assert a.snap()['lnk']['item'] == 1
-        choose(a, 2)
+        a.menu_choose('Open File Location')
         a.until('No answer for a deleted target', lambda: a.snap()['lnk']['last'] == 'missing', 10)
         time.sleep(.3)
         s = a.snap('lnk-gone-toast')
@@ -232,7 +226,7 @@ def inside():
         s = open_menu(a, 'to-offline.lnk', 'lnk-offline-menu')
         menu_ms = (time.monotonic() - t0) * 1000
         assert s['lnk']['item'] == 1, 'The offline shortcut has a file path'
-        choose(a, 2)
+        a.menu_choose('Open File Location')
         worst, t0 = 0, time.monotonic()
         while a.snap()['lnk']['last'] == '' and time.monotonic() - t0 < OFFLINE_WAIT:
             t1 = time.monotonic()
@@ -252,7 +246,7 @@ def inside():
         a.until('Search did not show the shortcut', lambda: a.snap()['searching'] and a.snap()['count'] == 1, 8)
         s = open_menu(a, 'to-file.lnk', 'lnk-search')
         assert s['lnk']['item'] == 1
-        choose(a, 2)
+        a.menu_choose('Open File Location')
         a.until('Search result did not open the target', lambda: a.snap()['path'].lower() == str(FAR).lower() and not a.snap()['searching'] and a.snap()['selection'] == ['f099.txt'], 15)
 
     def small_window(a):
@@ -261,7 +255,7 @@ def inside():
         time.sleep(.5)
         s = open_menu(a, 'to-file.lnk', 'lnk-small')
         assert s['lnk']['item'] == 1
-        choose(a, 2)
+        a.menu_choose('Open File Location')
         a.until('Small window did not open the target', lambda: a.snap()['selection'] == ['f099.txt'], 15)
         s = a.snap('lnk-small-after')
         idx = names(a).index('f099.txt')
@@ -270,7 +264,7 @@ def inside():
     def list_view(a):
         s = open_menu(a, 'to-file.lnk')
         assert s['lnk']['item'] == 1
-        choose(a, 2)
+        a.menu_choose('Open File Location')
         a.until('List view did not open the target', lambda: a.snap()['selection'] == ['f099.txt'], 15)
 
     def far_target(link, leaf, scroll_first):
@@ -292,7 +286,7 @@ def inside():
             else:
                 s = open_menu(a, link)
             assert s['lnk']['item'] == 1
-            choose(a, 2)
+            a.menu_choose('Open File Location')
             a.until('Far target not selected', lambda: a.snap()['path'].lower() == str(DEEP).lower() and a.snap()['selection'] == [leaf], 15)
             idx = names(a).index(leaf)
             def in_view():
