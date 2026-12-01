@@ -85,12 +85,15 @@ There is no kill-on-close job. The hidden ordinary top-level owner pumps its STA
 shell references or owned dialogs remain, including dialogs created on other threads. Registration references are
 kept in an explicit baseline; EOF and the 30-second idle timer may exit only after those external owners release.
 Shutdown drains already queued actions before closing pipes. A subsequent menu uses a fresh helper after invocation.
+Unstarted expansions are coalesced to the latest hover and discarded before Invoke or Close, retaining action order.
 
 `ui_ctxmenu.c` adapts Halo rows for AI and shell menus, reusing one popup and scroll state per depth (five children).
 Row IDs hash menu/shell session, depth, row index and original command, never captions. Keyboard input belongs to
 the deepest open popup. A new overlapping child ignores a stationary parent pointer until it moves. Geometry,
 clipped row rectangles, labels and IDs are included in test-state snapshots. Shell fixtures require --test-state.
 Shell row painting shares an icon gutter within each result only when that result contains an icon.
+Children inherit the parent's cascade direction until an edge forces a flip. Leaf hover schedules its own dwell/grace
+wakeup, so a stationary pointer closes the child. Named disabled shell commands retain their labels.
 The helper's hidden Windows IME window does not count as an extension dialog when deciding when to exit.
 
 `ui_actions.c` records a `ctx_act` while building context menus and dispatches it after `ctxmenu_end`.

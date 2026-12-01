@@ -52,6 +52,10 @@ static void protocol(void) {
     struct { sm_frame f; wchar_t path[12]; } q={{SM_MAGIC,sizeof(sm_frame)+12*sizeof(wchar_t),SM_QUERY,1,1,0,0,0,0,0},L"C:\\Windows\0"};
     assert(shellmenu_query_valid(&q.f));q.path[11]=L'x';assert(!shellmenu_query_valid(&q.f));
     q.path[11]=0;q.f.count=1;assert(!shellmenu_query_valid(&q.f));q.f.count=0;q.path[0]=0;assert(!shellmenu_query_valid(&q.f));
+    struct { sm_frame f; wchar_t paths[13]; } item={{SM_MAGIC,sizeof(sm_frame)+13*sizeof(wchar_t),SM_QUERY,1,1,0,1,0,0,0},L"\0C:\\Windows\0"};
+    assert(shellmenu_query_valid(&item.f));
+    item.paths[1]=0;assert(!shellmenu_query_valid(&item.f));
+    puts("PASS virtual-folder single item accepts empty folder, rejects empty item/background");
     unsigned char rgba[] = {16,32,64,128, 0,0,0,0}; shellmenu_pixels(rgba,2); assert(rgba[0] == 127 && rgba[1] == 63 && rgba[2] == 31 && rgba[3] == 128);
     unsigned char opaque[] = {5,6,7,0}; shellmenu_pixels(opaque,1); assert(opaque[0] == 7 && opaque[3] == 255);
     puts("PASS bounded binary frames and straight-alpha pixels");
@@ -77,6 +81,24 @@ static bool logged(const char *path, const char *needle) {
     FILE *f=fopen(path,"rb"); char text[1024]={0};
     if(f) { fread(text,1,sizeof text-1,f); fclose(f); }
     return strstr(text,needle)!=NULL;
+}
+static void await_log(const char *path, const char *needle) {
+    ULONGLONG until=GetTickCount64()+4000;
+    while(!logged(path,needle) && GetTickCount64()<until)Sleep(5);
+    assert(logged(path,needle));
+}
+static void expand_burst(const char *log) {
+    _putenv_s("DFM_TEST_SHELL_LOG",log);_putenv_s("DFM_TEST_SHELL_MENU","slow-expand");
+    uint32_t id=shellmenu_open(NULL,"C:\\Windows",NULL,0,0,(POINT){0,0});sm_result *r=answer();assert(!r->failed);free(r);
+    shellmenu_expand(id,1);await_log(log,"expand");
+    for(unsigned i=0;i<64;i++)shellmenu_expand(id,2);
+    shellmenu_expand(id,3);
+    r=answer();assert(!r->failed && r->token==1);free(r);
+    r=answer();assert(!r->failed && r->token==3);free(r);
+    /* CLOSE must also discard unstarted expansions, preserving the session's query. */
+    for(unsigned i=0;i<64;i++)shellmenu_expand(id,2);
+    shellmenu_close();shellmenu_shutdown();await_log(log,"close");
+    puts("PASS 64-hover bursts retain latest EXPAND and deliver CLOSE");
 }
 static void parent_exit(const char *log) {
     wchar_t exe[32768],cmd[33000]; STARTUPINFOW si={0}; PROCESS_INFORMATION pi={0}; si.cb=sizeof si;
@@ -121,9 +143,11 @@ static void lost_ack(const char *log) {
 static void inflight_shutdown(const char *log) {
     _putenv_s("DFM_TEST_SHELL_LOG",log);_putenv_s("DFM_TEST_SHELL_MENU","slow-expand");
     uint32_t id=shellmenu_open(NULL,"C:\\Windows",NULL,0,0,(POINT){0,0});sm_result *r=answer();assert(!r->failed);free(r);
-    shellmenu_expand(id,1);Sleep(50);shellmenu_invoke(id,103);shellmenu_shutdown();
+    shellmenu_expand(id,1);await_log(log,"expand");
+    for(unsigned i=0;i<64;i++)shellmenu_expand(id,2);
+    shellmenu_invoke(id,103);shellmenu_shutdown();
     ULONGLONG until=GetTickCount64()+4000;while(!logged(log,"invoke") && GetTickCount64()<until)Sleep(10);
-    assert(logged(log,"invoke"));puts("PASS shutdown during outstanding EXPAND preserves queued INVOKE");
+    assert(logged(log,"invoke"));puts("PASS 64-hover burst during outstanding EXPAND preserves INVOKE at shutdown");
 }
 static void lifetime(void) {
     char tmp[MAX_PATH], log[MAX_PATH];
@@ -152,6 +176,7 @@ int main(int argc, char **argv) {
     snprintf(log,sizeof log,"%sparent-exit-%lu.txt",tmp,GetCurrentProcessId());parent_exit(log);
     snprintf(log,sizeof log,"%slost-ack-%lu.txt",tmp,GetCurrentProcessId());lost_ack(log);
     snprintf(log,sizeof log,"%sinflight-%lu.txt",tmp,GetCurrentProcessId());inflight_shutdown(log);
+    snprintf(log,sizeof log,"%sexpand-burst-%lu.txt",tmp,GetCurrentProcessId());expand_burst(log);
     _putenv_s("DFM_TEST_SHELL_MENU","lifetime");idle_lifetime("thread");idle_lifetime("process");
     assert(GetFileAttributesA(crash)==INVALID_FILE_ATTRIBUTES);puts("PASS helper crash leaves no last-crash.txt");
     puts("PASS shell menu console checks"); return 0;

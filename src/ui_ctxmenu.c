@@ -24,7 +24,7 @@ typedef struct cascade_row {
 } cascade_row;
 typedef struct cascade_level {
     cui_id id, parent_row;
-    int parent_index, count, highlight, hovered;
+    int parent_index, count, highlight, hovered, dir;
     bool keyboard, first, pointer_ready, icons;
     double hover_since, grace;
     cui_vec2 apex, opened_mouse;
@@ -143,7 +143,13 @@ static bool cascade_item(cui_ctx *ui, const char *label, const char *shortcut, c
         if (l->hovered != index) { l->hovered = index; l->hover_since = ui->time; }
         if (!cascade_grace(ui, cascade_depth)) { l->highlight = index; l->keyboard = false; }
         if (cascade_depth < CASCADE_MAX && cascade[cascade_depth + 1].parent_index == index) { l->apex = (cui_vec2){ui->mx,ui->my}; l->grace = ui->time + .25; }
-        if (!submenu && ui->time - l->hover_since >= .12 && !cascade_grace(ui, cascade_depth)) cascade_close(ui, cascade_depth + 1);
+        if (!submenu && cascade_deepest(ui) > cascade_depth) {
+            bool grace = cascade_grace(ui, cascade_depth);
+            double delay = .12 - (ui->time - l->hover_since);
+            if (grace) delay = CUI_MAX(delay, l->grace - ui->time);
+            if (delay <= 0 && !grace) cascade_close(ui, cascade_depth + 1);
+            else cui_request_wakeup(ui, (float)CUI_MAX(.001, delay));
+        }
     }
     int node = cui__node_new(ui, r->id); cui_node *n = ui->nodes + node;
     n->w = CUI_FILL; n->h = CUI_PX(32); n->self_align = CUI_ALIGN_STRETCH;
@@ -194,9 +200,13 @@ static bool cascade_submenu(cui_ctx *ui, const char *label, const char *icon, cu
     }
     cui_popup *p = cui__popup_get(ui, cascade_id(d + 1), false);
     if (!p || !p->open || child->parent_row != row->id) return false;
-    float width = CUI_MIN(280, ui->vw - 24), x = l->rect.x + l->rect.w + 6;
-    if (x + width > ui->vw - 12) x = l->rect.x - width - 6;
-    if (x < 12) x = l->rect.x > 12.5f ? 12 : ui->vw - width - 12;
+    child->dir = l->dir;
+    float width = CUI_MIN(280, ui->vw - 24), x = l->dir > 0 ? l->rect.x + l->rect.w + 6 : l->rect.x - width - 6;
+    if (x < 12 || x + width > ui->vw - 12) {
+        child->dir = -l->dir;
+        x = child->dir > 0 ? l->rect.x + l->rect.w + 6 : l->rect.x - width - 6;
+    }
+    if (x < 12 || x + width > ui->vw - 12) x = l->rect.x > 12.5f ? 12 : ui->vw - width - 12;
     p->at_mouse = true; p->mouse = (cui_vec2){x, CUI_MAX(12, row->rect.y - 6)};
     return cascade_begin(ui, d + 1, cascade_id(d + 1));
 }
@@ -238,7 +248,7 @@ static void shell_render(unsigned slot, uint32_t token) {
     bool usable = false;
     for (unsigned i = 0; i < l->result->count; i++) {
         sm_row *r = l->result->rows + i;
-        if (!(r->flags & (SM_DISABLED | SM_SEPARATOR))) usable = true;
+        if (!(r->flags & SM_SEPARATOR) && r->label[0]) usable = true;
         if (!(r->flags & SM_SEPARATOR) && r->icon_w && r->icon_h) cascade[cascade_depth].icons = true;
     }
     if (!usable) {
@@ -549,6 +559,7 @@ bool ctxmenu_begin(cui_ctx *ui, const char *id, bool open_here) {
         memset(cascade, 0, sizeof cascade);
         for (int d = 0; d <= CASCADE_MAX; d++) cascade[d].highlight = cascade[d].hovered = -1;
         cascade[0].pointer_ready = true;
+        cascade[0].dir = 1;
         cui_scroll_state *st = cui_state(ui, cascade_scroll(0), sizeof *st); memset(st, 0, sizeof *st);
         cui__popup_set(ui, pid, true);
         cui_popup *p = cui__popup_get(ui, pid, false);

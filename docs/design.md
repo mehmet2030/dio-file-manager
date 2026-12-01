@@ -316,10 +316,11 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   AI and shell extensions share Halo cascading menus, with a 120 ms hover dwell and 250 ms diagonal grace.
   Arrows skip disabled rows; Right or Enter opens a submenu, Left or Esc returns one level.
   Menus scroll vertically, ellipsize long shaped Persian labels, flip at the window edge and retain a reachable
-  parent edge at 360x280. At most five child levels open; further submenu containers remain disabled.
+  parent edge at 360x280. Children continue in the flipped direction while there is room. A stationary leaf hover
+  closes its child after the dwell/grace delay. At most five child levels open; further submenu containers remain disabled.
   Checked, radio, default and disabled states and shell icons follow the theme. Each shell menu reserves a shared
   icon column only when one of its rows has an icon. A pending request shows Loading…; an empty or failed request
-  leaves a quiet disabled status row. An initially empty dynamic child retries once.
+  leaves a quiet disabled status row. Named disabled commands keep their labels. An initially empty dynamic child retries once.
   Extension enumeration never blocks the window. An invoked extension can continue after Dio closes;
   another right click remains available while its dialog is open. ZIP results arrive through the live folder watch.
   After the cascade closes, the window draws zero idle frames and the shell helper uses zero CPU ticks.

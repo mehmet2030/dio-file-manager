@@ -50,6 +50,7 @@ def ready_shell(a, depth):
         return len(levels)>depth and levels[depth]['rows'] and levels[depth]['rows'][0]['label'] != 'Loading…'
     a.until('Shell menu did not arrive',ready,8)
     rows=snap(a)[depth]['rows']
+    assert all(r['label'] != 'Could not load options' for r in rows),rows
     assert all(bool(r['icon_gutter'])==any(x['icon'] for x in rows) for r in rows),rows
 
 def more(a):
@@ -105,6 +106,9 @@ def real_shell(theme, size='1280x800'):
             shots.append(capture(a,f'real-{theme}-background'))
             new=next(r for r in menus['background'] if r.startswith('New'))
             highlight(a,new,1);a.key(39);ready_shell(a,2)
+            levels=snap(a)
+            root,left,new_menu=(l['rect'] for l in levels)
+            assert left[0]+left[2]<root[0] and new_menu[0]+new_menu[2]<left[0],levels
             shots.append(capture(a,f'real-{theme}-background-new'))
             for _ in range(4):a.key(27)
         return dict(shots=shots,menus=menus)
@@ -261,6 +265,65 @@ def asynchronous():
         return dict(wm_null_max_ms=probe.longest*1000,probes=probe.count)
     finally:a.close()
 
+def starred_shell():
+    import psutil
+    os.environ.pop('DFM_TEST_SHELL_MENU',None)
+    folder=WORK/'real-starred';folder.mkdir(exist_ok=True)
+    (folder/'starred.txt').write_text('shell options from a virtual folder')
+    a=App('real-starred',folder)
+    def helpers():
+        return {(p.pid,p.create_time()) for p in psutil.Process(a.proc.pid).children() if '--shell-menu' in p.cmdline()}
+    try:
+        a.rclick(*a.cell_xy(0));a.menu_choose('Star')
+        row=next(r for r in a.snap()['sbrows'] if r['key']=='starred')['r']
+        a.click(row[0]+row[2]/2,row[1]+row[3]/2);a.wait_ready()
+        assert a.snap()['path']=='' and a.snap()['names']==['starred.txt'],a.snap()
+        before=helpers();assert len(before)==1,before
+        a.rclick(*a.cell_xy(0));more(a)
+        assert any(r['label']=='7-Zip' for r in snap(a)[1]['rows'])
+        shot=capture(a,'real-starred-more')
+        a.key(27);a.key(27)
+        shift_click(a)
+        assert any(r['label']=='7-Zip' for r in snap(a)[0]['rows'])
+        assert helpers()==before,'Virtual item failed or restarted the shell helper'
+        direct=capture(a,'real-starred-shift')
+        a.key(27);a.rclick(*a.cell_xy(0));a.menu_choose('Unstar')
+        return dict(more='passed',shift='passed',helper_restarts=0,shots=[shot,direct])
+    finally:a.close()
+
+def leaf_hover():
+    os.environ['DFM_TEST_SHELL_MENU']='fixture'
+    a=App('leaf-hover',WORK/'sandbox')
+    try:
+        a.rclick(*a.cell_xy(0))
+        copy=next(r for r in snap(a)[0]['rows'] if r['label']=='Copy')['r']
+        highlight(a,'AI');a.key(39);assert len(snap(a))==2
+        time.sleep(1)
+        frames=Path(str(a.base)+'.frames');before=frames.read_text().splitlines()
+        time.sleep(.25)
+        assert frames.read_text().splitlines()==before,'Springs have not settled'
+        x,y,w,h=copy
+        a.msg(0x200,0,a.point(x+w/2,y+h/2))
+        # No snapshots, redraws, WM_NULL, keyboard or further pointer events during dwell.
+        time.sleep(.65)
+        natural=frames.read_text().splitlines()[len(before):]
+        ticks=[float(line.split()[0]) for line in natural]
+        assert len(ticks)>=2 and .10<=ticks[-1]-ticks[0]<.5,('Missing autonomous dwell frame',ticks)
+        assert len(snap(a))==1,'Stationary Copy hover left AI open'
+        return dict(stationary_close='passed',natural_frames=len(ticks),dwell_seconds=ticks[-1]-ticks[0],shot=capture(a,'leaf-hover-closed'))
+    finally:a.close()
+
+def disabled_rows():
+    os.environ['DFM_TEST_SHELL_MENU']='disabled'
+    a=App('disabled-submenu',WORK/'sandbox')
+    try:
+        shift_click(a);highlight(a,'7-Zip');a.key(39);ready_shell(a,1)
+        rows=snap(a)[1]['rows']
+        assert [r['label'] for r in rows]==['CRC SHA','Disabled','پوشه تست و یک نام فارسی خیلی طولانی برای بررسی نمایش منو','Option 5'],rows
+        assert all(r['flags']&2 for r in rows if r['label']),rows
+        return dict(named_disabled='passed',shot=capture(a,'named-disabled-submenu'))
+    finally:a.close()
+
 def reuse_and_limits():
     os.environ['DFM_TEST_SHELL_MENU']='changing'
     a=App('popup-reuse',WORK/'sandbox');labels=set();ids=set();slots=0
@@ -309,7 +372,7 @@ def run_case(name,fn):
         traceback.print_exc();RESULTS.append(dict(name=name,result='FAILED',error=str(e)));print('FAIL',name,e,flush=True)
 
 def inside():
-    selected=os.environ.get('DFM_SHELL_CASES','fixture,real,shift,dialog,async,reuse').split(',')
+    selected=os.environ.get('DFM_SHELL_CASES','fixture,real,shift,dialog,async,reuse,starred,leaf,disabled').split(',')
     for theme in ('light','dark'):
         for size in ('1280x800','360x280'):
             if 'fixture' in selected:run_case(f'fixture-{theme}-{size}',lambda t=theme,s=size:deterministic(t,s))
@@ -318,6 +381,9 @@ def inside():
     if 'dialog' in selected:run_case('real-dialog-sendto',real_dialog_sendto)
     if 'async' in selected:run_case('slow-helper-stale-responsiveness',asynchronous)
     if 'reuse' in selected:run_case('popup-reuse-depth-empty',reuse_and_limits)
+    if 'starred' in selected:run_case('real-starred-shell',starred_shell)
+    if 'leaf' in selected:run_case('stationary-leaf-hover',leaf_hover)
+    if 'disabled' in selected:run_case('named-disabled-submenu',disabled_rows)
     (WORK/'results.json').write_text(json.dumps(RESULTS,ensure_ascii=False,indent=2),encoding='utf-8')
     return int(any(r['result']!='passed' for r in RESULTS))
 

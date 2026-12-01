@@ -68,7 +68,7 @@ bool shellmenu_query_valid(const sm_frame *f) {
     for (unsigned i = 0; i <= f->count; i++) {
         const wchar_t *start = p;
         while (p < end && *p) p++;
-        if (p == end || p == start || p - start >= 32768) return false;
+        if (p == end || (p == start && (!f->count || i > 0)) || p - start >= 32768) return false;
         p++;
     }
     return p + 1 == end && !*p;
@@ -228,7 +228,8 @@ static bool enqueue(request *q) {
     client.tail = NULL;
     while (*p) {
         request *old = *p;
-        if ((old->f.op == SM_QUERY || old->f.op == SM_EXPAND) && old->f.session != client.session) {
+        if (((old->f.op == SM_QUERY || old->f.op == SM_EXPAND) && old->f.session != client.session) ||
+            (old->f.op == SM_EXPAND && (q->f.op == SM_EXPAND || q->f.op == SM_INVOKE || q->f.op == SM_CLOSE))) {
             *p = old->next; client.queued--; free(old);
         } else { client.tail = old; p = &old->next; }
     }
@@ -453,6 +454,7 @@ static void fixture_rows(sm_result *r) {
         if (i == 2) { row->flags = SM_SEPARATOR; row->label[0] = 0; }
         if (i == 3) { strcpy(row->label, "پوشه تست و یک نام فارسی خیلی طولانی برای بررسی نمایش منو"); row->flags = SM_CHECKED | SM_RADIO; }
         if (i == 4) row->flags = SM_DEFAULT;
+        if (mode && !strcmp(mode, "disabled") && r->token && !(row->flags & SM_SEPARATOR)) { row->flags = SM_DISABLED; row->submenu = 0; }
         row->icon_w = row->icon_h = 16;
         for (unsigned k = 0; k < 256; k++) { row->rgba[4*k] = i == 0 ? 50 : 8; row->rgba[4*k+1] = i == 0 ? 25 : 8; row->rgba[4*k+2] = 8; row->rgba[4*k+3] = i == 0 ? 128 : 255; }
         shellmenu_pixels(row->rgba, 256);
@@ -475,7 +477,7 @@ static DWORD WINAPI fixture_work(void *data) {
 
 static void request_run(sm_frame *f) {
     if (f->helper != helper.id) return;
-    if (f->op == SM_CLOSE) { if (f->session == helper.session) session_end(); check_exit(); return; }
+    if (f->op == SM_CLOSE) { if (f->session == helper.session) { if (helper.fixture) fixture_log("close"); session_end(); } check_exit(); return; }
     HRESULT hr = S_OK;
     if (f->op == SM_QUERY) {
         session_end(); helper.session = f->session; helper.flags = f->flags | (!f->count ? 0x100u : 0);
@@ -488,7 +490,7 @@ static void request_run(sm_frame *f) {
         if (mode && !strcmp(mode, "slow")) Sleep(750);
         if (!helper.fixture) hr = query_shell(f);
     } else if (f->session != helper.session) return;
-    if (helper.fixture && f->op == SM_EXPAND && !strcmp(getenv("DFM_TEST_SHELL_MENU"), "slow-expand")) Sleep(750);
+    if (helper.fixture && f->op == SM_EXPAND && !strcmp(getenv("DFM_TEST_SHELL_MENU"), "slow-expand")) { fixture_log("expand"); Sleep(750); }
     if (f->op == SM_INVOKE) {
         helper.invoked = true;
         if (helper.fixture) {
@@ -535,7 +537,11 @@ static void request_run(sm_frame *f) {
                 if (helper.cm3) IContextMenu3_HandleMenuMsg2(helper.cm3, WM_INITMENUPOPUP, (WPARAM)menu, MAKELPARAM(t.position, FALSE), NULL);
                 else if (helper.cm2) IContextMenu2_HandleMenuMsg(helper.cm2, WM_INITMENUPOPUP, (WPARAM)menu, MAKELPARAM(t.position, FALSE));
                 pump(120);
-                if (!GetMenuItemCount(menu)) { if (helper.cm3) IContextMenu3_HandleMenuMsg2(helper.cm3, WM_INITMENUPOPUP, (WPARAM)menu, MAKELPARAM(t.position, FALSE), NULL); pump(120); }
+                if (!GetMenuItemCount(menu)) {
+                    if (helper.cm3) IContextMenu3_HandleMenuMsg2(helper.cm3, WM_INITMENUPOPUP, (WPARAM)menu, MAKELPARAM(t.position, FALSE), NULL);
+                    else if (helper.cm2) IContextMenu2_HandleMenuMsg(helper.cm2, WM_INITMENUPOPUP, (WPARAM)menu, MAKELPARAM(t.position, FALSE));
+                    pump(120);
+                }
             }
         }
         if (SUCCEEDED(hr) && menu) r->count = enumerate(menu, r->rows);
