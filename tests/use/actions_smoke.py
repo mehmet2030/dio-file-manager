@@ -661,7 +661,7 @@ def inside():
         finally:
             os.environ.pop('DFM_TEST_COPY_DELAY_MS', None)
 
-    check('1-open-with', lambda a: launch(a, 'open-with', 'Open With...', True))
+    check('1-open-with', lambda a: launch(a, 'open-with', 'Open With…', True))
     check('2-terminal', quiet)
     os.environ['DFM_TEST_TERMINAL_DELAY_MS'] = '1500'   # the app reads it at its start
     try:

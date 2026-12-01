@@ -322,6 +322,9 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   leaves a quiet disabled status row. An initially empty dynamic child retries once.
   Extension enumeration never blocks the window. An invoked extension can continue after Dio closes;
   another right click remains available while its dialog is open. ZIP results arrive through the live folder watch.
+  After the cascade closes, the window draws zero idle frames and the shell helper uses zero CPU ticks.
+  The smoke check measures whole-process CPU below 0.5% of one core over five seconds, allowing the existing
+  background file watcher its quantized 15.625 ms tick; it runs before the separate 30-second Trash refresh.
   A Windows shortcut (.lnk) that is the only item selected also has Open File Location, right after Open With…
   (also in search results, Recent and Starred): it opens the folder that holds what the shortcut points to, in the
   same window as one history step, with that item selected and scrolled into view (a folder target opens its parent

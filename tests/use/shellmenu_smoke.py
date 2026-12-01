@@ -204,12 +204,29 @@ def deterministic(theme,size):
         # Sample after the full cascade closes, before the unrelated 30-second Trash badge refresh.
         a.msg(0x200,0,a.point(4,48));time.sleep(1)
         frames=Path(str(a.base)+'.frames'); before=len(frames.read_bytes().splitlines())
-        def cpu():
+        def cpu(handle):
             values=(W.FILETIME*4)(); K.GetProcessTimes.argtypes=[W.HANDLE]+[C.POINTER(W.FILETIME)]*4
-            assert K.GetProcessTimes(int(a.proc._handle),*[C.byref(values[i]) for i in range(4)])
+            assert K.GetProcessTimes(handle,*[C.byref(values[i]) for i in range(4)])
             return sum((values[i].dwHighDateTime<<32)+values[i].dwLowDateTime for i in (2,3))
-        c0=cpu(); time.sleep(1); c1=cpu(); after=len(frames.read_bytes().splitlines())
-        assert after==before and c1==c0,(after-before,c1-c0)
+        import psutil
+        K.OpenProcess.argtypes=[W.DWORD,W.BOOL,W.DWORD]; K.OpenProcess.restype=W.HANDLE
+        K.CloseHandle.argtypes=[W.HANDLE]
+        helpers=[p for p in psutil.Process(a.proc.pid).children() if '--shell-menu' in p.cmdline()]
+        assert helpers,'Shell helper missing before idle measurement'
+        handles=[]
+        try:
+            for p in helpers:
+                h=K.OpenProcess(0x1000,False,p.pid); assert h,C.get_last_error()
+                handles.append((p.pid,h,cpu(h)))
+            # Unrelated file-watch work is quantized to 15.625 ms; measure one core over five seconds.
+            c0=cpu(int(a.proc._handle)); started=time.monotonic(); time.sleep(5)
+            c1=cpu(int(a.proc._handle)); elapsed=time.monotonic()-started
+            helper_ticks={pid:cpu(h)-ticks for pid,h,ticks in handles}
+        finally:
+            for _,h,_ in handles: K.CloseHandle(h)
+        after=len(frames.read_bytes().splitlines()); percent=(c1-c0)/100000/elapsed
+        assert after==before and percent<.5,(after-before,percent)
+        assert all(ticks==0 for ticks in helper_ticks.values()),helper_ticks
         a.rclick(*a.cell_xy(0)); hover(a,'AI')
         a.until('AI hover did not open',lambda:len(snap(a))==2)
         shots.append(capture(a,f'{theme}-{size}-ai'))
@@ -221,7 +238,8 @@ def deterministic(theme,size):
         shots.append(capture(a,f'{theme}-{size}-background'))
         for _ in range(5): a.key(27)
         assert not a.snap()['ctx'],'Background menu remained open'
-        return dict(shots=shots,idle_frames=after-before,idle_cpu_percent=(c1-c0)/100000)
+        return dict(shots=shots,idle_frames=after-before,idle_cpu_percent=percent,
+                    idle_cpu_filetime=c1-c0,idle_seconds=elapsed,idle_helper_filetime=helper_ticks)
     finally:a.close()
 
 def asynchronous():
