@@ -170,6 +170,12 @@ bool ui_popup_open_any(cui_ctx *ui) {
     return false;
 }
 
+bool ui_toast_alive(cui_ctx *ui, int id) {
+    for (int i = 0; i < ui->toast_count; i++)
+        if (ui->toasts[i].handle == id) return !ui->toasts[i].dismissed;
+    return false;
+}
+
 /* Inspect the rendered tooltip surface, including any fading tooltip. */
 void ui_popup_snapshot(FILE *f) {
     cui_ctx *ui = A.ui;
@@ -517,7 +523,7 @@ void ui_band_begin(void) {
     cui_rect view = cui_get_rect(ui, n->id), clip = view;
     if (view.w <= 0 || view.h <= 0) return;
     if (A.zoom == Z_DETAILS) { clip.y += 40; clip.h -= 40; }
-    bool blocked = act_modal_open() || views_modal_open() || ctxmenu_is_open(ui) || ui_view_options_open() || A.sidebar_open;
+    bool blocked = act_modal_open() || views_modal_open() || ui_popup_open_any(ui) || ui_growth_open() || A.sidebar_open;
     if (blocked || cui_key_pressed(ui, CUI_KEY_ESCAPE) || (band.pending && !ui->mdown[0] && !ui->mreleased[0])) {
         ui_band_cancel(); return;
     }

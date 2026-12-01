@@ -502,7 +502,7 @@ static bool field_keys;         /* a text field held the keyboard at the end of 
  * new-folder popover, the search field and an open menu keep their letters. */
 static void typed_letters(void) {
     if (!typed_n) return;
-    if (!cmp_open() && !path_key && !cui_wants_keyboard(A.ui) && !A.search_open && !act_modal_open() && !ctxmenu_is_open(A.ui) &&
+    if (!cmp_open() && !path_key && !cui_wants_keyboard(A.ui) && !A.search_open && !act_modal_open() && !ui_popup_open_any(A.ui) && !ui_growth_open() &&
         A.loc != LOC_OTHER && A.list && A.list_seen) {
         typed[typed_n] = 0;
         fs_w_to_u8(typed, A.search, (int)sizeof A.search);
@@ -527,6 +527,7 @@ static void global_keys(void) {
     cui_ctx *ui = A.ui;
     if (act_modal_open() || update_installing()) { nav_n = 0; return; }
     mouse_nav();
+    if (ui_popup_open_any(ui) || ui_growth_open()) return;   /* menus own navigation, activation and typing */
     int mods = cui_key_mods(ui);
     /* CUI forgets the field that holds the keyboard when a frame begins and learns it again as the fields are
      * drawn, so before the fields only the last frame knows. Asking CUI here always said no: Enter in the path
@@ -545,7 +546,6 @@ static void global_keys(void) {
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_H)) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
     if (cui_key_pressed(ui, CUI_KEY_F5)) app_reload();
     ui_zoom_keys();
-    if (ctxmenu_is_open(ui) || ui_view_options_open() || ui_growth_open()) return;   /* an open menu has Up, Down, Enter and Esc; the view and the search field do not */
     if (typing) {
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE) && A.search_open) app_set_search_open(false);
         return;

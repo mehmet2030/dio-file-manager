@@ -100,23 +100,31 @@ static LONG WINAPI crash_seh_filter(EXCEPTION_POINTERS *ep) {
     if (ep->ContextRecord && ep->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) {
         writer w = {buffer, n, sizeof buffer}; unwind_ctx = *ep->ContextRecord;
         __try {
-            NT_TIB *tib = (NT_TIB *)NtCurrentTeb(); DWORD64 prev = 0;
+            NT_TIB *tib = (NT_TIB *)NtCurrentTeb(); DWORD64 prev = 0; unsigned frames_written = 0;
             put(&w, "frames=");
-            for (int i = 0; i < 12 && unwind_ctx.Rip; i++) {
-                if (i) put(&w, " ");
-                if (!ip(&w, unwind_ctx.Rip)) break;
+            for (int i = 0; i < 12; i++) {
                 DWORD64 sp = unwind_ctx.Rsp;
+                if (i == 0 && !unwind_ctx.Rip && !(sp & 7) && sp >= (DWORD64)tib->StackLimit && sp <= (DWORD64)tib->StackBase - 8) {
+                    unwind_ctx.Rip = *(DWORD64 *)sp; unwind_ctx.Rsp += 8; sp += 8;
+                }
+                if (!unwind_ctx.Rip) break;
+                if (frames_written) put(&w, " ");
+                bool known = ip(&w, unwind_ctx.Rip); frames_written++;
+                if (!known) break;
                 if ((sp & 7) || sp <= prev || sp < (DWORD64)tib->StackLimit || sp > (DWORD64)tib->StackBase - 8) break;
                 prev = sp;
                 DWORD64 image = 0; PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(unwind_ctx.Rip, &image, NULL);
                 if (!fn) { unwind_ctx.Rip = *(DWORD64 *)sp; unwind_ctx.Rsp += 8; }
                 else { PVOID handler; DWORD64 estab; RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, unwind_ctx.Rip, fn, &unwind_ctx, &handler, &estab, NULL); }
             }
-            put(&w, "\n"); save(w.n);
+            if (frames_written) { put(&w, "\n"); save(w.n); }
         } __except(EXCEPTION_EXECUTE_HANDLER) { }
     }
     return EXCEPTION_EXECUTE_HANDLER;
 }
+#ifdef DFM_CRASH_TEST
+void crash_test_capture(EXCEPTION_POINTERS *ep) { InterlockedExchange(&in_crash, 0); crash_seh_filter(ep); }
+#endif
 static void synthetic(DWORD code) {
     EXCEPTION_RECORD e = {0}; e.ExceptionCode = code;
     EXCEPTION_POINTERS ep = {&e, NULL}; crash_seh_filter(&ep); TerminateProcess(GetCurrentProcess(), code);

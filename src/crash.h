@@ -22,5 +22,6 @@ bool crash_validate(crash_report *report, size_t n);
 size_t crash_format(EXCEPTION_POINTERS *ep, char *out, size_t cap);
 #ifdef DFM_CRASH_TEST
 void crash_test_lock(bool locked);
+void crash_test_capture(EXCEPTION_POINTERS *ep);
 #endif
 #endif

@@ -275,7 +275,7 @@ void ui_zoom_keys(void) {
     if (fv_take_save_error()) cui_toast(ui, "Could not save the view", .tone = CUI_TONE_WARNING);
     static float wheel;
     float dy = app_zoom_wheel();
-    if (cui_wants_keyboard(ui) || act_modal_open() || ctxmenu_is_open(ui) || ui_view_options_open() ||
+    if (cui_wants_keyboard(ui) || act_modal_open() || ui_popup_open_any(ui) || ui_growth_open() ||
         A.loc == LOC_FRESH || A.loc == LOC_OTHER) { wheel = 0; return; }
     if (cui_key_mods(ui) & CUI_MOD_CTRL) {
         if (cui_key_pressed(ui, CUI_KEY_EQUAL)) app_set_zoomv(next_stop(glide.on ? glide.to : A.zv, 1), true);

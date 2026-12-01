@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ui.h"
+#include <shlobj.h>
 
 /* Pinned CUI assets; the linker drops the four unused embedded text fonts. */
 extern const unsigned char cui_font_lucide[];
@@ -72,17 +73,58 @@ static bool file_exists(const char *path) {
     return a != INVALID_FILE_ATTRIBUTES;
 }
 
-static cui_font load_first(cui_ctx *ui, const char *const *candidates, int n) {
-    for (int i = 0; i < n; i++)
-        if (file_exists(candidates[i])) {
-            cui_font f = cui_font_load_file(ui, candidates[i]);
+static cui_font load_first(cui_ctx *ui, const char *dir, const char *const *candidates, int n) {
+    for (int i = 0; i < n; i++) {
+        char path[MAX_PATH];
+        int len = snprintf(path, sizeof path, "%s\\%s", dir, candidates[i]);
+        if (len > 0 && len < sizeof path && file_exists(path)) {
+            cui_font f = cui_font_load_file(ui, path);
             if (f >= 0) return f;
         }
+    }
     return -1;
 }
 
-/* Segoe UI Variable for text; Vazirmatn (else Segoe UI) for Persian. Only icons are embedded. */
+static void fonts_directory(char out[MAX_PATH]) {
+    PWSTR known = NULL;
+    out[0] = 0;
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_Fonts, 0, NULL, &known))) {
+        WideCharToMultiByte(CP_UTF8, 0, known, -1, out, MAX_PATH, NULL, NULL);
+        CoTaskMemFree(known);
+    }
+    if (!out[0]) {
+        wchar_t windows[MAX_PATH];
+        UINT n = GetWindowsDirectoryW(windows, MAX_PATH);
+        if (n && n + 7 < MAX_PATH) {
+            wcscpy_s(windows + n, MAX_PATH - n, L"\\Fonts");
+            WideCharToMultiByte(CP_UTF8, 0, windows, -1, out, MAX_PATH, NULL, NULL);
+        }
+    }
+}
+
+/* Slot zero must be text: CUI uses it when a font role has not been set. Only icons are embedded. */
 void theme_load_fonts(cui_ctx *ui) {
+    char fonts[MAX_PATH], local[MAX_PATH] = "", local_fonts[MAX_PATH];
+    fonts_directory(fonts);
+    const char *body[] = { "SegUIVar.ttf", "segoeui.ttf", "tahoma.ttf", "arial.ttf" };
+    const char *medium[] = { "seguisb.ttf", "SegUIVar.ttf", "segoeui.ttf", "tahoma.ttf", "arial.ttf" };
+    const char *fa_body[] = { "Vazirmatn-Regular.ttf", "tahoma.ttf", "segoeui.ttf", "arial.ttf" };
+    const char *fa_med[] = { "Vazirmatn-Medium.ttf", "tahomabd.ttf", "tahoma.ttf", "segoeuib.ttf", "arial.ttf" };
+    cui_font b = load_first(ui, fonts, body, 4);
+    if (b < 0) return;
+    cui_font_set_role(ui, CUI_FONT_BODY, b);
+    cui_font m = load_first(ui, fonts, medium, 5);
+    if (m >= 0) cui_font_set_role(ui, CUI_FONT_MEDIUM, m);
+    DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", local, sizeof local);
+    cui_font fb = -1, fm = -1;
+    if (n && n < sizeof local) {
+        snprintf(local_fonts, sizeof local_fonts, "%s\\Microsoft\\Windows\\Fonts", local);
+        fb = load_first(ui, local_fonts, fa_body, 1); fm = load_first(ui, local_fonts, fa_med, 1);
+    }
+    if (fb < 0) fb = load_first(ui, fonts, fa_body, 4);
+    if (fm < 0) fm = load_first(ui, fonts, fa_med, 5);
+    if (fb >= 0) cui_font_add_fallback(ui, CUI_FONT_BODY, fb);
+    if (fm >= 0) cui_font_add_fallback(ui, CUI_FONT_MEDIUM, fm);
     void *icons = malloc(cui_font_lucide_size);
     if (icons) {
         if (cui__inflate(cui_font_lucide, cui_font_lucide_packed, icons, cui_font_lucide_size) == cui_font_lucide_size) {
@@ -91,18 +133,4 @@ void theme_load_fonts(cui_ctx *ui) {
         }
         free(icons);
     }
-    char local[MAX_PATH] = "", v_reg[MAX_PATH], v_med[MAX_PATH];
-    DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", local, sizeof local);
-    snprintf(v_reg, sizeof v_reg, "%s\\Microsoft\\Windows\\Fonts\\Vazirmatn-Regular.ttf", n ? local : "");
-    snprintf(v_med, sizeof v_med, "%s\\Microsoft\\Windows\\Fonts\\Vazirmatn-Medium.ttf", n ? local : "");
-    const char *body[] = { "C:\\Windows\\Fonts\\SegUIVar.ttf", "C:\\Windows\\Fonts\\segoeui.ttf" };
-    const char *medium[] = { "C:\\Windows\\Fonts\\seguisb.ttf", "C:\\Windows\\Fonts\\SegUIVar.ttf", "C:\\Windows\\Fonts\\segoeui.ttf" };
-    const char *fa_body[] = { v_reg, "C:\\Windows\\Fonts\\Vazirmatn-Regular.ttf", "C:\\Windows\\Fonts\\segoeui.ttf" };
-    const char *fa_med[] = { v_med, "C:\\Windows\\Fonts\\Vazirmatn-Medium.ttf", "C:\\Windows\\Fonts\\segoeuib.ttf" };
-    cui_font b = load_first(ui, body, 2), m = load_first(ui, medium, 3);
-    cui_font fb = load_first(ui, fa_body, 3), fm = load_first(ui, fa_med, 3);
-    if (b >= 0) cui_font_set_role(ui, CUI_FONT_BODY, b);
-    if (m >= 0) cui_font_set_role(ui, CUI_FONT_MEDIUM, m);
-    if (fb >= 0) cui_font_add_fallback(ui, CUI_FONT_BODY, fb);
-    if (fm >= 0) cui_font_add_fallback(ui, CUI_FONT_MEDIUM, fm);
 }

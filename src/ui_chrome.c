@@ -644,9 +644,11 @@ void ui_content_header(void) {
         for (int i = 0; i < n; i++) segs[i] = seg_label[i];
         cui_path_bar_result pr = cui_path_bar(ui, "pathbar", segs, n, .icon = home_first ? CUI_ICON_HOUSE : NULL, .width = CUI_PX(hp.path_w),
                                               .menus = A.loc == LOC_FOLDER, .no_edit = A.loc != LOC_FOLDER, .text = A.path);
-        cui_push_id(ui, "pathbar"); cui_push_id_int(ui, n - 2);
-        dfm_menu.path_sep = cui_get_rect(ui, cui_make_id(ui, "sep"));
-        cui_pop_id(ui); cui_pop_id(ui);
+        if (n >= 2) {
+            cui_push_id(ui, "pathbar"); cui_push_id_int(ui, n - 2);
+            dfm_menu.path_sep = cui_get_rect(ui, cui_make_id(ui, "sep"));
+            cui_pop_id(ui); cui_pop_id(ui);
+        }
         cui_rect bar = cui_last_rect(ui);   /* CUI reports the bar's full width, also the part its row cuts off */
         if (bar.w > hp.path_w) bar.w = hp.path_w;
         chrome_nodrag(bar);

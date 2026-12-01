@@ -279,14 +279,21 @@ def recovery():
                 a.until('Arrival toast missing',lambda: a.snap()['crash']['toast'])
                 def picture(name):
                     time.sleep(.35); a.snap(); shutil.copyfile(str(a.base)+'.png',shots/f'{name}-{theme}-{size}.png')
-                picture('arrival'); main_menu(a); a.key(38); picture('menu')
-                a.key(38); a.key(13)
+                picture('arrival'); main_menu(a); a.key(38); a.key(38)
+                opened = Path(str(a.base)+'.opened')
+                assert a.snap()['selected'] == 0 and not opened.exists()
+                a.msg(0x102,ord('x')); a.key(46)
+                assert a.snap()['query'] == '' and a.snap()['selected'] == 0 and (canary/'secret.txt').exists()
+                picture('menu'); a.key(13)
                 a.until('Crash dialog missing',lambda: a.snap()['crash']['open']); time.sleep(.45); picture('dialog')
+                assert a.snap()['selected'] == 0 and not opened.exists()
                 state = a.snap()
                 for key in ('copy','open_file','dismiss'):
                     x,y,w,h = state['crash'][key]
                     assert w > 0 and h > 0 and x >= 0 and y >= 0 and x+w <= state['vw']+1 and y+h <= state['vh']+1, (size,key,state['crash'])
-                a.key(46); a.msg(0x102,ord('x'))
+                a.key(27); a.cell(0)
+                assert a.snap()['selected'] == 1 and a.snap()['selection'] == ['secret.txt']
+                open_report(a); a.key(46); a.msg(0x102,ord('x'))
                 assert (canary/'secret.txt').exists() and a.snap()['query'] == ''
                 rect_click(a,'open_file'); assert 'last-crash-view.' in Path(str(a.base)+'.opened').read_text(encoding='utf-8')
                 with base.preserved_clipboard(a.hwnd):

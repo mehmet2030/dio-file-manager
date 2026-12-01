@@ -6,6 +6,7 @@
 #include <string.h>
 
 static crash_report report, other;
+void test_theme_fonts(void);
 static wchar_t root[1024], path[1200];
 static void write_report(const char *text, DWORD n) {
     HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL); DWORD done;
@@ -33,6 +34,7 @@ int wmain(int argc, wchar_t **argv) {
         if (!crash_claim(&report)) return 2;
         Sleep(500); crash_dismiss(&report); return 0;
     }
+    test_theme_fonts();
     swprintf_s(root,1024,L"%hs\\crash-%lu",DFM_TEST_WORK,GetCurrentProcessId()); assert(CreateDirectoryW(root,NULL));
     SetEnvironmentVariableW(L"APPDATA",root); crash_init(CRASH_MODE_GUI,L"test");
     swprintf_s(path,1200,L"%s\\dio-file-manager\\last-crash.txt",root);
@@ -47,6 +49,20 @@ int wmain(int argc, wchar_t **argv) {
     crash_test_lock(true); crash_format(&ep,other.text,sizeof other.text); crash_test_lock(false);
     assert(strstr(other.text,"breadcrumbs=unavailable\n") && crash_validate(&other,strlen(other.text)));
     char saved[4096]; strcpy_s(saved,sizeof saved,report.text);
+    assert(!strstr(saved,"frames="));
+    snprintf(other.text,sizeof other.text,"%sframes=\n",saved); assert(!crash_validate(&other,strlen(other.text)));
+    CONTEXT context = {0}; ep.ContextRecord = &context; e.ExceptionAddress = NULL;
+    DWORD64 caller[] = {0x1234, 0}; context.Rsp = (DWORD64)caller;
+    crash_test_capture(&ep); assert(crash_claim(&other));
+    assert(strstr(other.text,"fault_ip=external\n") && strstr(other.text,"frames=external\n")); crash_dismiss(&other);
+    const DWORD64 invalid_sp[] = {0, (DWORD64)caller + 1, (DWORD64)((NT_TIB *)NtCurrentTeb())->StackBase};
+    for (unsigned i=0;i<sizeof invalid_sp/sizeof *invalid_sp;i++) {
+        context.Rsp = invalid_sp[i]; crash_test_capture(&ep); assert(crash_claim(&other));
+        assert(!strstr(other.text,"frames=")); crash_dismiss(&other);
+    }
+    caller[0] = 0; context.Rsp = (DWORD64)caller;
+    crash_test_capture(&ep); assert(crash_claim(&other)); assert(!strstr(other.text,"frames=")); crash_dismiss(&other);
+    ep.ContextRecord = NULL;
     size_t crlf = 0;
     for (size_t i = 0; saved[i]; i++) { if (saved[i] == '\n') other.text[crlf++] = '\r'; other.text[crlf++] = saved[i]; }
     assert(crash_validate(&other, crlf));

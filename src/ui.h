@@ -148,6 +148,7 @@ void ui_location_tooltip(cui_ctx *ui, cui_id id, const char *path, cui_rect labe
 void ui_text_clipboard(cui_ctx *ui);        /* text fields copy and paste through clip_open (retries while another program holds the clipboard) */
 void ui_popup_snapshot(FILE *f);
 bool ui_popup_open_any(cui_ctx *ui);
+bool ui_toast_alive(cui_ctx *ui, int id);
 void ui_popups_close_all(cui_ctx *ui);
 void app_path_of(int vis_index, char *out, size_t cap);
 bool app_is_narrow(void);

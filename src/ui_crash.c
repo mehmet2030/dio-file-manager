@@ -8,15 +8,14 @@ static crash_report report;
 static bool available, open, pending;
 static unsigned frames;
 static int toast = -1;
-static double toast_until;
 static char summary[160];
 static cui_rect copy_rect, file_rect, dismiss_rect;
 void ui_crash_arm(void) {
     if (available) return;
     available = crash_claim(&report); pending = available; frames = 0;
     if (available) {
-        const char *ip = strstr(report.ip, "+0x");
-        snprintf(summary, sizeof summary, "%s \xC2\xB7 %s \xC2\xB7 %s", report.version, report.exception, ip ? ip : report.ip);
+        const char *ip = !strncmp(report.ip, "dio-file-manager.exe+0x", sizeof "dio-file-manager.exe+0x" - 1) ? report.ip + 20 : report.ip;
+        snprintf(summary, sizeof summary, "%s \xC2\xB7 %s \xC2\xB7 %s", report.version, report.exception, ip);
     }
 }
 bool ui_crash_available(void) { return available; }
@@ -51,17 +50,16 @@ void ui_crash_frame(void) {
     bool occupied = act_modal_open() || A.sidebar_open || ui_popup_open_any(ui);
     if (pending && ++frames > 3 && (A.list_seen || A.loc == LOC_OTHER) && !occupied) {
         toast = cui_toast(ui, "Closed unexpectedly", .action = "Report\xE2\x80\xA6", .duration = 10); pending = false;
-        toast_until = cui_time(ui) + 10; cui_request_wakeup(ui, 10.1f);
     }
     if (toast >= 0 && cui_toast_action_clicked(ui, toast)) { ui_crash_open(); }
-    if (toast >= 0 && (occupied || open || cui_time(ui) >= toast_until)) { cui_toast_dismiss(ui, toast); toast = -1; }
+    if (toast >= 0 && (occupied || open || !ui_toast_alive(ui, toast))) { cui_toast_dismiss(ui, toast); toast = -1; }
     if (pending) cui_request_wakeup(ui, 0.05f);
     if (!open) return;
     int action = 0;
     if (cui_dialog_begin(ui, "Crash Report", &open, &(cui_dialog_opts){.width = 304,
         .description = "Saved on this PC. No file names or paths are included."})) {
         cui_column(ui, .width = CUI_FILL, .gap = 8) {
-            cui_text(ui, summary, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
+            cui_text(ui, summary, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = false);
             cui_row(ui, .gap = 8) {
                 if (cui_button(ui, "Copy Report", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY)) action = 1; copy_rect = cui_last_rect(ui);
                 if (cui_button(ui, "Open File", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_SECONDARY)) action = 2; file_rect = cui_last_rect(ui);
