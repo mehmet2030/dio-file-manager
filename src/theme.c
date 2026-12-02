@@ -61,7 +61,7 @@ void theme_apply(cui_ctx *ui, bool dark) {
     t->colors[CUI_TOKEN_INFO] = CUI_RGB(p->info);
     t->colors[CUI_TOKEN_CONTROL_ON] = accent;
     t->colors[CUI_TOKEN_CONTROL_GLYPH] = CUI_RGB(p->accent_fg);
-    t->colors[CUI_TOKEN_FOCUS_RING] = cui_alpha(accent, 0.55f);
+    t->colors[CUI_TOKEN_FOCUS_RING] = cui_alpha(accent, dark ? 0.85f : 0.90f);
     t->radius_control = 10;
     t->radius_panel = 14;
     t->radius_surface = 20;

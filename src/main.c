@@ -42,6 +42,13 @@ static bool test_mode;
 static wchar_t typed[16];       /* letters typed while no field has the keyboard; they open the search */
 static int typed_n;
 static float zoom_wheel;
+static int delete_mods;
+static bool block_enter_repeat, block_space_repeat;
+
+void app_guard_delete_repeats(cui_ctx *ui) {
+    block_enter_repeat |= cui_key_down(ui, CUI_KEY_ENTER);
+    block_space_repeat |= cui_key_down(ui, CUI_KEY_SPACE);
+}
 
 float app_zoom_wheel(void) { float dy = zoom_wheel; zoom_wheel = 0; return dy; }
 
@@ -64,6 +71,24 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
     if (m == WM_DFM_TERMINAL) { act_terminal_failed((void *)l); return 0; }
+    if (m == WM_COPYDATA && test_mode && l && ((COPYDATASTRUCT *)l)->dwData == 0x44464B) {
+        /* Drive the actual key handlers in one message, so no frame can split the test sequence. */
+        BYTE state[256];
+        if (!GetKeyboardState(state)) return FALSE;
+        BYTE shift = state[VK_SHIFT];
+        state[VK_SHIFT] = 0x80;
+        SetKeyboardState(state);
+        SendMessageW(h, WM_KEYDOWN, VK_DELETE, 1);
+        SendMessageW(h, WM_KEYUP, VK_DELETE, 0xC0000001);
+        state[VK_SHIFT] = 0;
+        SetKeyboardState(state);
+        SendMessageW(h, WM_KEYUP, VK_SHIFT, 0xC0000001);
+        SendMessageW(h, WM_KEYDOWN, VK_RETURN, 1);
+        SendMessageW(h, WM_KEYUP, VK_RETURN, 0xC0000001);
+        state[VK_SHIFT] = shift;
+        SetKeyboardState(state);
+        return TRUE;
+    }
     if (m == WM_COPYDATA && test_mode && (dnd_test_message((void *)l) || cmp_test_message((void *)l))) return TRUE;
     if (m == WM_NCMOUSELEAVE && test_mode) return 0;   /* same reason: the maximize button's hover comes from the driver */
     if (chrome_message(h, m, w, l, (intptr_t *)&chrome_result)) return chrome_result;
@@ -105,7 +130,20 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (m == WM_CHAR && w > 0x20 && w != 0x7F && typed_n < 15 &&
         !(GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) typed[typed_n++] = (wchar_t)w;
+    if (m == WM_CHAR && w == VK_SPACE && (l & (1L << 30)) && block_space_repeat) return 0;
     if (m == WM_KEYDOWN && w == VK_TAB && ui_ghost_grab_tab()) return 0;
+    bool key_down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
+    if (key_down && w == VK_DELETE) {
+        /* CUI keeps the most recent modifiers, even when Delete was pressed earlier in the batch. */
+        delete_mods = (GetKeyState(VK_SHIFT) & 0x8000) ? CUI_MOD_SHIFT : 0;
+        if ((GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000)
+            delete_mods |= CUI_MOD_CTRL;
+    }
+    if ((key_down || m == WM_KEYUP || m == WM_SYSKEYUP) && (w == VK_RETURN || w == VK_SPACE)) {
+        bool *blocked = w == VK_RETURN ? &block_enter_repeat : &block_space_repeat;
+        if (key_down && (l & (1L << 30)) && *blocked) return 0;
+        *blocked = false;
+    }
     if (m == WM_KEYDOWN || m == WM_KEYUP) {
         if (w == VK_ADD) w = VK_OEM_PLUS;
         else if (w == VK_SUBTRACT) w = VK_OEM_MINUS;
@@ -538,7 +576,8 @@ static void global_keys(void) {
         return;
     }
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_A)) app_select_all();
-    act_keys();
+    act_keys(delete_mods);
+    if (act_modal_open()) return;
     if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
         if (A.search_open) app_set_search_open(false); else app_clear_selection();
     }

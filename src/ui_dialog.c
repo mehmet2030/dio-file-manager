@@ -1,6 +1,9 @@
 #include "ui.h"
 #include "dlgtext.h"
 #include <math.h>
+/* Use the pinned CUI internals next to its public include tree, with its configured context layout. */
+#define CUI_TEXT_SHAPING
+#include <../src/cui_internal.h>
 
 /* CUI sizes a text block no narrower than its widest word, and the dialog's title and description share one column:
    one long file name would stretch both past the dialog's edge. So every dialog is built here: words wider than
@@ -24,4 +27,40 @@ bool ui_dialog_begin(cui_ctx *ui, const char *title, bool *open, const char *des
     if (description) dlg_break_words(description, d, sizeof d, line, measure_text, &md);
     return cui_dialog_begin(ui, t, open, &(cui_dialog_opts){ .description = description ? d : NULL, .width = WIDTH,
                                                             .persistent = persistent, .no_close_button = no_close_button });
+}
+
+static void consume_delete_keys(cui_ctx *ui) {
+    app_guard_delete_repeats(ui);
+    ui->kpressed[CUI_KEY_ENTER] = ui->kpressed[CUI_KEY_SPACE] = 0;
+}
+
+void ui_delete_prompt_started(cui_ctx *ui) {
+    ui->focus = 0;
+    ui->focus_visible = false;
+    ui->text_in_len = 0;
+    consume_delete_keys(ui);
+}
+
+bool ui_delete_prompt(cui_ctx *ui, const char *title, bool *open, bool focus_delete, cui_rect buttons[2]) {
+    if (!ui_dialog_begin(ui, title, open, "If you delete an item, it will be permanently lost.", false, true)) return false;
+    cui_dialog_footer_begin(ui);
+    if (*open && (focus_delete || cui_key_pressed(ui, CUI_KEY_RIGHT) || cui_key_pressed(ui, CUI_KEY_LEFT))) {
+        ui->focus = cui_make_id(ui, cui_key_pressed(ui, CUI_KEY_LEFT) && !focus_delete ? "Cancel" : "Delete");
+        ui->focus_visible = true;
+    }
+    /* A focus move must show a single settled ring in the frame that handles the key. */
+    float motion = ui->theme.motion;
+    ui->theme.motion = 0;
+    bool cancel = cui_button(ui, "Cancel");
+    if (buttons) buttons[0] = cui_last_rect(ui);
+    bool confirm = cui_button(ui, "Delete", .variant = CUI_BUTTON_DANGER);
+    if (buttons) buttons[1] = cui_last_rect(ui);
+    ui->theme.motion = motion;
+    cui_dialog_footer_end(ui);
+    cui_dialog_end(ui);
+    consume_delete_keys(ui);
+    bool confirmed = *open && !cancel && confirm;
+    if (cancel || confirm) *open = false;
+    if (!*open) ui->focus = 0;
+    return confirmed;
 }

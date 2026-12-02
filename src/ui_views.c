@@ -92,7 +92,7 @@ void views_open_location(void) {
 
 /* ---- the Trash ---- */
 
-static struct { bool delete_open, empty_open; char title[320]; char **ids; size_t n; } V;
+static struct { bool delete_open, delete_focus, empty_open; char title[320]; char **ids; size_t n; } V;
 
 static void toast_hr(const char *title, long hr) {
     wchar_t msg[256] = L"";
@@ -132,7 +132,7 @@ void views_restore_selection(void) {
     free_ids(ids, n);
 }
 
-void views_ask_delete(void) {
+void views_ask_delete(bool keyboard) {
     if (A.loc != LOC_TRASH || A.sel_n == 0 || views_task_busy()) return;
     free_ids(V.ids, V.n);
     V.ids = selected_ids(&V.n);
@@ -144,6 +144,8 @@ void views_ask_delete(void) {
         snprintf(V.title, sizeof V.title, "Delete \xE2\x80\x9C%s\xE2\x80\x9D Permanently?", nm);
     } else snprintf(V.title, sizeof V.title, "Delete %d Items Permanently?", (int)V.n);
     V.delete_open = true;
+    V.delete_focus = keyboard;
+    ui_delete_prompt_started(A.ui);
 }
 
 void views_ask_empty(void) {
@@ -214,16 +216,9 @@ void views_frame(void) {
     if (A.trash_n != trash_before) cui_request_redraw(ui);
     if (V.delete_open) {
         bool open = true;
-        if (ui_dialog_begin(ui, V.title, &open, "If you delete an item, it will be permanently lost.", false, false)) {
-            cui_dialog_footer_begin(ui);
-            if (cui_button(ui, "Cancel")) open = false;
-            if (cui_button(ui, "Delete", .variant = CUI_BUTTON_DANGER)) {
-                views_task_start(TK_DELETE, V.ids, V.n);
-                open = false;
-            }
-            cui_dialog_footer_end(ui);
-            cui_dialog_end(ui);
-        }
+        if (ui_delete_prompt(ui, V.title, &open, V.delete_focus, NULL))
+            views_task_start(TK_DELETE, V.ids, V.n);
+        V.delete_focus = false;
         if (!open) { V.delete_open = false; free_ids(V.ids, V.n); V.ids = NULL; V.n = 0; }
     }
     if (V.empty_open) {

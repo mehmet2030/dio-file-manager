@@ -57,7 +57,7 @@ static struct {
     char name[300], orig[300], target[FS_PATH_MAX];
     int sel_a, sel_b;              /* byte range selected when the popover opens */
 
-    bool delete_open;
+    bool delete_open, delete_focus;
     char delete_title[300];
     char **delete_paths;
     size_t delete_n;
@@ -331,7 +331,7 @@ void act_trash_groups(void) {
 
 static void do_trash(void) {
     if (A.loc == LOC_FRESH) { act_trash_groups(); return; }
-    if (A.loc == LOC_TRASH) { views_ask_delete(); return; }
+    if (A.loc == LOC_TRASH) { views_ask_delete(false); return; }
     if (!files_view() || A.sel_n == 0 || A.loc == LOC_RECENT) return;
     size_t n;
     char **p = selected_paths(&n);
@@ -342,7 +342,7 @@ static void do_trash(void) {
 void act_trash_selection(void) { do_trash(); }
 
 static void ask_delete_forever(void) {
-    if (A.loc == LOC_TRASH) { views_ask_delete(); return; }
+    if (A.loc == LOC_TRASH) { views_ask_delete(true); return; }
     if (!files_view() || A.sel_n == 0 || A.loc == LOC_RECENT) return;
     free_paths(G.delete_paths, G.delete_n);
     G.delete_paths = selected_paths(&G.delete_n);
@@ -351,7 +351,8 @@ static void ask_delete_forever(void) {
         dlg_short_leaf(G.delete_paths[0], nm, sizeof nm);
         snprintf(G.delete_title, sizeof G.delete_title, "Delete \xE2\x80\x9C%s\xE2\x80\x9D Permanently?", nm);
     } else snprintf(G.delete_title, sizeof G.delete_title, "Delete %d Items Permanently?", (int)G.delete_n);
-    G.delete_open = true;
+    G.delete_open = G.delete_focus = true;
+    ui_delete_prompt_started(A.ui);
 }
 
 void app_open_vis(int i) {
@@ -569,7 +570,7 @@ bool act_modal_open(void) {
     return ui_crash_is_open() || ui_update_is_open() || G.pop != POP_NONE || G.want_pop != POP_NONE || G.delete_open || G.conflict_open || views_modal_open();
 }
 
-void act_keys(void) {
+void act_keys(int delete_mods) {
     update_status u; update_get(&u); if (u.state == UP_APPLYING) return;
     cui_ctx *ui = A.ui;
     if (act_modal_open()) return;
@@ -580,8 +581,11 @@ void act_keys(void) {
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_C)) do_copy(false);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_X)) do_copy(true);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_V)) do_paste();
-    if (cui_shortcut(ui, 0, CUI_KEY_DELETE)) do_trash();
-    if (cui_shortcut(ui, CUI_MOD_SHIFT, CUI_KEY_DELETE)) ask_delete_forever();
+    if (cui_key_pressed(ui, CUI_KEY_DELETE)) {
+        if (delete_mods == CUI_MOD_SHIFT) ask_delete_forever();
+        else if (delete_mods == 0) do_trash();
+        if (act_modal_open()) return;
+    }
     if (cui_shortcut(ui, CUI_MOD_ALT, CUI_KEY_ENTER)) properties(A.sel_n > 0);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_D) && !cui_wants_keyboard(ui) && A.loc == LOC_FOLDER && !A.searching) app_sidebar_add(A.path);   /* GNOME's Add to Bookmarks */
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_Z) && G.undo_toast >= 0 && !ui_ghost_took_undo()) { cui_toast_dismiss(ui, G.undo_toast); G.undo_toast = -1; start_undo(); }
@@ -712,7 +716,7 @@ static void context_menu(void) {
         case CTX_PASTE: do_paste(); break;
         case CTX_TERMINAL: act_open_terminal(); break;
         case CTX_TRASH_RESTORE: views_restore_selection(); break;
-        case CTX_TRASH_DELETE: views_ask_delete(); break;
+        case CTX_TRASH_DELETE: views_ask_delete(false); break;
         case CTX_TRASH_EMPTY: views_ask_empty(); break;
         default: break;
         }
@@ -852,21 +856,11 @@ static void conflict_dialog(void) {
 }
 
 static void delete_dialog(void) {
-    cui_ctx *ui = A.ui;
     if (!G.delete_open) return;
     bool open = true;
-    if (ui_dialog_begin(ui, G.delete_title, &open, "If you delete an item, it will be permanently lost.", false, false)) {
-        cui_dialog_footer_begin(ui);
-        if (cui_button(ui, "Cancel")) open = false;
-        G.delete_buttons[0] = cui_last_rect(ui);
-        if (cui_button(ui, "Delete", .variant = CUI_BUTTON_DANGER)) {
-            start_job(OPS_DELETE, G.delete_paths, G.delete_n, NULL, NULL, "Deleting");
-            open = false;
-        }
-        G.delete_buttons[1] = cui_last_rect(ui);
-        cui_dialog_footer_end(ui);
-        cui_dialog_end(ui);
-    }
+    if (ui_delete_prompt(A.ui, G.delete_title, &open, G.delete_focus, G.delete_buttons))
+        start_job(OPS_DELETE, G.delete_paths, G.delete_n, NULL, NULL, "Deleting");
+    G.delete_focus = false;
     if (!open) { G.delete_open = false; free_paths(G.delete_paths, G.delete_n); G.delete_paths = NULL; G.delete_n = 0; }
 }
 

@@ -654,18 +654,122 @@ def inside():
 
     def permanent(a):
         target = SAND/'action target.txt'
-        a.cell(0); a.key(46, (16,))
-        a.until('Shift+Delete did not ask', lambda: a.snap()['act'] & 4)
+        unexpected = WORK/'unexpected-open-launch.json'
+        opened = unexpected.read_bytes() if unexpected.exists() else None
+
+        def prompt():
+            a.key(46, (16,))
+            a.until('Shift+Delete did not ask', lambda: a.snap()['act'] & 4)
+
+        def cancelled():
+            a.until('Cancel left the dialog open', lambda: not a.snap()['act'] & 4)
+            assert target.exists(), 'Cancel deleted the file'
+            assert a.snap()['selection'] == [target.name], 'Cancel lost selection'
+
+        a.cell(0)
+        prompt()
+        a.key(27)
+        cancelled()
+        prompt()
+        a.key(9)
+        a.msg(0x100, 13, 1)  # Hold Enter on Cancel and keep the selected file under the prompt.
+        cancelled()
+        for _ in range(3):
+            a.msg(0x100, 13, 0x40000001)
+            cancelled()
+        a.msg(0x101, 13, 0xC0000001)
+        assert (unexpected.read_bytes() if unexpected.exists() else None) == opened, 'Held Enter opened the file'
+        a.key(13)
+        h, _, _ = native_window(a, lambda r: r[1].startswith('DFM shell stand-in unexpected-open'))
+        close_native(a, h)
+        opened = unexpected.read_bytes()
+        for keys in ((37,), (37, 39, 9)):
+            prompt()
+            for key in keys:
+                a.key(key, (16,) if key == 9 else ())
+            a.key(32)
+            cancelled()
+        prompt()
         assert target.exists(), 'Deleted before confirmation'
         a.snap('permanent-cancel'); click_rect(a, 5)
-        assert target.exists(), 'Cancel deleted the file'
-        a.until('Cancel left the dialog open', lambda: not a.snap()['act'] & 4)
-        a.key(46, (16,))
-        a.until('Second Shift+Delete did not ask', lambda: a.snap()['act'] & 4)
-        click_rect(a, 6); finished(a)
-        assert not target.exists(), 'Confirm kept the file'
+        cancelled()
+
+        class CopyData(C.Structure):
+            _fields_ = [('dwData', C.c_size_t), ('cbData', W.DWORD), ('lpData', C.c_void_p)]
+
+        # The window dispatches Shift+Delete, Shift release and Enter before it can draw a frame.
+        burst = CopyData(0x44464B, 0, None)
+        a.msg(0x4A, 0, C.addressof(burst))
+        a.until('Coalesced Shift+Delete+Enter did not leave the prompt open', lambda: a.snap()['act'] & 4)
+        assert target.exists() and unexpected.read_bytes() == opened, 'Opening-frame Enter acted on the file'
+        a.key(13)
+        a.until('Fresh Enter did not delete the file', lambda: not target.exists())
+        finished(a)
+        assert (SAND/'keep.txt').exists(), 'Confirmation deleted an unselected file'
         a.key(ord('Z'), (17,)); time.sleep(.3)
         assert not target.exists(), 'Permanent delete was only Trash'
+
+        target = SAND/'confirm mouse.txt'
+        a.until('Deleted file stayed in the listing', lambda: a.snap()['count'] == 3)
+        a.cell(0)
+        assert a.snap()['selection'] == [target.name]
+        prompt()
+        click_rect(a, 6); finished(a)
+        assert not target.exists(), 'Mouse confirm kept the file'
+        target = SAND/'confirm space.txt'
+        a.until('Mouse-deleted file stayed in the listing', lambda: a.snap()['count'] == 2)
+        a.cell(0)
+        assert a.snap()['selection'] == [target.name]
+        prompt()
+        a.key(32)
+        a.until('Space did not activate focused Delete', lambda: not target.exists())
+        finished(a)
+        assert (SAND/'keep.txt').exists()
+
+    def trash_permanent(a):
+        from uuid import uuid4
+
+        target = SAND/f'dfm-trash-{uuid4().hex}.txt'
+        target.write_text('fixture', encoding='utf-8')
+        a.until('Test fixture did not appear', lambda: target.name in a.snap()['names'])
+        a.cell(a.snap()['names'].index(target.name))
+        assert a.snap()['selection'] == [target.name]
+        a.key(46)
+        a.until('Fixture did not move to Trash', lambda: not target.exists())
+        finished(a)
+        x, y, w, h = next(row['r'] for row in a.snap()['sbrows'] if row['key'] == 'trash')
+        a.click(x+w/2, y+h/2)
+        a.until('Trash did not list the fixture', lambda: a.snap()['loc'] == 3 and a.snap()['state'] == 1)
+        a.key(ord('F'), (17,))
+        for ch in target.name:
+            a.msg(0x102, ord(ch))
+        a.until('Trash filter did not isolate the fixture', lambda: a.snap()['names'] == [target.name])
+        a.cell(0)
+        assert a.snap()['selection'] == [target.name], 'Trash confirm must target the fixture only'
+
+        a.rclick(*a.cell_xy(0))
+        rows = a.snap()['cascades'][-1]['rows']
+        x, y, w, h = next(row['r'] for row in rows if row['label'] == 'Delete Permanently')
+        a.click(x+w/2, y+h/2)
+        a.until('Mouse-opened Trash delete prompt missing', lambda: a.snap()['views'] & 1)
+        time.sleep(.25)
+        a.snap('trash-mouse-delete')
+        a.key(13)
+        assert a.snap()['views'] & 1, 'Mouse-opened Trash prompt acted on Enter without focus'
+        a.key(9); a.key(13)
+        a.until('Tab+Enter did not cancel the mouse-opened Trash prompt', lambda: not a.snap()['views'] & 1)
+        assert a.snap()['selection'] == [target.name], 'Cancelling removed the Trash fixture'
+
+        for cancel_keys in ((27,), (9, 13), ()):
+            a.key(46, (16,))
+            a.until('Trash Shift+Delete did not ask', lambda: a.snap()['views'] & 1)
+            assert a.snap()['names'] == [target.name], 'Trash item was removed before confirmation'
+            for key in cancel_keys or (13,):
+                a.key(key)
+            a.until('Trash delete prompt stayed open', lambda: not a.snap()['views'] & 1)
+            if cancel_keys:
+                assert a.snap()['selection'] == [target.name], 'Cancelling removed the Trash fixture'
+        a.until('Enter did not permanently delete the Trash fixture', lambda: not a.snap()['views'] & 4 and target.name not in a.snap()['names'])
 
     def progress(a):
         source, dest = SAND/'source', SAND/'destination'
@@ -746,7 +850,8 @@ def inside():
     check('11-toast-clear-of-label-1280-light', lambda a: toast_label(a, '1280-light'), TOAST_FILES, theme='light', extra=('--size', '1280x800'))
     check('12-toast-clear-of-label-360-dark', lambda a: toast_label(a, '360-dark'), TOAST_FILES, theme='dark', extra=('--size', '360x280'))
     check('5-name-conflicts', conflicts)
-    check('6-shift-delete', permanent)
+    check('6-shift-delete', permanent, ('action target.txt', 'confirm mouse.txt', 'confirm space.txt', 'keep.txt'))
+    check('6-shift-delete-trash', trash_permanent, ())
     check('7-progress-cancel', progress)
     check('8-cut-keeps-newer-clipboard', newer_clipboard)
     check('9-text-field-paste', text_paste)

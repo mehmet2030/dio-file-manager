@@ -166,6 +166,9 @@ bool act_drop_files(char **paths, size_t n, const char *dest, bool move);   /* a
 bool act_drop_allowed(void);                /* no dialog holds the window */
 void act_jobs_snapshot(FILE *f);
 bool ui_dialog_begin(cui_ctx *ui, const char *title, bool *open, const char *description, bool persistent, bool no_close_button); /* every dialog: names shortened by dlg_short_name, long words broken to fit */
+void app_guard_delete_repeats(cui_ctx *ui);
+void ui_delete_prompt_started(cui_ctx *ui);
+bool ui_delete_prompt(cui_ctx *ui, const char *title, bool *open, bool focus_delete, cui_rect buttons[2]);
 bool act_safe_to_restart(void);
 bool ui_ghost_renaming(void);
 void ui_update_open(void);
@@ -190,7 +193,7 @@ void act_shutdown(void);
 void ui_sidebar_snapshot(FILE *f);
 void ui_sidebar_shutdown(void);
 void act_pre_frame(void);
-void act_keys(void);                        /* F2, Ctrl+Shift+N, Ctrl+C/X/V, Delete, Shift+Delete, Alt+Enter */
+void act_keys(int delete_mods);             /* F2, Ctrl+Shift+N, Ctrl+C/X/V, Delete, Shift+Delete, Alt+Enter */
 bool act_jobs_active(void);                 /* a file job is running: the header shows its ring */
 void act_dismiss_popups(void);              /* a side-button press closed the popups: the operations popover must not reopen */
 void act_job_button(void);                  /* header: running-job ring and its popover */
@@ -248,7 +251,7 @@ bool app_selection_all_starred(void);
 void view_location_text(int vis_index, char *out, size_t cap);
 void views_open_location(void);
 void views_restore_selection(void);
-void views_ask_delete(void);
+void views_ask_delete(bool keyboard);
 void views_ask_empty(void);
 enum ctx_act {
     CTX_NONE, CTX_OPEN, CTX_OPEN_WITH, CTX_COMPARE, CTX_OPEN_FILE_LOC, CTX_OPEN_ITEM_LOC,
