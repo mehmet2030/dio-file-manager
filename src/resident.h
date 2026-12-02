@@ -13,6 +13,7 @@ bool resident_main(int *rc);
 bool resident_keys_set(const wchar_t *launcher, const wchar_t *extra);
 /* Put DisabledHotkeys back as it was and remove the Run entry. False when the old value could not be written. */
 bool resident_keys_restore(void);
+bool resident_keys_reset_wine(void);
 
 bool resident_running(void);
 void resident_start(const wchar_t *launcher, const wchar_t *extra);   /* does nothing while one runs */

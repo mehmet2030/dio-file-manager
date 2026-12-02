@@ -835,7 +835,7 @@ typedef struct options {
     wchar_t update_ready[128];
     wchar_t *req[8];               /* what Explorer would get: a path, a shell: place, /select,file ... */
     int req_n;
-    char default_fm[8];            /* --default-fm on|off|status */
+    char default_fm[16];           /* --default-fm on|off|status|reset-wine */
     unsigned long long take_window; /* --take-window <hex>: an Explorer window to replace (from the Win+E process) */
     int loc;                       /* 0 folder, else LOC_* for --loc */
     float zoomv;                   /* --zoom 0..5, the continuous view size; -1 keeps the saved one */
@@ -1065,6 +1065,17 @@ static void shot_action(const options *o, int k) {
     if (o->act == 4 && k == 3) act_new_folder();
 }
 
+static int default_fm_error(const char *message) {
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (!err || err == INVALID_HANDLE_VALUE) {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+        err = GetStdHandle(STD_ERROR_HANDLE);
+    }
+    DWORD written;
+    WriteFile(err, message, (DWORD)strlen(message), &written, NULL);
+    return 1;
+}
+
 int main(void) {
     options o;
     dfm_request rq;
@@ -1083,9 +1094,16 @@ int main(void) {
         if (!strcmp(o.default_fm, "on")) {
             wchar_t extra[FS_PATH_MAX + 32] = L"";
             if (test_base[0]) _snwprintf_s(extra, FS_PATH_MAX + 32, _TRUNCATE, L"--test-state \"%s\"", test_base);
-            return defaultfm_enable(extra) ? 0 : 1;
+            return defaultfm_enable(extra) ? 0 : default_fm_error("Could not enable Dio as the default file manager.\r\n");
         }
-        if (!strcmp(o.default_fm, "off")) return defaultfm_disable() ? 0 : 1;
+        if (!strcmp(o.default_fm, "off")) {
+            return defaultfm_disable() ? 0 : default_fm_error("Could not restore all file manager settings. Run --default-fm off again.\r\n");
+        }
+        if (!strcmp(o.default_fm, "reset-wine")) {
+            if (defaultfm_enabled() || resident_running())
+                return default_fm_error("Run --default-fm off first. If Dio still holds Win+E, sign out and back in before retrying.\r\n");
+            return resident_keys_reset_wine() ? 0 : default_fm_error("Could not reset the Win+E setting.\r\n");
+        }
         return defaultfm_enabled() ? 0 : 10;
     }
     if (o.take_window) {           /* an Explorer window opened on a folder: open the same place here, or leave it */

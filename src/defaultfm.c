@@ -376,12 +376,6 @@ bool dfm_launcher_path(wchar_t *out, size_t cap) {
     return true;
 }
 
-static bool same_size(const wchar_t *a, const wchar_t *b) {
-    WIN32_FILE_ATTRIBUTE_DATA x, y;
-    return GetFileAttributesExW(a, GetFileExInfoStandard, &x) && GetFileAttributesExW(b, GetFileExInfoStandard, &y) &&
-           x.nFileSizeLow == y.nFileSizeLow && x.nFileSizeHigh == y.nFileSizeHigh;
-}
-
 /* Same bytes: the sizes match and every 64 KB block matches. A file that cannot be read counts as different. */
 static bool same_content(const wchar_t *a, const wchar_t *b) {
     HANDLE x = CreateFileW(a, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
@@ -409,9 +403,30 @@ static bool same_path(const wchar_t *a, const wchar_t *b) {
 }
 
 static bool copy_launcher(const wchar_t *self, const wchar_t *launcher) {
+    wchar_t part[MAX_PATH + 48], old[MAX_PATH + 48];
+    DWORD pid = GetCurrentProcessId();
+    ULONGLONG stamp = GetTickCount64();
     CreateDirectoryW(local_dir, NULL);
-    if (CopyFileW(self, launcher, FALSE)) return true;
-    return same_size(self, launcher);    /* a launcher in use is the same program */
+    _snwprintf_s(part, _countof(part), _TRUNCATE, L"%s.new-%lu-%llu", launcher, pid, stamp);
+    _snwprintf_s(old, _countof(old), _TRUNCATE, L"%s.old-%lu-%llu.exe", launcher, pid, stamp);
+    if (!CopyFileW(self, part, TRUE)) { DeleteFileW(part); return false; }
+    /* A resident on another desktop can keep the image mapped even though we cannot reach its window. */
+    if (!MoveFileExW(part, launcher, MOVEFILE_REPLACE_EXISTING) && !update_swap(launcher, part, old)) {
+        DeleteFileW(part);
+        return false;
+    }
+
+    WIN32_FIND_DATAW f;
+    _snwprintf_s(old, _countof(old), _TRUNCATE, L"%s.old-*.exe", launcher);
+    HANDLE files = FindFirstFileW(old, &f);
+    if (files != INVALID_HANDLE_VALUE) {
+        do {
+            _snwprintf_s(old, _countof(old), _TRUNCATE, L"%s\\%s", local_dir, f.cFileName);
+            DeleteFileW(old);
+        } while (FindNextFileW(files, &f));
+        FindClose(files);
+    }
+    return true;
 }
 
 static void clear_cleanup_entry(void);
@@ -441,8 +456,11 @@ bool defaultfm_enable(const wchar_t *extra_args) {
     RegCloseKey(state);
     clear_cleanup_entry();      /* the launcher is in use again */
     resident_end_bridge();      /* a process left over from a turn-off is replaced by a fresh one below */
-    if (ok && !same_content(self, launcher)) resident_stop();   /* a running launcher cannot be replaced */
-    ok = ok && copy_launcher(self, launcher) && write_commands(launcher, extra_args);
+    if (ok && !same_content(self, launcher)) {
+        resident_stop();
+        ok = copy_launcher(self, launcher);
+    }
+    ok = ok && write_commands(launcher, extra_args);
     ok = ok && resident_keys_set(launcher, extra_args ? extra_args : L"");
     if (!ok) defaultfm_disable();
     else resident_start(launcher, extra_args ? extra_args : L"");
@@ -538,8 +556,8 @@ bool defaultfm_disable(void) {
         } else ok = dfm_is_missing(r) && remove_all_ours();
         RegCloseKey(state);
     }
-    ok = ok && resident_keys_restore();       /* the hotkey value and the Run entry go back last: a turn-off that fails keeps them, so the process and the next sign-in still hold Win+E for the commands that stay */
-    if (!ok || any_ours()) return false;
+    bool resident_ok = resident_keys_restore();
+    if (!ok || !resident_ok || any_ours()) return false;
     /* Explorer reads DisabledHotkeys only when it starts, so when it started with E in it, Win+E has no owner now.
      * The Win+E process that holds the hotkey stays on as a bridge (it opens Explorer on Win+E) until Explorer
      * restarts; a process that does not hold it ends. The launcher goes at once, or at the next sign-in. */
@@ -561,13 +579,10 @@ void defaultfm_quiesce(void) { if (refresh_thread) { WaitForSingleObject(refresh
 
 static DWORD WINAPI refresh_launcher(void *arg) {
     crash_thread_init();
-    wchar_t *three = arg, *self = three, *launcher = three + MAX_PATH, *args = three + 2 * MAX_PATH, part[MAX_PATH + 8];
+    wchar_t *three = arg, *self = three, *launcher = three + MAX_PATH, *args = three + 2 * MAX_PATH;
     if (!same_content(self, launcher)) {
-        bool was = resident_running();
-        if (was) resident_stop();            /* the resident process runs from the launcher: it must let go before the new copy lands */
-        _snwprintf_s(part, MAX_PATH + 8, _TRUNCATE, L"%s.new", launcher);
-        CreateDirectoryW(local_dir, NULL);
-        if (!CopyFileW(self, part, FALSE) || !MoveFileExW(part, launcher, MOVEFILE_REPLACE_EXISTING)) DeleteFileW(part);
+        resident_stop();
+        copy_launcher(self, launcher);
     }
     /* Win+E keys and process: an install made before they existed gets them here; a pending turn-off adds none */
     if (any_ours() && resident_keys_set(launcher, args)) resident_start(launcher, args);
@@ -947,7 +962,8 @@ const wchar_t *dfm_command_tail(void) {
 /* A running exe cannot delete itself: a hidden cmd waits a few seconds and does it. A check never deletes anything this way. */
 void defaultfm_delete_self_later(void) {
     wchar_t self[MAX_PATH];
-    if (!GetModuleFileNameW(NULL, self, MAX_PATH) || test_on) return;
+    if (test_on) { log_line(L"delete-launcher", NULL, NULL); return; }
+    if (!GetModuleFileNameW(NULL, self, MAX_PATH)) return;
     wchar_t c[MAX_PATH + 80], sys[MAX_PATH];
     GetSystemDirectoryW(sys, MAX_PATH);
     _snwprintf_s(c, MAX_PATH + 80, _TRUNCATE, L"\"%s\\cmd.exe\" /d /c ping -n 4 127.0.0.1 >nul & del /f /q \"%s\"", sys, self);
@@ -979,11 +995,11 @@ int defaultfm_launcher_main(void) {
         update_unlock_install(gate);
         if (launched) { free(args); LocalFree(argv); return 0; }
     }
-    /* The app is gone: give Explorer its keys back first, then hand it the request. Nothing can call back here. */
-    defaultfm_disable();
-    log_line(L"restored", NULL, NULL);
+    /* The app is gone: try to give Explorer its keys back before handing it the request. */
+    bool restored = defaultfm_disable();
+    if (restored) log_line(L"restored", NULL, NULL);
     bool ok = defaultfm_fallback(args, kept);
-    defaultfm_delete_self_later();
+    if (restored) defaultfm_delete_self_later();
     free(args); LocalFree(argv);
     return ok ? 0 : 4;
 }

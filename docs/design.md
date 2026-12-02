@@ -392,7 +392,8 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   Win+E and other programs start a copy of the app, the launcher (`%LOCALAPPDATA%\dio-file-manager`). Only the
   registered app, the exe whose full path is the saved App path (compared after normalising the path), keeps it
   current: at each start it compares the launcher byte by byte (not only the size) beside the window, and replaces it
-  through a temporary name when it differs, and it also adds a missing open verb. Any other copy (a test build, a
+  through a temporary name when it differs, and it also adds a missing open verb. A launcher still mapped by a
+  resident on another desktop can be renamed before the new copy is moved into place. Any other copy (a test build, a
   worktree build, a moved exe) leaves the launcher and the keys alone; turning the switch on from that copy
   registers it. Its start-up cost on the UI thread is about 0.1 ms.
   Win+E is registered on both verbs of Windows' Win+E class, `opennewwindow` and `open` (Windows' own copy sends
@@ -425,8 +426,12 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
     The app tells the process through a window message (`resident_release`); a process that never got the hotkey
     (Explorer still owns Win+E) just ends. The same bridge starts when the process finds the app gone: the keys go
     back, this press opens Explorer's window, and it ends with the Explorer that ran then; when a shell command cannot be
-    put back it stays as it is, with E and the Run entry kept, and tries again at the next press. Turning the switch on again
+    put back it keeps running and tries again at the next press. Restoring DisabledHotkeys and removing the Run
+    entry is still attempted when a folder command cannot be restored. Turning the switch on again
     replaces a bridge by a fresh process (`resident_end_bridge`).
+  - **Explicit Win+E recovery.** An ordinary turn-off leaves DisabledHotkeys untouched when its saved value is
+    missing. With the switch off and no resident running, `--default-fm reset-wine` removes E and e from the
+    value, preserving other letters and its registry type. Explorer reads the change at its next start.
   - **The launcher after a turn-off.** With no process the launcher is deleted at once. A bridge runs from it, so
     the delete waits: a `RunOnce` entry (`Dio File Manager launcher cleanup`) starts the registered app as
     `"<app>" --cleanup-launcher` at the next sign-in. That is a GUI-subsystem exe that returns before any window

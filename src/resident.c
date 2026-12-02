@@ -141,6 +141,32 @@ bool resident_keys_restore(void) {
     return ok;
 }
 
+bool resident_keys_reset_wine(void) {
+    HKEY adv;
+    LONG r = RegOpenKeyExW(HKEY_CURRENT_USER, dfm_adv_base(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &adv);
+    if (r) return dfm_is_missing(r);
+    const DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    DWORD type, n = 0;
+    r = RegGetValueW(adv, NULL, HOTKEYS, flags, NULL, NULL, &n);
+    if (!r) {
+        n += sizeof(wchar_t);   /* RegGetValueW can add a missing terminator */
+        wchar_t *value = malloc(n);
+        r = value ? RegGetValueW(adv, NULL, HOTKEYS, flags, &type, value, &n) : ERROR_OUTOFMEMORY;
+        if (!r && has_e(value)) {
+            wchar_t *out = value;
+            for (const wchar_t *p = value; *p; p++) {
+                if (*p != L'E' && *p != L'e') *out++ = *p;
+            }
+            *out = 0;
+            r = out == value ? RegDeleteValueW(adv, HOTKEYS) :
+                RegSetValueExW(adv, HOTKEYS, 0, type, (BYTE *)value, (DWORD)((out - value + 1) * sizeof *value));
+        }
+        free(value);
+    }
+    RegCloseKey(adv);
+    return !r || dfm_is_missing(r);
+}
+
 /* ---- the process, seen from the app ---- */
 
 bool resident_running(void) {

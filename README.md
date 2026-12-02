@@ -46,14 +46,20 @@ For Windows (x64), tested on Windows 11 and not yet on Windows 10. There are fou
 **With your coding agent.** Paste this into Claude Code, Codex or another coding agent. It takes under a minute:
 
 ```text
-Install Dio File Manager on this Windows PC and make it my default file manager. In PowerShell, run:
+Install and open Dio File Manager on this Windows PC. In PowerShell, run:
 
 irm https://github.com/omid3098/dio-file-manager/releases/latest/download/install.ps1 | iex
-
-Then tell me to press Win+E.
 ```
 
-**Yourself, in PowerShell.** Run the same line. It installs or updates the app for your user only, adds it to the Start menu and makes it the program Windows opens folders with, Win+E included. [install.ps1](install.ps1) is the script it runs. To give folders back to Explorer, run `dio-file-manager.exe --default-fm off` from `%LOCALAPPDATA%\Programs\Dio File Manager`.
+**Yourself, in PowerShell.** Run the same line. It installs or updates the app for your user, adds it to the Start menu and opens it. Updates keep your current default file manager setting. [install.ps1](install.ps1) is the script it runs.
+
+To opt in, open the main menu (≡) and choose **Use as Default File Manager**. To turn it off, clear the same option or run this in PowerShell:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Dio File Manager\dio-file-manager.exe" --default-fm off
+```
+
+If Win+E still fails after an interrupted setup, turn off Default File Manager first, then run the same command with `reset-wine` in place of `off`. This removes E from Windows' disabled hotkeys. Sign out and back in so Explorer reads the change. If the command says Dio still holds Win+E, sign out and back in before retrying it.
 
 **By hand.** Download `dio-file-manager.exe` from the [latest release](https://github.com/omid3098/dio-file-manager/releases/latest), put it in a folder of your own and run it. The file is not signed, so Windows may warn you the first time.
 
@@ -91,12 +97,18 @@ Then open **Dio File Manager** from the Start menu. It opens your Home folder in
 
 To update while a window is open, rename the running `dio-file-manager.exe` to `dio-file-manager.old.exe`, then copy the new one to the normal path.
 
+### Uninstall
+
+1. Turn off **Use as Default File Manager**. If turning it off reports an error, retry before removing the app.
+2. Close Dio File Manager. Delete the installed folder `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in your Start menu's Programs folder (`shell:Programs`). For a manual install, delete the executable from the folder you chose.
+
 ### Command line
 
 - `--path DIR` starts in a folder.
 - `--view grid` or `--view list` picks the view; `--theme light` or `--theme dark` picks the theme.
 - `--shot OUT.png` draws the window into a picture file without showing it. It also takes `--size WxH` and `--select NAME`.
-- `--default-fm on` makes it the program Windows opens folders with, Win+E included; `--default-fm off` gives that back to Explorer, and `--default-fm status` exits with 0 while it is on.
+- `--default-fm on` makes Dio the default file manager, including Win+E. `--default-fm off` restores the previous settings. `--default-fm status` exits with 0 while it is on.
+- `--default-fm reset-wine` removes E from Windows' disabled hotkeys after Default File Manager is off and its Win+E helper has stopped.
 
 ## Development
 

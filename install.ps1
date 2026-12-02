@@ -1,8 +1,10 @@
-# Installs Dio File Manager for the current Windows user (no administrator rights) and makes it the program
-# Windows opens folders with, Win+E included. Run it again to update.
+# Installs and opens Dio File Manager for the current Windows user. Run it again to update.
 #   irm https://github.com/omid3098/dio-file-manager/releases/latest/download/install.ps1 | iex
+# Use -Default when running the script directly, or set DFM_INSTALL_DEFAULT=1 before the line above to opt in.
 # To give folders and Win+E back to Explorer:
 #   & "$env:LOCALAPPDATA\Programs\Dio File Manager\dio-file-manager.exe" --default-fm off
+
+param([switch]$Default)
 
 & {
     $ErrorActionPreference = 'Stop'
@@ -12,23 +14,36 @@
     $url = 'https://github.com/omid3098/dio-file-manager/releases/latest/download/dio-file-manager.exe'
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\Dio File Manager'
     $exe = Join-Path $dir 'dio-file-manager.exe'
-    $new = "$exe.download"
+    $id = [Guid]::NewGuid().ToString('N')
+    $new = "$exe.download-$id"
+    $old = "$exe.old-$id.exe"
+    $update = Test-Path -LiteralPath $exe -PathType Leaf
 
     New-Item -ItemType Directory -Force $dir | Out-Null
     Write-Host 'Downloading Dio File Manager...'
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
+        $download = [IO.File]::OpenRead($new)
+        try {
+            if ($download.Length -lt 64 -or $download.ReadByte() -ne 77 -or $download.ReadByte() -ne 90) {
+                throw 'The downloaded file is not a Windows executable.'
+            }
+        } finally { $download.Dispose() }
 
-    # A running copy cannot be replaced, but it can be renamed; it keeps running until its window closes.
-    if (Test-Path $exe) {
-        try { Remove-Item $exe -Force }
+        # A running copy can be renamed, and stays available for rollback until the new copy is in place.
+        if ($update) { Move-Item -LiteralPath $exe -Destination $old }
+        try { Move-Item -LiteralPath $new -Destination $exe }
         catch {
-            $old = Join-Path $dir 'dio-file-manager.old.exe'
-            try { Remove-Item $old -Force -ErrorAction SilentlyContinue } catch {}
-            if (Test-Path $old) { $old = Join-Path $dir ('dio-file-manager.old-{0:yyyyMMddHHmmss}.exe' -f (Get-Date)) }
-            Move-Item $exe $old
+            if ($update) {
+                try { Move-Item -LiteralPath $old -Destination $exe }
+                catch { throw "Could not install or restore Dio File Manager. The previous executable is at $old. $_" }
+            }
+            throw
         }
+        if ($update) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+    } finally {
+        Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
     }
-    Move-Item $new $exe
 
     $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Dio File Manager.lnk'
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
@@ -37,11 +52,19 @@
     $shortcut.IconLocation = "$exe,0"
     $shortcut.Save()
 
-    # Not Start-Process -Wait: turning it on leaves a small Win+E helper running, and -Wait would wait for it too.
-    $p = Start-Process -FilePath $exe -ArgumentList '--default-fm', 'on' -PassThru -WindowStyle Hidden
-    $p.WaitForExit()
-    if ($p.ExitCode -ne 0) { throw "Dio File Manager is installed in $dir, but Windows did not take it as the folder program (exit code $($p.ExitCode))." }
+    $useDefault = $Default -or $env:DFM_INSTALL_DEFAULT -eq '1'
+    if ($update -and -not $useDefault) {
+        $p = Start-Process -FilePath $exe -ArgumentList '--default-fm', 'status' -PassThru -WindowStyle Hidden
+        $p.WaitForExit()
+        $useDefault = $p.ExitCode -eq 0
+    }
+    if ($useDefault) {
+        # Wait only for this process. The Win+E helper can stay running.
+        $p = Start-Process -FilePath $exe -ArgumentList '--default-fm', 'on' -PassThru -WindowStyle Hidden
+        $p.WaitForExit()
+        if ($p.ExitCode -ne 0) { throw "Dio File Manager is installed in $dir, but the Default File Manager setup failed (exit code $($p.ExitCode))." }
+    }
 
-    Write-Host "Dio File Manager is installed in $dir and opens folders now. Press Win+E to try it."
-    Write-Host "To give folders back to Explorer: & `"$exe`" --default-fm off"
+    Start-Process -FilePath $exe -NoNewWindow
+    Write-Host "Dio File Manager is installed in $dir."
 }
