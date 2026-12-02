@@ -43,11 +43,15 @@ static wchar_t typed[16];       /* letters typed while no field has the keyboard
 static int typed_n;
 static float zoom_wheel;
 static int delete_mods;
-static bool block_enter_repeat, block_space_repeat;
+static bool block_enter_repeat, block_space_repeat, block_delete_repeat;
+static bool delete_held, delete_focus_moved;
+
+bool app_delete_focus_moved(void) { return delete_focus_moved; }
 
 void app_guard_delete_repeats(cui_ctx *ui) {
     block_enter_repeat |= cui_key_down(ui, CUI_KEY_ENTER);
     block_space_repeat |= cui_key_down(ui, CUI_KEY_SPACE);
+    block_delete_repeat |= delete_held;
 }
 
 float app_zoom_wheel(void) { float dy = zoom_wheel; zoom_wheel = 0; return dy; }
@@ -73,6 +77,15 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_DFM_TERMINAL) { act_terminal_failed((void *)l); return 0; }
     if (m == WM_COPYDATA && test_mode && l && ((COPYDATASTRUCT *)l)->dwData == 0x44464B) {
         /* Drive the actual key handlers in one message, so no frame can split the test sequence. */
+        const COPYDATASTRUCT *batch = (const COPYDATASTRUCT *)l;
+        if (batch->cbData == sizeof(DWORD) && batch->lpData) {
+            DWORD move = *(const DWORD *)batch->lpData;
+            SendMessageW(h, WM_KEYDOWN, VK_RETURN, 1);
+            SendMessageW(h, WM_KEYUP, VK_RETURN, 0xC0000001);
+            SendMessageW(h, WM_KEYDOWN, move, 1);
+            SendMessageW(h, WM_KEYUP, move, 0xC0000001);
+            return TRUE;
+        }
         BYTE state[256];
         if (!GetKeyboardState(state)) return FALSE;
         BYTE shift = state[VK_SHIFT];
@@ -130,19 +143,33 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (m == WM_CHAR && w > 0x20 && w != 0x7F && typed_n < 15 &&
         !(GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) typed[typed_n++] = (wchar_t)w;
-    if (m == WM_CHAR && w == VK_SPACE && (l & (1L << 30)) && block_space_repeat) return 0;
+    bool prompt = act_delete_prompt_open();
+    bool repeat = (l & (1L << 30)) != 0;
+    if (prompt && (m == WM_ACTIVATE || m == WM_SETFOCUS || m == WM_KILLFOCUS))
+        ui_delete_prompt_discard_input(A.ui);
+    if (m == WM_CHAR && w == VK_SPACE && repeat && (prompt || block_space_repeat)) return 0;
     if (m == WM_KEYDOWN && w == VK_TAB && ui_ghost_grab_tab()) return 0;
     bool key_down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
-    if (key_down && w == VK_DELETE) {
-        /* CUI keeps the most recent modifiers, even when Delete was pressed earlier in the batch. */
-        delete_mods = (GetKeyState(VK_SHIFT) & 0x8000) ? CUI_MOD_SHIFT : 0;
-        if ((GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000)
-            delete_mods |= CUI_MOD_CTRL;
+    bool key_up = m == WM_KEYUP || m == WM_SYSKEYUP;
+    if (prompt && key_down && (w == VK_TAB || w == VK_LEFT || w == VK_RIGHT)) delete_focus_moved = true;
+    if ((key_down || key_up) && w == VK_DELETE) {
+        delete_held = key_down;
+        if (key_down && repeat && (prompt || block_delete_repeat)) { block_delete_repeat = true; return 0; }
+        block_delete_repeat = prompt && key_down;
+        if (key_down) {
+            /* CUI keeps the most recent modifiers, even when Delete was pressed earlier in the batch. */
+            delete_mods = (GetKeyState(VK_SHIFT) & 0x8000) ? CUI_MOD_SHIFT : 0;
+            if ((GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000)
+                delete_mods |= CUI_MOD_CTRL;
+        }
     }
-    if ((key_down || m == WM_KEYUP || m == WM_SYSKEYUP) && (w == VK_RETURN || w == VK_SPACE)) {
+    if ((key_down || key_up) && (w == VK_RETURN || w == VK_SPACE)) {
         bool *blocked = w == VK_RETURN ? &block_enter_repeat : &block_space_repeat;
-        if (key_down && (l & (1L << 30)) && *blocked) return 0;
+        if (key_down && repeat && (prompt || *blocked)) { *blocked = true; return 0; }
         *blocked = false;
+        if (prompt && key_down && w == VK_RETURN &&
+            ((l & (1L << 29)) || ((GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000)))
+            return 0;
     }
     if (m == WM_KEYDOWN || m == WM_KEYUP) {
         if (w == VK_ADD) w = VK_OEM_PLUS;
@@ -952,6 +979,7 @@ static void test_snapshot(const char *base) {
     fprintf(f, ",\"place\":%d,\"drive\":", app_at_place(2));
     json_text(f, A.drive_n ? A.drives[0].root : "");
     act_test_snapshot(f);
+    fprintf(f, ",\"delete_title\":"); json_text(f, ui_delete_prompt_title(A.ui));
     ui_ghost_snapshot(f);
     ui_what_snapshot(f);
     dnd_snapshot(f);
@@ -978,6 +1006,7 @@ static void window_frame(cui_ctx *ui, void *user) {
     QueryPerformanceCounter(&t0);
     float zv_before = A.zv;
     frame();
+    delete_focus_moved = false;
     cmp_frame_end();
     QueryPerformanceCounter(&t1);
     QueryPerformanceFrequency(&hz);

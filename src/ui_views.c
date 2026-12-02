@@ -179,14 +179,15 @@ void ui_fresh_bar(void) {
     cui_separator(ui);
 }
 
-enum ctx_act views_trash_menu(bool ctx_item) {
+enum ctx_act views_trash_menu(bool ctx_item, bool *keyboard) {
     enum ctx_act act = CTX_NONE;
     cui_ctx *ui = A.ui;
     bool busy = views_task_busy();
     if (ctx_item && A.sel_n > 0) {
         if (ctxmenu_item(ui, "Restore", .icon = CUI_ICON_UNDO_2, .disabled = busy)) act = CTX_TRASH_RESTORE;
         cui_menu_separator(ui);
-        if (ctxmenu_item(ui, "Delete Permanently", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete", .disabled = busy)) act = CTX_TRASH_DELETE;
+        enum ctxmenu_pick pick = ctxmenu_item(ui, "Delete Permanently", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete", .disabled = busy);
+        if (pick) { *keyboard = pick == CTXMENU_KEYBOARD; act = CTX_TRASH_DELETE; }
     } else {
         if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
         if (ctxmenu_item(ui, "Empty Trash\xE2\x80\xA6", .icon = CUI_ICON_TRASH_2, .disabled = A.vis_n == 0 || busy)) act = CTX_TRASH_EMPTY;
@@ -235,6 +236,7 @@ void views_frame(void) {
 }
 
 bool views_modal_open(void) { return V.delete_open || V.empty_open; }
+bool views_delete_prompt_open(void) { return V.delete_open; }
 int views_state(void) { return (V.delete_open ? 1 : 0) | (V.empty_open ? 2 : 0) | (views_task_busy() ? 4 : 0); }
 
 /* ---- Other Locations ---- */

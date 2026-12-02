@@ -13,8 +13,15 @@
 #ifdef DFM_SHELL_TEST
 BOOL WINAPI shell_test_execute(SHELLEXECUTEINFOW *info);
 HRESULT WINAPI shell_test_chooser(HWND owner, const OPENASINFO *info);
+DWORD WINAPI shell_test_attributes(LPCWSTR path);
+HANDLE WINAPI shell_test_follow(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
+                                DWORD creation, DWORD flags, HANDLE template_file);
+HRESULT WINAPI shell_test_association(ASSOCF flags, ASSOCSTR kind, LPCWSTR ext, LPCWSTR verb, LPWSTR out, DWORD *size);
 #define ShellExecuteExW shell_test_execute
 #define SHOpenWithDialog shell_test_chooser
+#define GetFileAttributesW shell_test_attributes
+#define CreateFileW shell_test_follow
+#define AssocQueryStringW shell_test_association
 #endif
 
 /* Private-desktop checks must not activate a broker on the user's desktop. */
@@ -62,45 +69,68 @@ static HRESULT attributes(const char *path, const wchar_t *wide, DWORD *attrs) {
         wide = extended;
     }
     *attrs = GetFileAttributesW(wide);
-    DWORD err = *attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
-    free(extended);
-    return *attrs != INVALID_FILE_ATTRIBUTES ? S_OK : err ? HRESULT_FROM_WIN32(err) : E_FAIL;
-}
-
-static void link_target(const wchar_t *path, wchar_t *target, int cap) {
-    IShellLinkW *link = NULL;
-    IPersistFile *file = NULL;
-    target[0] = 0;
-    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link))) return;
-    if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file))) {
-        /* Read the saved path only. Resolve can search or show a dialog. */
-        if (FAILED(IPersistFile_Load(file, path, STGM_READ)) ||
-            IShellLinkW_GetPath(link, target, cap, NULL, 0) != S_OK) target[0] = 0;
-        IPersistFile_Release(file);
+    HRESULT hr = S_OK;
+    if (*attrs == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+        hr = err ? HRESULT_FROM_WIN32(err) : E_FAIL;
+    } else if ((*attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == FILE_ATTRIBUTE_REPARSE_POINT) {
+        /* GetFileAttributesW describes the reparse point itself. Open through it to check the target. */
+        HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  NULL, OPEN_EXISTING, 0, NULL);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        else {
+            DWORD err = GetLastError();
+            if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED)
+                hr = err ? HRESULT_FROM_WIN32(err) : E_FAIL;
+        }
     }
-    IShellLinkW_Release(link);
+    free(extended);
+    return hr;
 }
 
 static HRESULT association(const wchar_t *path) {
     const wchar_t *ext = PathFindExtensionW(path);
-    DWORD size = 0;
-    if (!*ext) return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
-    HRESULT hr = AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID, ext, NULL, NULL, &size);
-    return hr == HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION) ? hr : S_OK;
+    static const ASSOCSTR handlers[] = {ASSOCSTR_COMMAND, ASSOCSTR_DELEGATEEXECUTE, ASSOCSTR_DROPTARGET, ASSOCSTR_APPID};
+    if (*ext) for (size_t i = 0; i < _countof(handlers); i++) {
+        DWORD size = 0;
+        if (SUCCEEDED(AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, handlers[i], ext, NULL, NULL, &size)) && size > 1)
+            return S_OK;
+    }
+    return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+}
+
+static HRESULT link_association(const wchar_t *path, char **target) {
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    HRESULT hr = CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link);
+    if (FAILED(hr)) return hr;
+    hr = IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file);
+    if (SUCCEEDED(hr)) {
+        hr = IPersistFile_Load(file, path, STGM_READ);
+        if (SUCCEEDED(hr)) for (int attempt = 0; attempt < 2; attempt++) {
+            wchar_t resolved[2048] = {0};
+            DWORD attrs;
+            hr = IShellLinkW_GetPath(link, resolved, (int)_countof(resolved), NULL, 0);
+            if (FAILED(hr) || !resolved[0]) break;   /* Shell namespace and advertised shortcuts can lack a path. */
+            *target = dfm_utf8(resolved);
+            if (!*target) { hr = HRESULT_FROM_WIN32(GetLastError()); break; }
+            hr = attributes(*target, resolved, &attrs);
+            if (SUCCEEDED(hr)) { if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) hr = association(resolved); break; }
+            if (attempt || (hr != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && hr != HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))) break;
+            if (IShellLinkW_Resolve(link, NULL, SLR_NO_UI | SLR_NOSEARCH | SLR_NOUPDATE) != S_OK) break;
+            free(*target); *target = NULL;
+        }
+        IPersistFile_Release(file);
+    }
+    IShellLinkW_Release(link);
+    return hr;
 }
 
 static HRESULT check_association(const char *path, const wchar_t *wide, char **target) {
     DWORD attrs;
     HRESULT hr = attributes(path, wide, &attrs);
     if (FAILED(hr) || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return hr;
-    if (_wcsicmp(PathFindExtensionW(wide), L".lnk")) return association(wide);
-    wchar_t resolved[2048];
-    link_target(wide, resolved, (int)_countof(resolved));
-    if (!resolved[0]) return S_OK;   /* Shell namespace and advertised shortcuts can lack a file path. */
-    *target = dfm_utf8(resolved);
-    if (!*target) return HRESULT_FROM_WIN32(GetLastError());
-    hr = attributes(*target, resolved, &attrs);
-    return FAILED(hr) || (attrs & FILE_ATTRIBUTE_DIRECTORY) ? hr : association(resolved);
+    return _wcsicmp(PathFindExtensionW(wide), L".lnk") ? association(wide) : link_association(wide, target);
 }
 
 HRESULT shell_open_no_fallback(HWND owner, const char *path, char **target) {
@@ -109,14 +139,17 @@ HRESULT shell_open_no_fallback(HWND owner, const char *path, char **target) {
     *target = NULL;
     if (!w) return HRESULT_FROM_WIN32(GetLastError());
     /* NO_UI suppresses error boxes. Windows can still broker a chooser for an unknown type. */
-    if (!PathIsURLW(w) && (!test_log || GetEnvironmentVariableW(L"DFM_TEST_OPEN_ASSOC", NULL, 0)))
+    BOOL url = PathIsURLW(w);
+    if (!url && (!test_log || GetEnvironmentVariableW(L"DFM_TEST_OPEN_ASSOC", NULL, 0)))
         hr = check_association(path, w, target);
     if (SUCCEEDED(hr)) {
         wchar_t args[32768];
         _snwprintf_s(args, 32768, _TRUNCATE, L"\"%s\"", w);
         hr = test_launch(L"DFM_TEST_OPEN", args, NULL);
-        if (hr == S_FALSE) hr = logged("open", path) ? S_OK : execute(owner, w, L"open", 0);
+        if (hr == S_FALSE) hr = logged("open", path) ? S_OK : execute(owner, w, NULL, 0);
     }
+    if (hr == HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION) && !*target && !url && !_wcsicmp(PathFindExtensionW(w), L".lnk"))
+        hr = HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
     free(w);
     if (hr != HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)) { free(*target); *target = NULL; }
     return quiet_cancel(hr);

@@ -75,8 +75,9 @@ static void cascade_keys(cui_ctx *ui) {
         l->highlight = cascade_next(l, from, dir); l->keyboard = true;
         ui->kpressed[CUI_KEY_DOWN] = ui->kpressed[CUI_KEY_UP] = 0;
     }
-    cascade_enter = ui->kpressed[CUI_KEY_ENTER]; cascade_right = ui->kpressed[CUI_KEY_RIGHT];
-    ui->kpressed[CUI_KEY_ENTER] = ui->kpressed[CUI_KEY_RIGHT] = 0;
+    cascade_enter = ui->kpressed[CUI_KEY_ENTER] || ui->kpressed[CUI_KEY_SPACE];
+    cascade_right = ui->kpressed[CUI_KEY_RIGHT];
+    ui->kpressed[CUI_KEY_ENTER] = ui->kpressed[CUI_KEY_SPACE] = ui->kpressed[CUI_KEY_RIGHT] = 0;
 }
 static bool cascade_begin(cui_ctx *ui, int d, cui_id id) {
     cui_popup *p = cui__popup_get(ui, id, false);
@@ -131,9 +132,9 @@ static void paint_cascade_row(cui_ctx *ui, cui_node *n, void *data) {
     if (r->submenu) cui_draw_icon(ui, CUI_ICON_CHEVRON_RIGHT, (cui_rect){b.x+b.w-26,y,16,16}, 16, secondary);
     else if (r->flags & SM_CHECKED) cui_draw_icon(ui, (r->flags & SM_RADIO) ? CUI_ICON_CIRCLE_DOT : CUI_ICON_CHECK, (cui_rect){b.x+b.w-26,y,16,16}, 16, fg);
 }
-static bool cascade_item(cui_ctx *ui, const char *label, const char *shortcut, const char *icon, cui_texture tex, unsigned flags, bool submenu) {
+static enum ctxmenu_pick cascade_item(cui_ctx *ui, const char *label, const char *shortcut, const char *icon, cui_texture tex, unsigned flags, bool submenu) {
     cascade_level *l = cascade + cascade_depth;
-    if (l->count >= CASCADE_ROWS) return false;
+    if (l->count >= CASCADE_ROWS) return CTXMENU_NONE;
     int index = l->count++;
     cascade_row *r = l->rows + index;
     uint32_t identity[] = {menu_session, shell_session, (uint32_t)cascade_depth, (uint32_t)index, row_command, l->parent_row};
@@ -167,12 +168,15 @@ static bool cascade_item(cui_ctx *ui, const char *label, const char *shortcut, c
         if (r->rect.y < l->view.y) st->ty = st->y - (l->view.y - r->rect.y);
         else if (r->rect.y + r->rect.h > l->view.y + l->view.h) st->ty = st->y + r->rect.y + r->rect.h - l->view.y - l->view.h;
     }
-    bool chosen = !(flags & SM_DISABLED) && (hit.clicked || (cascade_depth == key_depth && cascade_enter && l->highlight == index));
-    if (chosen) { cascade_enter = false; if (!submenu) cui__close_all_popups(ui); }
-    return chosen;
+    if (flags & SM_DISABLED) return CTXMENU_NONE;
+    bool keyboard = cascade_depth == key_depth && cascade_enter && l->highlight == index;
+    if (!hit.clicked && !keyboard) return CTXMENU_NONE;
+    cascade_enter = false;
+    if (!submenu) cui__close_all_popups(ui);
+    return hit.clicked ? CTXMENU_MOUSE : CTXMENU_KEYBOARD;
 }
-bool ctxmenu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *o) {
-    if (cascade_depth < 0) return cui_menu_item_ex(ui, label, o);
+enum ctxmenu_pick ctxmenu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *o) {
+    if (cascade_depth < 0) return cui_menu_item_ex(ui, label, o) ? CTXMENU_MOUSE : CTXMENU_NONE;
     return cascade_item(ui, label, o->shortcut, o->icon, 0, (o->disabled ? SM_DISABLED : 0) | (o->checked ? SM_CHECKED : 0), false);
 }
 cui_rect ctxmenu_last_rect(void) {

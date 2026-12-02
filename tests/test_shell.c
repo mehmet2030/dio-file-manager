@@ -5,6 +5,7 @@
 #include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -16,11 +17,52 @@ static DWORD execute_error;
 static HRESULT chooser_result;
 static unsigned executes, choosers;
 static wchar_t chosen[MAX_PATH];
+static BOOL real_associations;
+static DWORD follow_error;
+
+/* Windows 11 probe results. Developer and CI machines can have different registered apps. */
+static const struct { const wchar_t *leaf; ASSOCSTR handler; } types[] = {
+    {L"sample.txt", ASSOCSTR_COMMAND}, {L"sample.jpg", ASSOCSTR_DELEGATEEXECUTE},
+    {L"sample.png", ASSOCSTR_DELEGATEEXECUTE}, {L"sample.webp", ASSOCSTR_DELEGATEEXECUTE},
+    {L"sample.heic", ASSOCSTR_DELEGATEEXECUTE}, {L"sample.mp4", ASSOCSTR_DELEGATEEXECUTE},
+    {L"sample.exe", ASSOCSTR_COMMAND}, {L"sample.bat", ASSOCSTR_COMMAND},
+    {L"sample.cmd", ASSOCSTR_COMMAND}, {L"sample.com", ASSOCSTR_COMMAND},
+    {L"sample.msi", ASSOCSTR_COMMAND}, {L"sample.url", ASSOCSTR_COMMAND},
+    {L"sample.aiff", ASSOCSTR_COMMAND}, {L"sample.iso", ASSOCSTR_COMMAND},
+    {L"sample.dll", 0}, {L"sample.sys", 0}, {L"sample.dfm-noassoc-probe", 0}, {L"README", 0}
+};
+
+HRESULT WINAPI shell_test_association(ASSOCF flags, ASSOCSTR kind, LPCWSTR ext, LPCWSTR verb, LPWSTR out, DWORD *size) {
+    CHECK(flags == ASSOCF_INIT_IGNOREUNKNOWN && verb == NULL);
+    if (real_associations) return AssocQueryStringW(flags, kind, ext, verb, out, size);
+    CHECK(out == NULL);
+    for (size_t i = 0; i < _countof(types); i++) if (!wcscmp(ext, PathFindExtensionW(types[i].leaf))) {
+        if (kind == types[i].handler || (kind == ASSOCSTR_PROGID && (!wcscmp(ext, L".dll") || !wcscmp(ext, L".sys")))) {
+            *size = 10;
+            return S_FALSE;
+        }
+    }
+    return NO_ASSOC;
+}
+
+DWORD WINAPI shell_test_attributes(LPCWSTR path) {
+    DWORD attrs = GetFileAttributesW(path);
+    return follow_error ? attrs | FILE_ATTRIBUTE_REPARSE_POINT : attrs;
+}
+
+HANDLE WINAPI shell_test_follow(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
+                                DWORD creation, DWORD flags, HANDLE template_file) {
+    CHECK(access == 0 && share == (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE));
+    CHECK(creation == OPEN_EXISTING && !(flags & FILE_FLAG_OPEN_REPARSE_POINT));
+    if (!follow_error) return CreateFileW(path, access, share, security, creation, flags, template_file);
+    SetLastError(follow_error);
+    return INVALID_HANDLE_VALUE;
+}
 
 /* Deliberately never call either launching API, including when NO_UI is set. */
 BOOL WINAPI shell_test_execute(SHELLEXECUTEINFOW *info) {
     CHECK(info->fMask & SEE_MASK_FLAG_NO_UI);
-    CHECK(!wcscmp(info->lpVerb, L"open"));
+    CHECK(info->lpVerb == NULL);  /* For AIFF and ISO this leaves Play and mount to the Shell. */
     executes++;
     SetLastError(execute_error);
     return execute_ok;
@@ -70,6 +112,66 @@ static void probe(const char *label, const wchar_t *path, HRESULT expected, cons
     free(utf8);
 }
 
+static void check_types(const wchar_t *folder) {
+    char *file_types[2] = {0};
+    for (size_t i = 0; i < _countof(types); i++) {
+        wchar_t *wide = dfm_join(folder, types[i].leaf);
+        char *path = dfm_utf8(wide);
+        CHECK(wide && path);
+        touch(wide);
+        printf("Association fixture %s\n", path);
+        if (types[i].handler) {
+            unsigned before = executes, choices = choosers;
+            CHECK(shell_open(NULL, path) == S_OK && executes == before + 1 && choosers == choices);
+        } else probe("no handler", wide, NO_ASSOC, wide);
+        const wchar_t *ext = PathFindExtensionW(wide);
+        if (!wcscmp(ext, L".dll")) file_types[0] = path;
+        else if (!wcscmp(ext, L".sys")) file_types[1] = path;
+        else { CHECK(DeleteFileW(wide)); free(path); }
+        free(wide);
+    }
+    unsigned before = executes, choices = choosers;
+    for (size_t i = 0; i < _countof(file_types); i++) {
+        char *target;
+        CHECK(file_types[i] && shell_open_no_fallback(NULL, file_types[i], &target) == NO_ASSOC && !target);
+        wchar_t *wide = dfm_wide(file_types[i]);
+        CHECK(wide && DeleteFileW(wide));
+        free(wide); free(file_types[i]);
+    }
+    CHECK(executes == before && choosers == choices);
+}
+
+static void check_dangling(const wchar_t *folder, const wchar_t *missing, const wchar_t *file, const char *path) {
+    wchar_t *symlink = dfm_join(folder, L"dangling.dfm-noassoc");
+    CHECK(symlink);
+    if (CreateSymbolicLinkW(symlink, missing, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        char *utf8 = dfm_utf8(symlink);
+        CHECK(utf8);
+        probe("dangling NTFS symlink", symlink, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), NULL);
+        unsigned choices = choosers;
+        CHECK(shell_open_with(NULL, utf8) == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && choosers == choices);
+        CHECK(DeleteFileW(symlink));
+        free(utf8);
+    } else printf("Unprivileged CreateSymbolicLinkW unavailable (Win32 %lu). Exercising the reparse seam.\n", GetLastError());
+    free(symlink);
+    const DWORD missing_errors[] = {ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_CANT_ACCESS_FILE};
+    for (size_t i = 0; i < _countof(missing_errors); i++) {
+        follow_error = missing_errors[i];
+        HRESULT hr = HRESULT_FROM_WIN32(follow_error);
+        probe("reparse target failure", file, hr, NULL);
+        unsigned choices = choosers;
+        CHECK(shell_open_with(NULL, path) == hr && choosers == choices);
+    }
+    const DWORD reachable_errors[] = {ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED};
+    for (size_t i = 0; i < _countof(reachable_errors); i++) {
+        follow_error = reachable_errors[i];
+        unsigned before = executes, choices = choosers;
+        CHECK(shell_open(NULL, path) == S_OK && executes == before + 1 && choosers == choices);
+        CHECK(shell_open_with(NULL, path) == S_OK && choosers == choices + 1);
+    }
+    follow_error = 0;
+}
+
 int main(void) {
     wchar_t *root = dfm_wide(DFM_TEST_WORK), folder[MAX_PATH], name[64];
     CHECK(root);
@@ -78,6 +180,9 @@ int main(void) {
     CHECK(CreateDirectoryW(folder, NULL));
     free(root);
     CHECK(SUCCEEDED(OleInitialize(NULL)));
+    real_associations = GetEnvironmentVariableW(L"DFM_TEST_REAL_ASSOC", NULL, 0) != 0;
+    check_types(folder);
+    executes = choosers = 0;
     CHECK(swprintf_s(name, _countof(name), L"unknown.dfm-noassoc-%lu", GetCurrentProcessId()) > 0);
     wchar_t *unknown = dfm_join(folder, name), *extensionless = dfm_join(folder, L"extensionless"),
             *missing = dfm_join(folder, L"missing.dfm-noassoc"), *link = dfm_join(folder, L"target.lnk"),
@@ -90,9 +195,18 @@ int main(void) {
     probe("missing file", missing, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), NULL);
     probe("shortcut to unassociated file", link, NO_ASSOC, unknown);
     probe("broken shortcut", broken, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), NULL);
+    /* Windows tracks a rename with the same extension. Changing file type can invalidate the saved target. */
+    CHECK(swprintf_s(name, _countof(name), L"renamed%s", PathFindExtensionW(unknown)) > 0);
+    wchar_t *renamed = dfm_join(folder, name);
+    CHECK(renamed && MoveFileW(unknown, renamed));
+    probe("shortcut to renamed NTFS target", link, NO_ASSOC, renamed);
+    CHECK(MoveFileW(renamed, unknown));
+    free(renamed);
 
     char *path = dfm_utf8(txt), *absent = dfm_utf8(missing), *directory = dfm_utf8(folder);
     CHECK(path && absent && directory);
+    check_dangling(folder, missing, txt, path);
+    executes = choosers = 0;
     unsigned choices = choosers;
     CHECK(shell_open(NULL, path) == S_OK && executes == 1 && choosers == choices);
     execute_ok = FALSE;

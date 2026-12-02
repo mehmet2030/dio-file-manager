@@ -329,9 +329,9 @@ void act_trash_groups(void) {
     free_paths(all, total);
 }
 
-static void do_trash(void) {
+static void do_trash(bool keyboard) {
     if (A.loc == LOC_FRESH) { act_trash_groups(); return; }
-    if (A.loc == LOC_TRASH) { views_ask_delete(false); return; }
+    if (A.loc == LOC_TRASH) { views_ask_delete(keyboard); return; }
     if (!files_view() || A.sel_n == 0 || A.loc == LOC_RECENT) return;
     size_t n;
     char **p = selected_paths(&n);
@@ -339,7 +339,7 @@ static void do_trash(void) {
     free_paths(p, n);
 }
 
-void act_trash_selection(void) { do_trash(); }
+void act_trash_selection(void) { do_trash(false); }
 
 static void ask_delete_forever(void) {
     if (A.loc == LOC_TRASH) { views_ask_delete(true); return; }
@@ -570,6 +570,8 @@ bool act_modal_open(void) {
     return ui_crash_is_open() || ui_update_is_open() || G.pop != POP_NONE || G.want_pop != POP_NONE || G.delete_open || G.conflict_open || views_modal_open();
 }
 
+bool act_delete_prompt_open(void) { return G.delete_open || views_delete_prompt_open(); }
+
 void act_keys(int delete_mods) {
     update_status u; update_get(&u); if (u.state == UP_APPLYING) return;
     cui_ctx *ui = A.ui;
@@ -583,7 +585,7 @@ void act_keys(int delete_mods) {
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_V)) do_paste();
     if (cui_key_pressed(ui, CUI_KEY_DELETE)) {
         if (delete_mods == CUI_MOD_SHIFT) ask_delete_forever();
-        else if (delete_mods == 0) do_trash();
+        else if (delete_mods == 0) do_trash(true);
         if (act_modal_open()) return;
     }
     if (cui_shortcut(ui, CUI_MOD_ALT, CUI_KEY_ENTER)) properties(A.sel_n > 0);
@@ -596,10 +598,10 @@ void act_pre_frame(void) {
     if (cui_mouse_clicked(A.ui, CUI_MOUSE_RIGHT)) A.ctx_item = false;
 }
 
-static enum ctx_act menu_items(void) {
+static enum ctx_act menu_items(bool *keyboard) {
     cui_ctx *ui = A.ui;
     enum ctx_act act = CTX_NONE;
-    if (A.loc == LOC_TRASH) return views_trash_menu(G.ctx_item);
+    if (A.loc == LOC_TRASH) return views_trash_menu(G.ctx_item, keyboard);
     if (A.loc == LOC_FRESH) {
         if (G.ctx_item && A.sel_n > 0) {
             if (ctxmenu_item(ui, "Open Folder", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter", .disabled = A.sel_n != 1)) act = CTX_OPEN;
@@ -689,7 +691,8 @@ static void context_menu(void) {
     if (ctxmenu_begin(ui, "ctxmenu", open_here)) {
         if (!open_here && G.shell_gen != A.nav_gen) { ctxmenu_end(ui); ui_popups_close_all(ui); return; }
         enum ctx_act act = CTX_NONE;
-        if (G.shell_direct) ctxmenu_shell_items(true); else act = menu_items();
+        bool keyboard = false;
+        if (G.shell_direct) ctxmenu_shell_items(true); else act = menu_items(&keyboard);
         ctxmenu_end(ui);
         if (act) ui_crash_note(CR_CTX_PICK, (uint16_t)act, 0);
         switch (act) {
@@ -706,7 +709,7 @@ static void context_menu(void) {
         case CTX_AI_SUGGEST: ui_ghost_suggest(); break;
         case CTX_AI_WHAT: ui_what_start(); break;
         case CTX_AI_WHY: ui_ghost_why(); break;
-        case CTX_TRASH: do_trash(); break;
+        case CTX_TRASH: do_trash(false); break;
         case CTX_REMOVE_RECENT: remove_recent(); break;
         case CTX_STAR: app_star_toggle_selection(); break;
         case CTX_ADD_SIDEBAR: { int i = first_selected(); char p[FS_PATH_MAX]; if (i >= 0) { app_path_of(i, p, sizeof p); app_sidebar_add(p); } break; }
@@ -716,7 +719,7 @@ static void context_menu(void) {
         case CTX_PASTE: do_paste(); break;
         case CTX_TERMINAL: act_open_terminal(); break;
         case CTX_TRASH_RESTORE: views_restore_selection(); break;
-        case CTX_TRASH_DELETE: views_ask_delete(false); break;
+        case CTX_TRASH_DELETE: views_ask_delete(keyboard); break;
         case CTX_TRASH_EMPTY: views_ask_empty(); break;
         default: break;
         }
