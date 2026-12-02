@@ -90,7 +90,7 @@ function Invoke-AppMock {
         return $result
     }
     Assert (-not $PassThru -and -not $WindowStyle) 'The app must open visibly'
-    Assert-Gate $false
+    Assert-Gate $true
     if ($Existing -and $record.Calls.Count -eq 0) {
         Assert ([IO.File]::ReadAllText("$exe.old-$PID.exe") -eq 'old bytes') 'The backup was discarded before launch'
         if ($case -eq 'repeated') {
@@ -182,13 +182,19 @@ function Check-Install($case, $expected, [switch]$Existing) {
         [IO.Directory]::CreateDirectory($dir) | Out-Null
         $older = [IO.File]::ReadAllBytes($fixture)
         $rollback = $older + [byte]200
+        $zeroImage = [byte[]]$older.Clone()
+        $peOff = [BitConverter]::ToUInt32($zeroImage, 60)
+        for ($k = 0; $k -lt 4; $k++) { $zeroImage[$peOff + 80 + $k] = 0 }
         [IO.File]::WriteAllBytes("$exe.old.123.exe", $older)
         [IO.File]::WriteAllBytes("$exe.old.123.2.exe", $rollback)
         [IO.File]::WriteAllBytes("$exe.old.123.3.exe", $bytes)
+        [IO.File]::WriteAllBytes("$exe.old.123.4.exe", $zeroImage)
         $now = [DateTime]::UtcNow
-        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.exe", $now.AddMinutes(-2))
-        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.2.exe", $now.AddMinutes(-1))
-        $kept = @((Split-Path -Leaf "$exe.old.123.exe"), (Split-Path -Leaf "$exe.old.123.3.exe"))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.exe", $now.AddMinutes(-3))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.2.exe", $now.AddMinutes(-2))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.3.exe", $now.AddMinutes(-1))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.4.exe", $now)
+        $kept = @((Split-Path -Leaf "$exe.old.123.exe"), (Split-Path -Leaf "$exe.old.123.3.exe"), (Split-Path -Leaf "$exe.old.123.4.exe"))
     }
     if ($case -eq 'readonly-iex') { Set-Variable -Name Default -Value $true -Option ReadOnly }
     $failure = $null
@@ -270,7 +276,29 @@ class Fixture {
     $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     & $compiler /nologo /target:winexe /platform:x64 "/out:$fixture" $source
     Assert ($LASTEXITCODE -eq 0) 'Could not build the windowless GUI fixture'
-    'class Fixture { static int Main() { return 1; } }' | Set-Content -LiteralPath $source
+    @'
+using System;
+using System.Reflection;
+using System.Threading;
+class Fixture {
+    static int Main() {
+        string exe = Assembly.GetExecutingAssembly().Location.Replace('/', '\\');
+        ulong h = 14695981039346656037UL;
+        foreach (char ch in exe) {
+            uint c = ch;
+            if (c >= 65 && c <= 90) c += 32;
+            h = (h ^ c) * 1099511628211UL;
+        }
+        using (var m = new Mutex(false, "Local\\DioFmUpdate_" + h.ToString("x16"))) {
+            bool got = false;
+            try { got = m.WaitOne(1000); } catch (AbandonedMutexException) { got = true; }
+            if (!got) return 2;
+            m.ReleaseMutex();
+        }
+        return 1;
+    }
+}
+'@ | Set-Content -LiteralPath $source
     & $compiler /nologo /target:winexe /platform:x64 "/out:$crashFixture" $source
     Assert ($LASTEXITCODE -eq 0) 'Could not build the startup-failure fixture'
 }

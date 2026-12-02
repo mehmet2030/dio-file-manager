@@ -451,7 +451,7 @@ static void sweep_retired_launchers(const wchar_t *launcher) {
 }
 
 static bool copy_launcher(const wchar_t *self, const wchar_t *launcher, const wchar_t *args, bool replace_resident) {
-    wchar_t part[MAX_PATH + 48], old[MAX_PATH + 48];
+    wchar_t part[MAX_PATH + 48];
     if (same_content(self, launcher)) return true;
     CreateDirectoryW(local_dir, NULL);
     _snwprintf_s(part, _countof(part), _TRUNCATE, L"%s.new-%lu-%llu", launcher, GetCurrentProcessId(), GetTickCount64());
@@ -466,14 +466,7 @@ static bool copy_launcher(const wchar_t *self, const wchar_t *launcher, const wc
         }
     }
     update_recover(launcher, true);
-    if (GetFileAttributesW(launcher) == INVALID_FILE_ATTRIBUTES && dfm_is_missing(GetLastError())) {
-        ok = MoveFileExW(part, launcher, MOVEFILE_WRITE_THROUGH) != 0;
-    } else {
-        /* Supply a backup so ReplaceFile preserves the canonical path on a failed rename. */
-        retired_launcher_name(launcher, old, _countof(old));
-        ok = ReplaceFileW(launcher, part, old, 0, NULL, NULL) != 0;
-        if (!ok && GetLastError() == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) MoveFileExW(old, launcher, MOVEFILE_WRITE_THROUGH);
-    }
+    ok = MoveFileExW(part, launcher, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
     if (stopped) resident_start(launcher, args);
 done:
     if (!ok) {

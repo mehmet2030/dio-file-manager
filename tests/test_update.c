@@ -90,13 +90,19 @@ static void pe(const wchar_t *exe) {
     assert(update_verify(p, size, sha));
     sha[31] ^= 1; assert(!update_verify(p, size, sha)); sha[31] ^= 1;
     assert(!update_verify(p, 32, sha));
-    const DWORD offsets[] = {0, 63, off, off + 4, off + 21, off + 24, off + 92, off + 24 + sizeof(IMAGE_OPTIONAL_HEADER64) + 23};
+    const DWORD offsets[] = {0, 63, off, off + 4, off + 21, off + 24, off + 80, off + 92, off + 24 + sizeof(IMAGE_OPTIONAL_HEADER64) + 23};
     for (size_t i = 0; i < _countof(offsets); i++) {
         p[offsets[i]] ^= 0xff;
         hash(p, size, sha);
         assert(!update_verify(p, size, sha));
         p[offsets[i]] ^= 0xff;
     }
+    unsigned char saved_image[4];
+    memcpy(saved_image, p + off + 80, 4);
+    memset(p + off + 80, 0, 4);
+    hash(p, size, sha);
+    assert(!update_verify(p, size, sha));
+    memcpy(p + off + 80, saved_image, 4);
     p[off + 23] |= 0x20; hash(p, size, sha); assert(!update_verify(p, size, sha));
     free(p);
     unsigned char malformed[256] = {0}; stub(malformed);
@@ -143,9 +149,18 @@ static void recovery(const wchar_t *exe) {
     swprintf_s(backup, MAX_PATH + 40, L"%s.old-%lu.exe", app, pi.dwProcessId);
     assert(CopyFileW(exe, backup, TRUE));
     swprintf_s(newer, _countof(newer), L"%s.old.123.2.exe", app);
-    unsigned char data[256] = {0}; stub(data); DWORD n;
+    HANDLE src = CreateFileW(exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    assert(src != INVALID_HANDLE_VALUE);
+    DWORD esz = GetFileSize(src, NULL), got, off;
+    unsigned char *corrupt = malloc(esz);
+    assert(corrupt && ReadFile(src, corrupt, esz, &got, NULL) && got == esz);
+    CloseHandle(src);
+    memcpy(&off, corrupt + 60, sizeof off);
+    memset(corrupt + off + 80, 0, 4); /* zero SizeOfImage must be rejected in favor of older valid backup */
+    DWORD n;
     HANDLE f = CreateFileW(newer, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    assert(f != INVALID_HANDLE_VALUE && WriteFile(f, data, sizeof data, &n, NULL) && n == sizeof data);
+    assert(f != INVALID_HANDLE_VALUE && WriteFile(f, corrupt, esz, &n, NULL) && n == esz);
+    free(corrupt);
     FILETIME now; GetSystemTimeAsFileTime(&now);
     assert(SetFileTime(f, NULL, NULL, &now)); CloseHandle(f);
     HANDLE gate = update_lock_install(app, 0); assert(gate && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);

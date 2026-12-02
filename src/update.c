@@ -196,11 +196,17 @@ static bool gui_executable(const void *data, DWORD size) {
         image.NumberOfRvaAndSizes > IMAGE_NUMBEROF_DIRECTORY_ENTRIES ||
         file.SizeOfOptionalHeader < fixed + image.NumberOfRvaAndSizes * sizeof(IMAGE_DATA_DIRECTORY) ||
         table + file.NumberOfSections * sizeof(IMAGE_SECTION_HEADER) > image.SizeOfHeaders ||
-        image.SizeOfHeaders > size) return false;
+        image.SizeOfHeaders > size ||
+        image.FileAlignment < 512 || (image.FileAlignment & (image.FileAlignment - 1)) ||
+        image.SectionAlignment < image.FileAlignment || (image.SectionAlignment & (image.SectionAlignment - 1)) ||
+        image.SizeOfImage < image.SizeOfHeaders || (image.SizeOfImage % image.SectionAlignment) ||
+        (image.AddressOfEntryPoint && image.AddressOfEntryPoint >= image.SizeOfImage)) return false;
     bool entry = false;
     for (WORD i = 0; i < file.NumberOfSections; i++) {
         IMAGE_SECTION_HEADER section;
         memcpy(&section, p + table + i * sizeof section, sizeof section);
+        DWORD span = section.Misc.VirtualSize > section.SizeOfRawData ? section.Misc.VirtualSize : section.SizeOfRawData;
+        if ((uint64_t)section.VirtualAddress + span > image.SizeOfImage) return false;
         if (section.SizeOfRawData && (section.PointerToRawData < image.SizeOfHeaders ||
             (uint64_t)section.PointerToRawData + section.SizeOfRawData > size)) return false;
         if (section.SizeOfRawData && (section.Characteristics & IMAGE_SCN_MEM_EXECUTE) &&

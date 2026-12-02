@@ -105,7 +105,7 @@ If Win+E still fails after an interrupted setup, turn off Default File Manager, 
 
 ### Uninstall
 
-1. Turn off **Use as Default File Manager**. If turning it off reports an error, retry before removing the app.
+1. Turn off **Use as Default File Manager**. If turning it off reports an error, run the `--default-fm off` command above before removing the app.
 2. Close Dio File Manager. If you manually replaced the executable just before turning off the default, sign out and back in so that executable can finish cleanup. Delete the installed folder `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in your Start menu's Programs folder (`shell:Programs`). For a manual install, delete the executable from the folder you chose.
 3. If Dio still handles Win+E, it opens Explorer until Explorer restarts. If you sign out first, cleanup runs at your next sign-in.
 4. To remove your saved settings and history too, delete `%APPDATA%\dio-file-manager`.
@@ -128,7 +128,7 @@ Releases are automatic. A push to `main` that changes `src/`, `CMakeLists.txt`, 
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). SignPath Foundation enrollment is currently in progress; until signing is active in the release workflow, published releases remain unsigned.
 
 Omid Saadat (@omid3098) is the committer, reviewer and approver. GitHub Actions builds official release binaries from this repository using the [release workflow](.github/workflows/release.yml). Omid approves each build before signing.
 

@@ -290,7 +290,7 @@ until restoration finishes (including nested checks and exception paths).
   A normal start refreshes the launcher by content on a background thread for the registered app with an
   active registration. It restores a valid moved-aside launcher if the canonical copy is missing. Replacement
   stages a new image beside the launcher before stopping any resident. An existing launcher is refreshed with
-  `ReplaceFileW`. If a mapped launcher on another desktop prevents replacement, the working file stays in place
+  single-step `MoveFileExW` (`MOVEFILE_REPLACE_EXISTING`). If a mapped launcher on another desktop prevents replacement, the working file stays in place
   and a later start can retry. If Dio stopped the local resident and replacement fails, it restarts the old launcher.
   PowerShell updates use the same swap lock as the in-app updater.
 - Win+E (`src/resident.c`, shared registry helpers in `defaultfm_int.h`): `main()` first asks `resident_main`, which

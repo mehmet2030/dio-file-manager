@@ -39,9 +39,17 @@
                 ($flags -band 0x2002) -ne 2 -or $pe.ReadUInt16() -ne 0x20b) { throw $invalid }
             $pe.BaseStream.Position = $offset + 40
             $entry = $pe.ReadUInt32()
-            $pe.BaseStream.Position = $offset + 84
+            $pe.BaseStream.Position = $offset + 56
+            $secAlign = $pe.ReadUInt32()
+            $fileAlign = $pe.ReadUInt32()
+            $pe.BaseStream.Position = $offset + 80
+            $imageSize = $pe.ReadUInt32()
             $headers = $pe.ReadUInt32()
-            if ($headers -lt $table + 40 * $sections -or $headers -gt $size) { throw $invalid }
+            if ($headers -lt $table + 40 * $sections -or $headers -gt $size -or
+                $fileAlign -lt 512 -or ($fileAlign -band ($fileAlign - 1)) -ne 0 -or
+                $secAlign -lt $fileAlign -or ($secAlign -band ($secAlign - 1)) -ne 0 -or
+                $imageSize -lt $headers -or ($imageSize % $secAlign) -ne 0 -or
+                ($entry -and $entry -ge $imageSize)) { throw $invalid }
             $pe.BaseStream.Position = $offset + 92
             if ($pe.ReadUInt16() -ne 2) { throw $invalid }
             $pe.BaseStream.Position = $offset + 132
@@ -49,10 +57,13 @@
             if ($directories -gt 16 -or 112 + 8 * $directories -gt $optional) { throw $invalid }
             $entryFound = $false
             for ($i = 0; $i -lt $sections; $i++) {
-                $pe.BaseStream.Position = $table + 40 * $i + 12
+                $pe.BaseStream.Position = $table + 40 * $i + 8
+                $virtSize = $pe.ReadUInt32()
                 $address = $pe.ReadUInt32()
                 $rawSize = $pe.ReadUInt32()
                 $rawStart = $pe.ReadUInt32()
+                $span = if ($virtSize -gt $rawSize) { $virtSize } else { $rawSize }
+                if ([long]$address + $span -gt $imageSize) { throw $invalid }
                 if ($rawSize -and ($rawStart -lt $headers -or [long]$rawStart + $rawSize -gt $size)) { throw $invalid }
                 $pe.BaseStream.Position += 12
                 $sectionFlags = $pe.ReadUInt32()
@@ -124,6 +135,9 @@
             try {
                 Move-Item -LiteralPath $new -Destination $exe
                 $installed = $true
+                # Release the swap lock before launching so the new app can run startup cleanup unblocked.
+                $gate.ReleaseMutex()
+                $locked = $false
                 # The verified Windows GUI image opens visibly without inheriting the caller's pipes.
                 $app = New-Object -TypeName Diagnostics.Process
                 try {
@@ -137,13 +151,24 @@
                 } finally { $app.Dispose() }
             } catch {
                 try {
+                    if (-not $locked) {
+                        try { $locked = $gate.WaitOne(12000) }
+                        catch [Threading.AbandonedMutexException] { $locked = $true }
+                        if (-not $locked) { throw 'Could not re-acquire the update lock for rollback.' }
+                    }
                     if ($installed) { Move-Item -LiteralPath $exe -Destination $new }
                     if ($update) { Move-Item -LiteralPath $old -Destination $exe }
                 } catch { throw "Could not roll back Dio File Manager. Check $dir for the previous executable. $_" }
                 throw
             }
-            Get-DfmBackups | ForEach-Object {
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+            if (-not $locked) {
+                try { $locked = $gate.WaitOne(12000) }
+                catch [Threading.AbandonedMutexException] { $locked = $true }
+            }
+            if ($locked) {
+                Get-DfmBackups | ForEach-Object {
+                    Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+                }
             }
         } finally {
             if ($locked) { $gate.ReleaseMutex() }

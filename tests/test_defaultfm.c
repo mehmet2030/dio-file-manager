@@ -2,13 +2,13 @@
 #include <aclapi.h>
 #include <stddef.h>
 
-static BOOL replace_for_test(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPVOID, LPVOID);
-#define ReplaceFileW replace_for_test
+static BOOL move_for_test(LPCWSTR, LPCWSTR, DWORD);
+#define MoveFileExW move_for_test
 #include "../src/defaultfm.c"
-#undef ReplaceFileW
+#undef MoveFileExW
 
 #define check(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s (Windows error %lu)\n", __FILE__, __LINE__, #c, GetLastError()); exit(1); } } while (0)
-static bool resident_alive, other_desktop, interrupt_replace, reject_replace;
+static bool resident_alive, other_desktop, reject_replace;
 static unsigned stops, starts;
 static wchar_t launcher[MAX_PATH], work[MAX_PATH], root[200];
 static const wchar_t *probe_app;
@@ -45,16 +45,13 @@ bool resident_keys_reset_wine(void) { return true; }
 int fs_w_to_u8(const wchar_t *in, char *out, int cap) { return WideCharToMultiByte(CP_UTF8, 0, in, -1, out, cap, NULL, NULL); }
 int fs_u8_to_w(const char *in, wchar_t *out, int cap) { return MultiByteToWideChar(CP_UTF8, 0, in, -1, out, cap); }
 
-static BOOL replace_for_test(LPCWSTR path, LPCWSTR staged, LPCWSTR old, DWORD flags, LPVOID exclude, LPVOID reserved) {
-    if (reject_replace) {
+static BOOL move_for_test(LPCWSTR staged, LPCWSTR path, DWORD flags) {
+    if (reject_replace && (flags & MOVEFILE_REPLACE_EXISTING)) {
         check(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(staged) != INVALID_FILE_ATTRIBUTES);
         SetLastError(ERROR_SHARING_VIOLATION);
         return FALSE;
     }
-    if (!interrupt_replace) return ReplaceFileW(path, staged, old, flags, exclude, reserved);
-    check(MoveFileExW(path, old, MOVEFILE_WRITE_THROUGH));
-    SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2);
-    return FALSE;
+    return MoveFileExW(staged, path, flags);
 }
 
 static void set_string(const wchar_t *path, const wchar_t *name, const wchar_t *value) {
@@ -185,10 +182,8 @@ static void mapped_replacement(const wchar_t *app, const wchar_t *changed) {
     void *view = MapViewOfFile(image, FILE_MAP_READ, 0, 0, 0);
     check(view);
     CloseHandle(file);
-    interrupt_replace = true;
-    check(copy_launcher(app, launcher, L"", true));             /* identical mapped bytes never reach ReplaceFileW */
+    check(copy_launcher(app, launcher, L"", true));             /* identical mapped bytes skip replacement */
     check(!copy_launcher(changed, launcher, L"", true) && same_content(app, launcher));
-    interrupt_replace = false;
     resident_alive = other_desktop = true;
     check(!copy_launcher(changed, launcher, L"", true) && same_content(app, launcher) && stops == before + 1);
     resident_alive = other_desktop = false;

@@ -20,4 +20,6 @@ If Win+E still fails after an interrupted setup, turn off Default File Manager, 
 & "$env:LOCALAPPDATA\Programs\Dio File Manager\dio-file-manager.exe" --default-fm reset-wine
 ```
 
-To uninstall, turn off Default File Manager and close Dio. Delete `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in Start menu Programs (`shell:Programs`). If you downloaded the executable by hand, remove it from the folder you chose. If Dio was the default this session, sign out and back in before removing any remaining `%LOCALAPPDATA%\dio-file-manager` folder. Delete `%APPDATA%\dio-file-manager` to remove saved settings and history.
+To uninstall, turn off Default File Manager (if turning it off reports an error, run the `--default-fm off` command above) and close Dio. If you manually replaced the executable just before turning off the default, sign out and back in before deleting it so cleanup can run. Delete `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in Start menu Programs (`shell:Programs`). If you downloaded the executable by hand, remove it from the folder you chose. If Dio was the default this session, sign out and back in before removing any remaining `%LOCALAPPDATA%\dio-file-manager` folder. Delete `%APPDATA%\dio-file-manager` to remove saved settings and history.
+
+See the [Code signing policy](https://github.com/omid3098/dio-file-manager#code-signing-policy) for signing status, approvers and privacy details.
