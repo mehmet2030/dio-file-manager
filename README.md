@@ -107,7 +107,7 @@ If Win+E still fails after an interrupted setup, turn off Default File Manager, 
 
 1. Turn off **Use as Default File Manager**. If turning it off reports an error, retry before removing the app.
 2. Close Dio File Manager. Delete the installed folder `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in your Start menu's Programs folder (`shell:Programs`). For a manual install, delete the executable from the folder you chose.
-3. If Dio was the default file manager during this session, sign out and back in before deleting `%LOCALAPPDATA%\dio-file-manager` if it is still there.
+3. If Dio still handles Win+E, it opens Explorer until Explorer restarts. If you sign out first, the launcher removes itself at your next sign-in, even after you delete the main app.
 4. To remove your saved settings and history too, delete `%APPDATA%\dio-file-manager`.
 
 ### Command line

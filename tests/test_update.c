@@ -111,7 +111,8 @@ static void swap(void) {
     put(app, 'A'); put(staged, 'B');
     assert(update_swap(app, staged, backup)); assert(get(app) == 'B' && get(backup) == 'A');
     assert(update_restore(app, staged, backup)); assert(get(app) == 'A' && get(staged) == 'B');
-    assert(!update_swap(app, missing, backup)); assert(get(app) == 'A');
+    DeleteFileW(backup);
+    assert(!update_swap(app, missing, backup)); assert(get(app) == 'A' && GetFileAttributesW(backup) == INVALID_FILE_ATTRIBUTES);
     HANDLE held = CreateFileW(app, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     assert(held != INVALID_HANDLE_VALUE); assert(!update_swap(app, staged, backup)); CloseHandle(held);
     assert(get(app) == 'A' && get(staged) == 'B');
@@ -130,14 +131,20 @@ static void recovery(void) {
     unsigned char data[512] = {0}; fixture(data); DWORD n;
     HANDLE f = CreateFileW(backup, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     assert(f != INVALID_HANDLE_VALUE && WriteFile(f, data, sizeof data, &n, NULL)); CloseHandle(f);
-    HANDLE gate = update_lock_install(app); assert(gate && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+    HANDLE gate = update_lock_install(app, 0); assert(gate && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
     assert(GetFileAttributesW(backup) == INVALID_FILE_ATTRIBUTES);
     /* Both rename boundaries: an existing replacement must never be overwritten by recovery. */
-    assert(CopyFileW(app, backup, FALSE)); gate = update_lock_install(app); assert(gate && GetFileAttributesW(backup) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+    assert(CopyFileW(app, backup, FALSE)); gate = update_lock_install(app, 0); assert(gate && GetFileAttributesW(backup) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
     wchar_t live_app[MAX_PATH], live_backup[MAX_PATH + 40], missing[MAX_PATH];
     swprintf_s(live_app, MAX_PATH, L"%s.live", app); swprintf_s(live_backup, MAX_PATH + 40, L"%s.old-%lu.exe", live_app, GetCurrentProcessId());
-    assert(CopyFileW(app, live_backup, FALSE)); gate = update_lock_install(live_app); assert(gate && GetFileAttributesW(live_app) == INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
-    swprintf_s(missing, MAX_PATH, L"%s.missing", app); gate = update_lock_install(missing); assert(gate && GetFileAttributesW(missing) == INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+    assert(CopyFileW(app, live_backup, FALSE)); gate = update_lock_install(live_app, 0); assert(gate && GetFileAttributesW(live_app) == INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+    swprintf_s(missing, MAX_PATH, L"%s.missing", app);
+    swprintf_s(backup, _countof(backup), L"%s.old.%lu.2.exe", missing, GetCurrentProcessId());
+    assert(CopyFileW(app, backup, FALSE));
+    gate = update_lock_install(missing, 0); assert(gate && GetFileAttributesW(missing) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
+    assert(GetFileAttributesW(backup) == INVALID_FILE_ATTRIBUTES);
+    assert(!update_backup_name(L".old-stale.exe", false) && !update_backup_name(L".old-+12.exe", false) &&
+           !update_backup_name(L".old.12.1.2.exe", false) && !update_backup_name(L".old.12.0.exe", false));
 }
 static void quoting(void) {
     const wchar_t *args[] = {L"D:\\", L"D:\\with spaces\\", L"say \"hello\"", L"", L"end\\\\"};
@@ -168,13 +175,17 @@ static int live(void) {
     assert(n == r.size && update_verify(data, n, r.sha)); free(data);
     printf("PASS real WinHTTP TLS + structural release JSON + allowlisted CDN download + BCrypt SHA256 + x64 GUI PE: %s, %lu bytes\n", r.tag, n); return 0;
 }
-int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "--exit")) return 0;
-    if (argc == 3 && !strcmp(argv[1], "--merge")) {
-        wchar_t path[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, argv[2], -1, path, MAX_PATH);
-        update_saved s = {0}; strcpy_s(s.notified, 24, "v0.1.15"); return update_state_merge(path, &s, UP_SAVE_NOTICE) ? 0 : 1;
+int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && !wcscmp(argv[1], L"--exit")) return 0;
+    if (argc == 3 && !wcscmp(argv[1], L"--merge")) {
+        update_saved s = {0}; strcpy_s(s.notified, 24, "v0.1.15"); return update_state_merge(argv[2], &s, UP_SAVE_NOTICE) ? 0 : 1;
     }
-    if (argc == 2 && !strcmp(argv[1], "--live")) return live();
+    if (argc == 3 && !wcscmp(argv[1], L"--swap-gate")) {
+        HANDLE gate = update_lock_install(argv[2], 0);
+        update_unlock_install(gate);
+        return gate ? 0 : 1;
+    }
+    if (argc == 2 && !wcscmp(argv[1], L"--live")) return live();
     versions(); parser(); urls(); pe(); persistence(); swap(); recovery(); quoting(); merging();
     puts("PASS updater versions, structural JSON, URL policy, hash, PE, atomic state, swap and rollback"); return 0;
 }

@@ -1154,7 +1154,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
     def bridge_after_turn_off():
         """The case a user meets: Explorer already restarted with E disabled, then the switch is turned off. Win+E must still open
         something. The process stays on, opens Windows Explorer on Win+E, and lets go of the hotkey and ends when Explorer
-        restarts; the launcher goes at the next sign-in."""
+        restarts; the bridge removes the launcher as it exits."""
         seed_rich()
         before = dump()
         assert on() == 0
@@ -1170,7 +1170,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         assert pid_alive(pid), 'The process ended with the switch: Win+E does nothing until Explorer restarts'
         assert run_value() is None and adv_value() is None, 'The keys are not back'
         assert launcher_file.exists(), 'The launcher was deleted while the process runs from it'
-        want = '"%s" --cleanup-launcher --test-state "%s"' % (APP_EXE, BASE)
+        want = '"%s" --cleanup-launcher --test-state "%s"' % (launcher_file, BASE)
         assert runonce_value() == want, 'Sign-in cleanup entry: %r' % runonce_value()
         wait_for('The process did not become a bridge: %r' % res_lines(), lambda: has_line('bridge'))
         post_hotkey()
@@ -1192,9 +1192,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         user32 = ctypes.windll.user32
         assert user32.RegisterHotKey(None, 78, 0x4000 | 0xF, 0x86), 'The hotkey is still held after the process ended'
         user32.UnregisterHotKey(None, 78)
-        assert launcher_file.exists(), 'The launcher went before the sign-in'
-        sign_in()
-        assert not launcher_file.exists() and runonce_value() is None, 'The sign-in cleanup left the launcher'
+        assert not launcher_file.exists() and runonce_value() is None, 'The bridge left its launcher or sign-in entry'
         assert dump() == before, 'Keys differ from before:\n%s' % ([r for r in dump() if r not in before] + [r for r in before if r not in dump()])
 
     def turn_on_after_turn_off():
@@ -1268,8 +1266,8 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         wait_for('The second press did not open Explorer', lambda: len(standin_lines()) == 2)
         wait_for('The keys did not go back once they could', lambda: run_value() is None and adv_value() is None)
         assert pid_alive(pid)
-        assert dump() == before, 'Keys differ from before:\n%s' % ([r for r in dump() if r not in before] + [r for r in before if r not in dump()])
         settle()
+        assert dump() == before, 'Keys differ from before:\n%s' % ([r for r in dump() if r not in before] + [r for r in before if r not in dump()])
 
     def launcher_keeps_failed_recovery():
         seed_rich()
@@ -1277,7 +1275,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         gone = APP_DIR / 'launcher-fallback.exe'
         shutil.copyfile(EXE, gone)
         assert exe_run(['--default-fm', 'on', '--test-state', str(BASE)], exe=gone) == 0
-        resident_up()
+        pid = resident_up()
         prefix = registered_prefix()
         gone.unlink()
         deny, allow = acl_of(CLASSES + '\\' + FOLDER_OPEN, 'SetValue')
@@ -1291,10 +1289,12 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         finally:
             assert allow() == 0
         assert fire(prefix + ' shell:ControlPanelFolder').wait(timeout=15) == 0
-        assert dump() == before
+        assert launcher_file.exists() and pid_alive(pid) and runonce_value()
+        assert not any(l.startswith('delete-launcher') for l in lines()), lines()
+        settle()
+        assert not launcher_file.exists() and runonce_value() is None and dump() == before
         events = [line.split('\t', 1)[0] for line in lines()]
         assert [event for event in events if event in ('restored', 'delete-launcher')] == ['restored', 'delete-launcher'], lines()
-        settle()
 
     def bridge_with_deleted_app():
         seed_rich()
@@ -1303,11 +1303,16 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         shutil.copyfile(EXE, app)
         assert exe_run(['--default-fm', 'on', '--test-state', str(BASE)], exe=app) == 0
         pid = resident_up()
-        assert off_raw() == 0 and runonce_value()
+        assert off_raw() == 0 and pid_alive(pid)
+        cmd = runonce_value()
+        assert cmd == '"%s" --cleanup-launcher --test-state "%s"' % (launcher_file, BASE)
         app.unlink()
-        explorer_restarts()
-        wait_for('The bridge did not exit after the app was deleted', lambda: not pid_alive(pid))
-        assert not runonce_value() and dump() == before
+        retired = LOCAL / (launcher_file.name + '.old-123-456.exe')
+        shutil.copyfile(launcher_file, retired)
+        kill_resident()   # sign-out can end the process before its Explorer-exit handler runs
+        assert launcher_file.exists() and runonce_value() == cmd
+        sign_in()
+        assert not launcher_file.exists() and not retired.exists() and not runonce_value() and dump() == before
         assert any(line.startswith('delete-launcher') for line in lines()), lines()
 
     def locked_launcher_update():
@@ -1318,7 +1323,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         kill_resident()
         original = launcher_file.read_bytes()
         launcher_file.write_bytes(stale_copy_of(APP_EXE))
-        stale = LOCAL / (launcher_file.name + '.old-stale.exe')
+        stale = LOCAL / (launcher_file.name + '.old-123-456.exe')
         stale.write_bytes(original)
 
         # The runner for this case is itself on a private desktop. This child gets a second one.
@@ -1420,7 +1425,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         check('28-explicit-win-e-recovery', reset_wine)
         check('29-launcher-keeps-recovery-after-a-failed-restore', launcher_keeps_failed_recovery)
         check('30-replace-mapped-launcher-on-another-desktop', locked_launcher_update)
-        check('31-bridge-clears-cleanup-for-an-uninstalled-app', bridge_with_deleted_app)
+        check('31-launcher-cleans-itself-at-sign-in-after-uninstall', bridge_with_deleted_app)
     finally:
         try:
             assert_live_unchanged()

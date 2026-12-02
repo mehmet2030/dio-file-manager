@@ -1,5 +1,5 @@
 # Local installer checks. The pipe test launches a windowless GUI fixture.
-param([switch]$PipeChild)
+param([switch]$PipeChild, [string]$NativeProbe)
 
 $ErrorActionPreference = 'Stop'
 $installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
@@ -34,7 +34,7 @@ function Invoke-WebRequest {
     }
     Assert ($OutFile.StartsWith($work + [IO.Path]::DirectorySeparatorChar)) "Unexpected destination $OutFile"
     $downloadPaths.Add($OutFile)
-    if ($case -eq 'invalid-download') {
+    if ($case -in 'invalid-download', 'interrupted-invalid') {
         [IO.File]::WriteAllText($OutFile, 'not an executable')
         return
     }
@@ -85,14 +85,31 @@ function Invoke-AppMock {
     }
     Assert (-not $PassThru -and -not $WindowStyle) 'The app must open visibly'
     Assert-Gate $false
-    if ($Existing) {
-        Assert ([IO.File]::ReadAllText("$exe.old-$PID.exe") -eq 'old bytes') 'The backup was discarded before launch'
+    if ($Existing -and $record.Calls.Count -eq 0) {
+        Assert ([IO.File]::ReadAllText("$exe.old.$PID.exe") -eq 'old bytes') 'The backup was discarded before launch'
+        if ($case -eq 'repeated') {
+            $record.Lock = [IO.File]::Open("$exe.old.$PID.exe", 'Open', 'Read', 'Read')
+        }
+    }
+    if ($case -eq 'repeated' -and $record.Calls.Count -eq 1) {
+        Assert ([IO.File]::Exists("$exe.old.$PID.1.exe")) 'The second swap did not choose a different backup'
+        Assert ([IO.File]::ReadAllText("$exe.old.$PID.exe") -eq 'old bytes') 'The second swap overwrote the first backup'
     }
     $record.Calls += 'open'
-    if ($case -eq 'launch-error') { throw 'injected process creation failure' }
+    if ($case -in 'launch-error', 'interrupted-launch') { throw 'injected process creation failure' }
 }
 
 function Assert-Gate([bool]$available) {
+    if ($NativeProbe -and $case -eq 'accented-profile') {
+        $start = [Diagnostics.ProcessStartInfo]::new($NativeProbe, '--swap-gate "' + $exe + '"')
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $native = [Diagnostics.Process]::Start($start)
+        try {
+            Assert ($native.WaitForExit(5000)) 'The native gate probe timed out'
+            Assert ($native.ExitCode -eq [int](-not $available)) 'The native and installer swap gates differ'
+        } finally { $native.Dispose() }
+    }
     # A mutex is reentrant on the owning thread, so probe from another runspace.
     $probe = [powershell]::Create()
     try {
@@ -117,12 +134,7 @@ function Assert-Gate([bool]$available) {
 
 function Move-Item {
     param($LiteralPath, $Destination)
-    if (-not $PipeChild) {
-        Assert-Gate $false
-        if ($LiteralPath -eq $exe -and $Destination -ne "$exe.old-$PID.exe" -and $case -ne 'launch-error') {
-            throw 'Unrecognized backup name'
-        }
-    }
+    if (-not $PipeChild) { Assert-Gate $false }
     if ($case -eq 'move-error' -and [IO.File]::Exists($LiteralPath) -and $LiteralPath -like '*.download-*') {
         Assert (-not [IO.File]::Exists($Destination)) 'The test needs the old executable to have been moved aside'
         throw 'injected final move failure'
@@ -131,14 +143,17 @@ function Move-Item {
 }
 
 function Check-Install($case, $expected, [switch]$Existing) {
-    $env:LOCALAPPDATA = Join-Path $work $case
+    $env:LOCALAPPDATA = if ($case -eq 'accented-profile') { Join-Path $work ("Users\" + [char]0xC9 + 'lodie\AppData\Local') }
+                        else { Join-Path $work $case }
     $env:DFM_INSTALL_DEFAULT = if ($case -eq 'env-opt-in') { '1' } else { '' }
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\Dio File Manager'
     $exe = Join-Path $dir 'dio-file-manager.exe'
-    $record = @{ Calls = @(); ShortcutSaved = $false }
+    $record = @{ Calls = @(); ShortcutSaved = $false; Lock = $null }
+    $kept = @()
     $hash = [bigint]::Parse('14695981039346656037')
     $modulus = [bigint][uint64]::MaxValue + 1
-    foreach ($number in [int[]]$exe.ToLowerInvariant().ToCharArray()) {
+    $asciiLower = [regex]::Replace($exe, '[A-Z]', [Text.RegularExpressions.MatchEvaluator]{ param($m) $m.Value.ToLowerInvariant() })
+    foreach ($number in [int[]]$asciiLower.ToCharArray()) {
         $hash = (($hash -bxor $number) * 1099511628211L) % $modulus
     }
     $gateName = 'Local\DioFmUpdate_{0:x16}' -f [uint64]$hash
@@ -146,17 +161,46 @@ function Check-Install($case, $expected, [switch]$Existing) {
     if ($Existing) {
         [IO.Directory]::CreateDirectory($dir) | Out-Null
         [IO.File]::WriteAllText($exe, 'old bytes')
-        if ($case -eq 'update') { [IO.File]::WriteAllText((Join-Path $dir 'dio-file-manager.old-stale.exe'), 'stale') }
+        if ($case -eq 'update') {
+            $kept = @('dio-file-manager-custom.old.exe', 'dio-file-manager.portable.old-known-good.exe',
+                      'dio-file-manager.old.exe', 'dio-file-manager.exe.old-+123.exe')
+            foreach ($name in $kept) { [IO.File]::WriteAllText((Join-Path $dir $name), $name) }
+            [IO.File]::WriteAllText("$exe.old-123.exe", 'legacy backup')
+            [IO.File]::WriteAllText("$exe.old.123.2.exe", 'installer backup')
+        }
+    }
+    if ($case -like 'interrupted-*') {
+        [IO.Directory]::CreateDirectory($dir) | Out-Null
+        $older = [byte[]]$bytes.Clone()
+        $older[255] = 100
+        $rollback = [byte[]]$bytes.Clone()
+        $rollback[255] = 200
+        [IO.File]::WriteAllBytes("$exe.old.123.exe", $older)
+        [IO.File]::WriteAllBytes("$exe.old.123.2.exe", $rollback)
+        [IO.File]::WriteAllText("$exe.old.123.3.exe", 'invalid backup')
+        $now = [DateTime]::UtcNow
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.exe", $now.AddMinutes(-2))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.2.exe", $now.AddMinutes(-1))
+        $kept = @((Split-Path -Leaf "$exe.old.123.exe"), (Split-Path -Leaf "$exe.old.123.3.exe"))
     }
     if ($case -eq 'readonly-iex') { Set-Variable -Name Default -Value $true -Option ReadOnly }
     $failure = $null
     try {
         if ($case -eq 'switch-opt-in') { & $installer -Default }
-        else { Get-Content -Raw -LiteralPath $installer | Invoke-Expression }
+        else {
+            Get-Content -Raw -LiteralPath $installer | Invoke-Expression
+            if ($case -eq 'repeated') {
+                Get-Content -Raw -LiteralPath $installer | Invoke-Expression
+                $kept = @((Split-Path -Leaf "$exe.old.$PID.exe"))
+            }
+        }
     } catch { $failure = $_ }
     finally {
         try { Assert-Gate $true }
-        finally { $observer.Dispose() }
+        finally {
+            $observer.Dispose()
+            if ($record.Lock) { $record.Lock.Dispose() }
+        }
     }
     if ($case -eq 'move-error') {
         Assert ("$failure" -like '*injected final move failure*') "$case returned $failure"
@@ -171,13 +215,23 @@ function Check-Install($case, $expected, [switch]$Existing) {
         $message = if ($case -eq 'truncated-download') { '*not a Windows executable*' } else { '*injected process creation failure*' }
         Assert ("$failure" -like $message) "$case returned $failure"
         Assert ([IO.File]::ReadAllText($exe) -eq 'old bytes') 'The old executable was not preserved'
+    } elseif ($case -like 'interrupted-*') {
+        $message = if ($case -eq 'interrupted-invalid') { '*not a Windows executable*' } else { '*injected process creation failure*' }
+        Assert ("$failure" -like $message) "$case returned $failure"
+        Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($exe)) -eq [Convert]::ToBase64String($rollback)) 'The latest valid backup was not restored'
     } else {
         if ($failure) { throw $failure }
         Assert $record.ShortcutSaved 'The Start menu shortcut was not saved'
         Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($exe)) -eq [Convert]::ToBase64String($bytes)) 'Installed bytes differ'
     }
     Assert (($record.Calls -join ',') -eq $expected) "Unexpected process calls for $case ($($record.Calls))"
-    Assert (-not (Get-ChildItem -LiteralPath $dir -File | Where-Object Name -ne 'dio-file-manager.exe')) "Temporary files remain for $case"
+    $left = @(Get-ChildItem -LiteralPath $dir -File | Where-Object Name -ne 'dio-file-manager.exe')
+    Assert ($left.Count -eq $kept.Count -and -not ($left | Where-Object Name -notin $kept)) "Unexpected backups for $case ($($left.Name))"
+    if ($case -eq 'update') {
+        foreach ($name in $kept) {
+            Assert ([IO.File]::ReadAllText((Join-Path $dir $name)) -ceq $name) "The installer changed $name"
+        }
+    }
     Write-Output "PASS $case"
 }
 
@@ -249,6 +303,8 @@ try {
     Check-Install fresh-again 'open'
     Assert ((@($downloadPaths | ForEach-Object { Split-Path -Leaf $_ } | Select-Object -Unique)).Count -eq 2) 'Download filenames were reused'
     Check-Install update 'open' -Existing
+    Check-Install accented-profile 'open'
+    Check-Install repeated 'open,open' -Existing
     Check-Install readonly-iex 'open'
     Check-Install switch-opt-in 'open,--default-fm on'
     Check-Install env-opt-in 'open,--default-fm on'
@@ -257,6 +313,8 @@ try {
     Check-Install truncated-download '' -Existing
     Check-Install move-error '' -Existing
     Check-Install launch-error 'open' -Existing
+    Check-Install interrupted-invalid ''
+    Check-Install interrupted-launch 'open'
     Check-DetachedLaunch
 } finally {
     $env:LOCALAPPDATA = $originalLocal

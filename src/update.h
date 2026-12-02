@@ -41,7 +41,9 @@ bool update_swap(const wchar_t *app, const wchar_t *staged, const wchar_t *backu
 bool update_restore(const wchar_t *app, const wchar_t *staged, const wchar_t *backup);
 /* Also used by the console's explicit, read-only live HTTPS check. */
 bool update_fetch(const wchar_t *url, bool loopback, void *data, DWORD cap, DWORD *size, DWORD *http);
-HANDLE update_lock_install(const wchar_t *app);
+bool update_backup_name(const wchar_t *suffix, bool launcher);
+void update_recover(const wchar_t *app, bool launcher); /* caller holds the swap or registration lock */
+HANDLE update_lock_install(const wchar_t *app, DWORD timeout);
 void update_unlock_install(HANDLE gate);
 bool update_installing(void);
 bool update_enter(const wchar_t *ready); /* GUI installation lease; successor bypasses gate */

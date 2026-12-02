@@ -433,12 +433,10 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
     missing. With the switch off and no resident running, `--default-fm reset-wine` removes E and e from the
     value, preserving other letters and its registry type. Explorer reads the change at its next start.
   - **The launcher after a turn-off.** With no process the launcher is deleted at once. A bridge runs from it, so
-    the delete waits: a `RunOnce` entry (`Dio File Manager launcher cleanup`) starts the registered app as
-    `"<app>" --cleanup-launcher` at the next sign-in. That is a GUI-subsystem exe that returns before any window
-    exists, so nothing shows; it deletes the launcher only while the switch is off and no process runs from it
-    (a turn-on removes the entry). When the app is gone there is nothing to run it with, so the bridge deletes the
-    launcher itself, a few seconds after it ends at the Explorer restart; if the user signs out before any
-    Explorer restart, that one 0.5 MB copy stays in `%LOCALAPPDATA%\dio-file-manager` and nothing uses it.
+    the delete waits for the bridge to exit. If sign-out stops the bridge first, a `RunOnce` entry
+    (`Dio File Manager launcher cleanup`) starts `"<launcher>" --cleanup-launcher` at the next sign-in.
+    The launcher exits before drawing a window. It removes its copy while the switch is off and the resident
+    has exited, even if the user already removed the main app. Turning the switch on removes the cleanup entry.
   - An install or launcher sync while the process runs from the launcher: the registered app notices the launcher
     differs, stops the process (a running exe cannot be replaced), copies the new build over the launcher and
     starts the process again, so it runs the new code. An install made before this existed gets the keys and the

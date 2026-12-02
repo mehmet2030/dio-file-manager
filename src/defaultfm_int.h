@@ -17,6 +17,6 @@ const wchar_t *dfm_command_tail(void);       /* the command line after the exe's
 bool dfm_get_string(HKEY root, const wchar_t *path, const wchar_t *name, wchar_t *out, DWORD cap);
 bool dfm_set_string(HKEY k, const wchar_t *name, const wchar_t *v);
 bool dfm_is_missing(LONG r);
-bool dfm_disable_wait(DWORD timeout);
+bool dfm_recover_registration(DWORD timeout);
 
 #endif

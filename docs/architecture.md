@@ -35,8 +35,9 @@ The successor waits for a usable frame, signals a named readiness event and wait
 The old process waits at most ten seconds for readiness or early process exit. Failure terminates the quarantined
 successor, restores the old bytes and leaves the original GUI open. Success commits, releases the gate and closes the old GUI.
 Stale .old-PID.exe and .download.PID files are cleaned only when their owning process has ended.
-While holding the swap gate, an opener finding self missing scans adjacent .old-PID.exe files, verifies
-a dead owner and a valid executable, and restores one atomically. Live owners and invalid backups are left alone.
+While holding the swap gate, an opener finding self missing restores the newest valid adjacent backup.
+The updater's `.old-PID.exe` backups are eligible when their owner has exited. PowerShell uses
+`.old.PID.exe` or `.old.PID.N.exe` and restores an interrupted swap even if its previous download fails.
 Rollback retries transient file locks five times and removes failed staging after restoration.
 
 `DFM_LOCAL_UPDATE_FEED` is a compile-time, loopback-only bootstrap option, with update-local.txt storage.
@@ -272,18 +273,21 @@ until restoration finishes (including nested checks and exception paths).
   `Saved\<i>` for each key: `Path`, `Existed`, `Top` (the first key the registration created) and `Values`
   (a copy of every value with its type). Turning off restores the values, or removes the keys it created (each
   key from the leaf up to `Top`, and a parent only while it is empty, so another program's entries beside ours stay).
-  Turning off marks the record before restoring the keys. A partial failure keeps the record and launcher so the
+  Turning off tries to mark the record before restoring the keys, and reads the saved values even when it cannot
+  write the marker. A partial restore keeps the record and launcher so the
   next turn-off can retry. A successful turn-off deletes the record and removes the launcher as described below.
-  Any registry error other than "not found" while turning off (a saved value that cannot be read, a key that
-  cannot be written) is such a failure; only a record that is really absent means "remove what is ours". While
+  A saved value that cannot be read or a command that cannot be restored is a failure. Only an absent record
+  means "remove what is ours". While
   the record is left, or any command is still ours, the switch reads as on, so the next click retries turning
   off and a turn-on never replaces the record.
 - The launcher is a copy of the exe named `dio-file-manager-launcher.exe` in `%LOCALAPPDATA%\dio-file-manager`.
   `main()` checks its own file name first. The launcher waits for the shared executable swap lock before starting the
-  registered app with the same arguments. With the app gone it hands the request to Explorer and retires its own
-  image only after recovery succeeds. Delayed deletion targets the uniquely renamed image.
-  A normal start refreshes the launcher by content on a background thread only for the registered app with an
-  active registration. PowerShell updates use the same swap lock and backup name as the in-app updater.
+  registered app with the same arguments. Folder-open and Win+E recovery confirm the registered app is still
+  missing under the registration lock before handing the request to Explorer and restoring registration.
+  A normal start refreshes the launcher by content on a background thread for the registered app with an
+  active registration. It restores a valid moved-aside launcher if the canonical copy is missing. Replacement
+  stages a new image beside the launcher and restores the original if moving the staged image into place fails.
+  PowerShell updates use the same swap lock as the in-app updater.
 - Win+E (`src/resident.c`, shared registry helpers in `defaultfm_int.h`): `main()` first asks `resident_main`, which
   takes over only for `--resident` (the Run entry's command). The resident process has one hidden top-level window
   (a message-only window gets no `TaskbarCreated` broadcast), registers Win+E with `RegisterHotKey`, and on
@@ -296,9 +300,10 @@ until restoration finishes (including nested checks and exception paths).
   `defaultfm_disable` attempts to restore the hotkey keys even when a shell command fails. When all writes succeed it calls `resident_release`. A
   process that holds Win+E stays on as a bridge (it sends `MSG_RELEASE` to the hidden window) that opens Explorer on
   Win+E and ends when the Explorer process behind `Shell_TrayWnd` ends (a wait on its handle in the message loop;
-  `TaskbarCreated` only names an Explorer to watch when there was none). A sign-in cleanup started through RunOnce
-  removes the launcher. If its app is already gone, the bridge clears RunOnce and retires the launcher as it exits.
-  A process that never held Win+E is stopped and the launcher is removed at once. In a check,
+  `TaskbarCreated` only names an Explorer to watch when there was none). The bridge removes the launcher as it
+  exits. A RunOnce entry invokes the launcher itself with `--cleanup-launcher` if sign-out stops the bridge first.
+  Cleanup runs without a window and checks that registration is off and the resident has exited. A process that
+  never held Win+E is stopped and the launcher is removed at once. In a check,
   `--test-state` redirects `Advanced`, `Run` and `RunOnce` next to `Classes` and `State`, the process logs to
   `BASE.resident` (`pid`, `hotkey-ok`, `hotkey-busy <error>`, `taskbar-created`, `hotkey-open`, `hotkey-gone`,
   `bridge`, `bridge-open`, `bridge-exit`, `take-window`) and takes

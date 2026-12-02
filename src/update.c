@@ -179,16 +179,21 @@ bool update_feed(bool test, wchar_t out[2048], bool *preview, bool *loopback) {
     else if (*DFM_LOCAL_UPDATE_FEED) { wcscpy_s(out, 2048, DFM_LOCAL_UPDATE_FEED); *preview = *loopback = true; }
     return update_url(out, *loopback) && (!*loopback || !wcsncmp(out, L"http://127.0.0.1:", 17));
 }
-bool update_verify(const void *data, DWORD size, const unsigned char sha[32]) {
-    const unsigned char *p = data; unsigned char hash[32];
+static bool gui_executable(const void *data, DWORD size) {
+    const unsigned char *p = data;
     if (size < 256 || memcmp(p, "MZ", 2)) return false;
     DWORD offset; memcpy(&offset, p + 60, 4);
-    if (offset > size - 96 || memcmp(p + offset, "PE\0\0", 4)) return false;
+    if (offset < 64 || offset > size - 96 || memcmp(p + offset, "PE\0\0", 4)) return false;
     WORD machine, magic, subsystem, opt, ch;
     memcpy(&machine, p + offset + 4, 2); memcpy(&opt, p + offset + 20, 2);
     memcpy(&ch, p + offset + 22, 2); memcpy(&magic, p + offset + 24, 2); memcpy(&subsystem, p + offset + 92, 2);
-    if ((ch & 0x2002) != 0x0002 || machine != IMAGE_FILE_MACHINE_AMD64 || opt < 70 || opt > size - offset - 24 || magic != 0x20b || subsystem != IMAGE_SUBSYSTEM_WINDOWS_GUI) return false;
-    return BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)data, size, hash, 32) >= 0 && !memcmp(hash, sha, 32);
+    return (ch & 0x2002) == 0x0002 && machine == IMAGE_FILE_MACHINE_AMD64 && opt >= 70 &&
+           opt <= size - offset - 24 && magic == 0x20b && subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+}
+bool update_verify(const void *data, DWORD size, const unsigned char sha[32]) {
+    unsigned char hash[32];
+    return gui_executable(data, size) &&
+           BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)data, size, hash, 32) >= 0 && !memcmp(hash, sha, 32);
 }
 bool update_state_read(const wchar_t *path, update_saved *out) {
     memset(out, 0, sizeof *out);
@@ -311,33 +316,62 @@ static bool dead_owner(DWORD pid) {
     bool dead = GetExitCodeProcess(process, &code) && code != STILL_ACTIVE;
     CloseHandle(process); return dead;
 }
-static void recover(const wchar_t *app) {
+static const wchar_t *digits(const wchar_t *s) {
+    if (*s < L'1' || *s > L'9') return NULL;
+    do { s++; } while (*s >= L'0' && *s <= L'9');
+    return s;
+}
+
+bool update_backup_name(const wchar_t *suffix, bool launcher) {
+    if (_wcsnicmp(suffix, L".old", 4)) return false;
+    wchar_t separator = suffix[4];
+    if (separator != L'-' && (launcher || separator != L'.')) return false;
+    const wchar_t *end = digits(suffix + 5);
+    if (!end) return false;
+    if (launcher || (separator == L'.' && end[0] == L'.' && end[1] >= L'1' && end[1] <= L'9')) {
+        if (*end++ != (launcher ? L'-' : L'.')) return false;
+        end = digits(end);
+    }
+    return end && !_wcsicmp(end, L".exe");
+}
+
+static bool backup_executable(const wchar_t *path) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD n = GetFileSize(file, NULL), got;
+    void *data = n >= 256 && n <= 4194304 ? malloc(n) : NULL;
+    bool valid = data && ReadFile(file, data, n, &got, NULL) && got == n && gui_executable(data, n);
+    free(data); CloseHandle(file);
+    return valid;
+}
+
+void update_recover(const wchar_t *app, bool launcher) {
     if (GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) return;
-    wchar_t pattern[MAX_PATH + 40], path[MAX_PATH + 40]; WIN32_FIND_DATAW f;
-    swprintf_s(pattern, MAX_PATH + 40, L"%s.old-*.exe", app);
+    wchar_t pattern[MAX_PATH + 48], path[MAX_PATH + 48], best[MAX_PATH + 48] = L"";
+    WIN32_FIND_DATAW f; FILETIME latest = {0};
+    swprintf_s(pattern, _countof(pattern), L"%s.old*", app);
     HANDLE find = FindFirstFileW(pattern, &f); if (find == INVALID_HANDLE_VALUE) return;
     const wchar_t *base = wcsrchr(app, L'\\'); base = base ? base + 1 : app;
+    size_t len = wcslen(base);
     do {
-        wchar_t *end; DWORD pid = wcstoul(f.cFileName + wcslen(base) + 5, &end, 10);
-        if (!pid || wcscmp(end, L".exe") || !dead_owner(pid)) continue;
-        wcsncpy_s(path, MAX_PATH + 40, app, (size_t)(base - app)); wcscat_s(path, MAX_PATH + 40, f.cFileName);
-        HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file == INVALID_HANDLE_VALUE) continue;
-        DWORD n = GetFileSize(file, NULL), got; unsigned char sha[32];
-        void *data = n >= 256 && n <= 4194304 ? malloc(n) : NULL;
-        bool valid = data && ReadFile(file, data, n, &got, NULL) && got == n &&
-            BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, data, n, sha, 32) >= 0 && update_verify(data, n, sha);
-        free(data); CloseHandle(file);
-        if (valid && MoveFileExW(path, app, MOVEFILE_WRITE_THROUGH)) break;
+        const wchar_t *suffix = f.cFileName + len;
+        if ((f.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+            _wcsnicmp(f.cFileName, base, len) || !update_backup_name(suffix, launcher) ||
+            (best[0] && CompareFileTime(&f.ftLastWriteTime, &latest) <= 0)) continue;
+        if (!launcher && suffix[4] == L'-' && !dead_owner(wcstoul(suffix + 5, NULL, 10))) continue;
+        swprintf_s(path, _countof(path), L"%.*s%s", (int)(base - app), app, f.cFileName);
+        if (!backup_executable(path)) continue;
+        wcscpy_s(best, _countof(best), path); latest = f.ftLastWriteTime;
     } while (FindNextFileW(find, &f));
     FindClose(find);
+    if (best[0]) MoveFileExW(best, app, MOVEFILE_WRITE_THROUGH);
 }
-HANDLE update_lock_install(const wchar_t *app) {
+HANDLE update_lock_install(const wchar_t *app, DWORD timeout) {
     wchar_t name[64]; gate_name(app, L"", name);
     HANDLE h = CreateMutexW(NULL, FALSE, name); if (!h) return NULL;
-    DWORD r = WaitForSingleObject(h, 12000);
+    DWORD r = WaitForSingleObject(h, timeout);
     if (r != WAIT_OBJECT_0 && r != WAIT_ABANDONED) { CloseHandle(h); return NULL; }
-    recover(app); return h;
+    update_recover(app, false); return h;
 }
 void update_unlock_install(HANDLE h) { if (h) { ReleaseMutex(h); CloseHandle(h); } }
 bool update_state_merge(const wchar_t *path, update_saved *s, unsigned fields) {
@@ -372,7 +406,7 @@ bool update_enter(const wchar_t *ready) {
     GetModuleFileNameW(NULL, self, MAX_PATH);
     if (ready && *ready) return true;
     wchar_t path[MAX_PATH + 32];
-    HANDLE gate = update_lock_install(self); if (!gate) return false;
+    HANDLE gate = update_lock_install(self, 12000); if (!gate) return false;
     swprintf_s(path, MAX_PATH + 32, L"%s.update-lock", self);
     lease = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
     ReleaseMutex(gate); CloseHandle(gate);
@@ -473,7 +507,7 @@ static void cleanup_stale(void) {
     do {
         const wchar_t *suffix = f.cFileName + wcslen(base); wchar_t *end = NULL;
         if (wcsncmp(f.cFileName, base, wcslen(base))) continue;
-        bool old = !wcsncmp(suffix, L".old-", 5), part = !wcsncmp(suffix, L".download.", 10);
+        bool old = update_backup_name(suffix, false) && suffix[4] == L'-', part = !wcsncmp(suffix, L".download.", 10);
         if (!old && !part) continue;
         unsigned long pid = wcstoul(suffix + (old ? 5 : 10), &end, 10);
         if (!pid || !end || (old ? wcscmp(end, L".exe") != 0 : *end != 0)) continue;

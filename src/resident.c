@@ -271,9 +271,8 @@ static void open_home(void) {
     PROCESS_INFORMATION pi;
     if (bridge) { dfm_explorer_open(); log_line(L"bridge-open", NULL); return; }
     HANDLE gate = NULL;
-    if (dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH)) { gate = update_lock_install(app); if (!gate) return; }
-    if (defaultfm_enabled() && dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH) &&
-        GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) {
+    if (dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH)) { gate = update_lock_install(app, 12000); if (!gate) return; }
+    if (gate && defaultfm_enabled() && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) {
         _snwprintf_s(cmd, 1500, _TRUNCATE, L"\"%s\"%s%s", app, tail[0] ? L" " : L"", tail);
         if (CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
             AllowSetForegroundWindow(pi.dwProcessId);   /* the hotkey was the last input: the new window may take the front */
@@ -283,7 +282,7 @@ static void open_home(void) {
         }
     }
     update_unlock_install(gate);
-    dfm_disable_wait(0);   /* An on/off command can be waiting for this window. Retry on the next press if busy. */
+    dfm_recover_registration(0);   /* An on/off command can be waiting for this window. Retry on the next press if busy. */
     dfm_explorer_open();
     log_line(L"hotkey-gone", NULL);
 }
@@ -305,7 +304,7 @@ static void take_window(HWND h) {
     }
     taken[slot].h = h; taken[slot].t = now;
     if (bridge || !defaultfm_enabled() || !dfm_get_string(HKEY_CURRENT_USER, dfm_state_base(), L"App", app, MAX_PATH)) return;
-    HANDLE gate = update_lock_install(app); if (!gate) return;
+    HANDLE gate = update_lock_install(app, 12000); if (!gate) return;
     if (GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES) { update_unlock_install(gate); return; }
     _snwprintf_s(cmd, 1500, _TRUNCATE, L"\"%s\" --take-window %llx%s%s", app, (unsigned long long)(ULONG_PTR)h, tail[0] ? L" " : L"", tail);
     if (CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {

@@ -16,14 +16,10 @@
     $exe = [IO.Path]::GetFullPath((Join-Path $dir 'dio-file-manager.exe'))
     $id = [Guid]::NewGuid().ToString('N')
     $new = "$exe.download-$id"
-    $old = "$exe.old-$PID.exe"
     $useDefault = $Default -or $env:DFM_INSTALL_DEFAULT -eq '1'
 
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    Write-Host 'Downloading Dio File Manager...'
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
-        $pe = [IO.BinaryReader]::new([IO.File]::OpenRead($new))
+    function Assert-DfmExecutable($path) {
+        $pe = [IO.BinaryReader]::new([IO.File]::OpenRead($path))
         try {
             $invalid = 'The downloaded file is not a Windows executable for x64.'
             $size = $pe.BaseStream.Length
@@ -41,12 +37,32 @@
             $pe.BaseStream.Position = $offset + 92
             if ($pe.ReadUInt16() -ne 2) { throw $invalid }
         } finally { $pe.Dispose() }
+    }
 
-        # Match update.c's gate_name and recover, including the backup owner's PID.
+    function Get-DfmBackups {
+        Get-ChildItem -LiteralPath $dir -Filter 'dio-file-manager.exe.old*' -File -Force -ErrorAction SilentlyContinue |
+            Where-Object {
+                -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                $_.Name -match '\Adio-file-manager\.exe\.old(?:-[1-9][0-9]*|\.[1-9][0-9]*(?:\.[1-9][0-9]*)?)\.exe\z'
+            }
+    }
+
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Write-Host 'Downloading Dio File Manager...'
+    try {
+        $downloadError = $null
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
+            Assert-DfmExecutable $new
+        } catch { $downloadError = $_ }
+
+        # Match the shipped C-locale hash over UTF-16 code units.
         $hash = [bigint]::Parse('14695981039346656037')
         $mask = [bigint][uint64]::MaxValue
         foreach ($ch in $exe.Replace('/', '\').ToCharArray()) {
-            $hash = (($hash -bxor [int][char]::ToLowerInvariant($ch)) * 1099511628211L) -band $mask
+            $code = [int]$ch
+            if ($code -ge 65 -and $code -le 90) { $code += 32 }
+            $hash = (($hash -bxor $code) * 1099511628211L) -band $mask
         }
         $gate = [Threading.Mutex]::new($false, ('Local\DioFmUpdate_{0:x16}' -f [uint64]$hash))
         $locked = $false
@@ -55,7 +71,18 @@
             catch [Threading.AbandonedMutexException] { $locked = $true }
             if (-not $locked) { throw 'Another window is updating Dio File Manager. Try again.' }
 
+            if (-not (Test-Path -LiteralPath $exe)) {
+                foreach ($backup in (Get-DfmBackups | Sort-Object LastWriteTimeUtc -Descending)) {
+                    try { Assert-DfmExecutable $backup.FullName }
+                    catch { continue }
+                    Move-Item -LiteralPath $backup.FullName -Destination $exe
+                    break
+                }
+            }
+            if ($downloadError) { throw $downloadError }
             $update = Test-Path -LiteralPath $exe -PathType Leaf
+            $old = "$exe.old.$PID.exe"
+            for ($n = 1; Test-Path -LiteralPath $old; $n++) { $old = "$exe.old.$PID.$n.exe" }
             if ($update) { Move-Item -LiteralPath $exe -Destination $old }
             $installed = $false
             try {
@@ -76,8 +103,9 @@
                 } catch { throw "Could not roll back Dio File Manager. Check $dir for the previous executable. $_" }
                 throw
             }
-            Get-ChildItem -LiteralPath $dir -Filter 'dio-file-manager*.old*.exe' -File -ErrorAction SilentlyContinue |
-                Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-DfmBackups | ForEach-Object {
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+            }
         } finally {
             if ($locked) { $gate.ReleaseMutex() }
             $gate.Dispose()
