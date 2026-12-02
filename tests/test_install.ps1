@@ -95,7 +95,8 @@ function Invoke-AppMock {
         return $result
     }
     Assert (-not $PassThru -and -not $WindowStyle) 'The app must open visibly'
-    Assert-Gate $true
+    Assert-Gate $true $gateName
+    Assert-Gate $false $installGateName
     if ($Existing -and $record.Calls.Count -eq 0) {
         Assert ([IO.File]::ReadAllText("$exe.old-$PID.exe") -eq 'old bytes') 'The backup was discarded before launch'
         if ($case -eq 'repeated') {
@@ -112,8 +113,8 @@ function Invoke-AppMock {
     if ($case -in 'launch-error', 'interrupted-launch') { throw 'injected process creation failure' }
 }
 
-function Assert-Gate([bool]$available) {
-    if ($NativeProbe -and $case -eq 'accented-profile') {
+function Assert-Gate([bool]$available, [string]$mutexName = $gateName) {
+    if ($NativeProbe -and $case -eq 'accented-profile' -and $mutexName -eq $gateName) {
         $start = [Diagnostics.ProcessStartInfo]::new($NativeProbe, '--swap-gate "' + $exe + '"')
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
@@ -139,15 +140,15 @@ function Assert-Gate([bool]$available) {
                     throw 'The installer abandoned its mutex'
                 }
             } finally { $other.Dispose() }
-        }).AddArgument($gateName)
+        }).AddArgument($mutexName)
         $result = $probe.Invoke()
-        Assert ($result.Count -eq 1 -and $result[0] -eq $available) "Swap gate availability should be $available. $($probe.Streams.Error)"
+        Assert ($result.Count -eq 1 -and $result[0] -eq $available) "Gate $mutexName availability should be $available. $($probe.Streams.Error)"
     } finally { $probe.Dispose() }
 }
 
 function Move-Item {
     param($LiteralPath, $Destination)
-    if (-not $PipeChild) { Assert-Gate $false }
+    if (-not $PipeChild) { Assert-Gate $false $gateName; Assert-Gate $false $installGateName }
     if ($case -eq 'move-error' -and [IO.File]::Exists($LiteralPath) -and $LiteralPath -like '*.download-*') {
         Assert (-not [IO.File]::Exists($Destination)) 'The test needs the old executable to have been moved aside'
         throw 'injected final move failure'
@@ -170,7 +171,9 @@ function Check-Install($case, $expected, [switch]$Existing) {
         $hash = (($hash -bxor $number) * 1099511628211L) % $modulus
     }
     $gateName = 'Local\DioFmUpdate_{0:x16}' -f [uint64]$hash
+    $installGateName = 'Local\DioFmInstall_{0:x16}' -f [uint64]$hash
     $observer = [Threading.Mutex]::new($false, $gateName)
+    $installObserver = [Threading.Mutex]::new($false, $installGateName)
     if ($Existing) {
         [IO.Directory]::CreateDirectory($dir) | Out-Null
         if ($case -eq 'startup-error') { [IO.File]::Copy($fixture, $exe) }
@@ -219,9 +222,12 @@ function Check-Install($case, $expected, [switch]$Existing) {
         }
     } catch { $failure = $_ }
     finally {
-        try { Assert-Gate $true }
-        finally {
+        try {
+            Assert-Gate $true $gateName
+            Assert-Gate $true $installGateName
+        } finally {
             $observer.Dispose()
+            $installObserver.Dispose()
             if ($record.Lock) { $record.Lock.Dispose() }
         }
     }
