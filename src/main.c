@@ -39,6 +39,7 @@ static WNDPROC test_window_proc;
 /* An inactive desktop has no physical pointer. Its automatic leave messages
  * would overwrite the driver's real mouse messages before the frame runs. */
 static bool test_mode;
+static unsigned test_minimizations;
 static wchar_t typed[16];       /* letters typed while no field has the keyboard; they open the search */
 static int typed_n;
 static float zoom_wheel;
@@ -69,7 +70,10 @@ static void nav_press(int dir) {
 
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
-    if (m == WM_SIZE && A.ui) ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
+    if (m == WM_SIZE && A.ui) {
+        ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
+        if (test_mode && (w == SIZE_MINIMIZED || !LOWORD(l) || !HIWORD(l))) test_minimizations++;
+    }
     if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DFM_SIZES || m == WM_DFM_WATCH || m == WM_DFM_SHELLMENU) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
@@ -994,6 +998,7 @@ static void test_snapshot(const char *base) {
     ui_growth_snapshot(f);
     menu_snapshot(f);
     chrome_snapshot(f);
+    fprintf(f, ",\"minimizations\":%u", test_minimizations);
     fprintf(f, "}"); fclose(f);
     DeleteFileA(request);
 }

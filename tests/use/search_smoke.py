@@ -266,16 +266,38 @@ def inside():
         open_search(a)
         found(a, 'sghl', ['x'], 'kb-row-before')
 
-        def row():
-            bx, by, bw, bh = a.snap()['menu_button']
-            a.click(bx + bw / 2, by + bh / 2)
-            time.sleep(.5)
-            a.click(*centre(a.snap('kb-row-menu')['kb_item']))
-            time.sleep(.5)
-        row()
-        a.until('The menu row did not stop the other reading', lambda: a.snap()['count'] == 0 and not a.snap()['chip'], seconds=8)
-        row()
-        a.until('The menu row did not bring the other reading back', lambda: a.snap()['count'] == 1 and a.snap()['chip'], seconds=8)
+        def close_menu():
+            if a.snap()['popups']:
+                a.key(27)
+                a.until('The main menu did not close', lambda: not a.snap()['popups'])
+
+        def toggle(expected, message):
+            def click_row(flaps0):
+                a.click(*centre(a.snap()['menu_button']))
+
+                def row_ready():
+                    s = a.snap()
+                    if a.flaps != flaps0:
+                        raise base.FlapInterrupted('Window minimized while opening the main menu')
+                    x, y, w, h = s['kb_item']
+                    vx, vy, vw, vh = s['menu_scroll']
+                    return s['popups'] and w > 0 and h > 0 and vx <= x < vx + vw and vy <= y < vy + vh
+
+                a.until('The main menu did not lay out its keyboard matching row', row_ready)
+                s = a.snap('kb-row-menu')
+                if a.flaps != flaps0:
+                    raise base.FlapInterrupted('Window minimized before clicking the keyboard matching row')
+                a.click(*centre(s['kb_item']))
+
+                def matched():
+                    s = a.snap()
+                    return s['count'] == expected and bool(s['chip']) == bool(expected)
+
+                a.until(message, matched, seconds=8)
+            a.retry_on_flap(click_row, cleanup=close_menu)
+
+        toggle(0, 'The menu row did not stop the other reading')
+        toggle(1, 'The menu row did not bring the other reading back')
 
     def details_header_menu(a):
         open_search(a)

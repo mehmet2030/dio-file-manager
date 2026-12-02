@@ -81,6 +81,7 @@ class App:
         assert U.AttachThreadInput(self.our_tid, self.tid, True), C.get_last_error()
         self.mods = ()
         self.flaps = 0
+        self.minimizations = 0
         self.keys(())
         self.wait_ready()
 
@@ -102,6 +103,10 @@ class App:
             time.sleep(.03)
         assert not request.exists(), 'No state dump'
         s = json.loads(Path(str(self.base)+'.json').read_text(encoding='utf-8'))
+        minimizations = s.get('minimizations', 0)
+        if minimizations > self.minimizations:
+            self.flaps += minimizations - self.minimizations
+        self.minimizations = minimizations
         png = Path(str(self.base)+'.png')
         png_size = png.stat().st_size if png.exists() else 0
         return s, png_size
@@ -144,7 +149,8 @@ class App:
         return True
 
     def retry_on_flap(self, fn, *, cleanup=None, attempts=3):
-        """Retry a multi-step UI interaction only when an OS WM_DISPLAYCHANGE minimization flap was actually observed."""
+        """Retry an interaction only if a transient minimization was observed during it."""
+        self.snap()
         for attempt in range(attempts):
             self.wait_unminimized()
             flaps0 = self.flaps
@@ -153,7 +159,7 @@ class App:
             except (AssertionError, FlapInterrupted):
                 if self.flaps == flaps0 or attempt + 1 == attempts:
                     raise
-                self.wait_unminimized()
+                self.wait_unminimized(force_settle=True)
                 if cleanup:
                     cleanup()
 

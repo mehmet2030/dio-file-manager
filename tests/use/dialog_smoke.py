@@ -70,8 +70,20 @@ def inside():
             U.GetWindowRect(app.hwnd, C.byref(frame)); U.GetClientRect(app.hwnd, C.byref(client))
             extra_w = frame.right - frame.left - client.right
             U.SetWindowPos(app.hwnd, None, 40, 40, cw + extra_w, 800 + frame.bottom - frame.top - client.bottom, 0x14)
-            app.wait_ready(); time.sleep(.4)
-            app.cell(0); app.key(46)
+            scale = U.GetDpiForWindow(app.hwnd) / 96
+
+            def select_file(_):
+                def grid_ready():
+                    s = app.snap()
+                    return (abs(s['vw'] * scale - cw) <= 1 and (s['docked'] or s['narrow'])
+                            and abs(s['row'][2] - s['content_w']) <= 1
+                            and s['row'][3] > 0 and s['names'] == [fname])
+                app.until('The file grid did not settle at the requested width', grid_ready)
+                app.cell(0)
+                app.until('The file click did not select the long-name fixture', lambda: app.snap()['selection'] == [fname])
+
+            app.retry_on_flap(select_file)
+            app.key(46)
             app.until('The trash question did not open', lambda: app.snap()['act'] & 8, 15)
             time.sleep(.8)   # the open animation is done
             s = app.snap(name + '-open')
