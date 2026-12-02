@@ -5,9 +5,17 @@
 #include "clip.h"
 #include <shlobj.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef DFM_SHELL_TEST
+BOOL WINAPI shell_test_execute(SHELLEXECUTEINFOW *info);
+HRESULT WINAPI shell_test_chooser(HWND owner, const OPENASINFO *info);
+#define ShellExecuteExW shell_test_execute
+#define SHOpenWithDialog shell_test_chooser
+#endif
 
 /* Private-desktop checks must not activate a broker on the user's desktop. */
 static HRESULT test_launch(const wchar_t *setting, const wchar_t *args, const wchar_t *dir) {
@@ -33,36 +41,120 @@ static BOOL logged(const char *verb, const char *path) {
     return TRUE;
 }
 
-static HRESULT execute(HWND owner, const char *path, const wchar_t *verb, ULONG mask) {
-    wchar_t *w = dfm_wide(path);
+static HRESULT quiet_cancel(HRESULT hr) {
+    return hr == E_ABORT || hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) ? S_FALSE : hr;
+}
+
+static HRESULT execute(HWND owner, const wchar_t *path, const wchar_t *verb, ULONG mask) {
     SHELLEXECUTEINFOW info = { sizeof(info) };
-    BOOL ok;
+    info.hwnd = owner; info.lpFile = path; info.lpVerb = verb;
+    info.nShow = SW_SHOWNORMAL; info.fMask = mask | SEE_MASK_FLAG_NO_UI;
+    if (ShellExecuteExW(&info)) return S_OK;
+    DWORD err = GetLastError();
+    return err ? quiet_cancel(HRESULT_FROM_WIN32(err)) : E_FAIL;
+}
+
+static HRESULT attributes(const char *path, const wchar_t *wide, DWORD *attrs) {
+    wchar_t *extended = NULL;
+    if (wcslen(wide) >= MAX_PATH - 12) {
+        extended = dfm_wide_long(path);
+        if (!extended) return HRESULT_FROM_WIN32(GetLastError());
+        wide = extended;
+    }
+    *attrs = GetFileAttributesW(wide);
+    DWORD err = *attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
+    free(extended);
+    return *attrs != INVALID_FILE_ATTRIBUTES ? S_OK : err ? HRESULT_FROM_WIN32(err) : E_FAIL;
+}
+
+static void link_target(const wchar_t *path, wchar_t *target, int cap) {
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    target[0] = 0;
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link))) return;
+    if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file))) {
+        /* Read the saved path only. Resolve can search or show a dialog. */
+        if (FAILED(IPersistFile_Load(file, path, STGM_READ)) ||
+            IShellLinkW_GetPath(link, target, cap, NULL, 0) != S_OK) target[0] = 0;
+        IPersistFile_Release(file);
+    }
+    IShellLinkW_Release(link);
+}
+
+static HRESULT association(const wchar_t *path) {
+    const wchar_t *ext = PathFindExtensionW(path);
+    DWORD size = 0;
+    if (!*ext) return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+    HRESULT hr = AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID, ext, NULL, NULL, &size);
+    return hr == HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION) ? hr : S_OK;
+}
+
+static HRESULT check_association(const char *path, const wchar_t *wide, char **target) {
+    DWORD attrs;
+    HRESULT hr = attributes(path, wide, &attrs);
+    if (FAILED(hr) || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return hr;
+    if (_wcsicmp(PathFindExtensionW(wide), L".lnk")) return association(wide);
+    wchar_t resolved[2048];
+    link_target(wide, resolved, (int)_countof(resolved));
+    if (!resolved[0]) return S_OK;   /* Shell namespace and advertised shortcuts can lack a file path. */
+    *target = dfm_utf8(resolved);
+    if (!*target) return HRESULT_FROM_WIN32(GetLastError());
+    hr = attributes(*target, resolved, &attrs);
+    return FAILED(hr) || (attrs & FILE_ATTRIBUTE_DIRECTORY) ? hr : association(resolved);
+}
+
+HRESULT shell_open_no_fallback(HWND owner, const char *path, char **target) {
+    wchar_t *w = dfm_wide(path);
+    HRESULT hr = S_OK;
+    *target = NULL;
     if (!w) return HRESULT_FROM_WIN32(GetLastError());
-    if (!wcscmp(verb, L"open")) {
+    /* NO_UI suppresses error boxes. Windows can still broker a chooser for an unknown type. */
+    if (!PathIsURLW(w) && (!test_log || GetEnvironmentVariableW(L"DFM_TEST_OPEN_ASSOC", NULL, 0)))
+        hr = check_association(path, w, target);
+    if (SUCCEEDED(hr)) {
         wchar_t args[32768];
         _snwprintf_s(args, 32768, _TRUNCATE, L"\"%s\"", w);
-        HRESULT test = test_launch(L"DFM_TEST_OPEN", args, NULL);
-        if (test != S_FALSE) { free(w); return test; }
-        if (logged("open", path)) { free(w); return S_OK; }
+        hr = test_launch(L"DFM_TEST_OPEN", args, NULL);
+        if (hr == S_FALSE) hr = logged("open", path) ? S_OK : execute(owner, w, L"open", 0);
     }
-    info.hwnd = owner; info.lpFile = w; info.lpVerb = verb;
-    info.nShow = SW_SHOWNORMAL; info.fMask = mask | SEE_MASK_FLAG_NO_UI;
-    ok = ShellExecuteExW(&info); free(w);
-    return ok ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+    free(w);
+    if (hr != HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)) { free(*target); *target = NULL; }
+    return quiet_cancel(hr);
 }
-HRESULT shell_open(HWND owner, const char *path) { return execute(owner, path, L"open", 0); }
-HRESULT shell_properties(HWND owner, const char *path) { return execute(owner, path, L"properties", SEE_MASK_INVOKEIDLIST); }
+
+HRESULT shell_open(HWND owner, const char *path) {
+    char *target;
+    HRESULT hr = shell_open_no_fallback(owner, path, &target);
+    if (hr == HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)) hr = shell_open_with(owner, target ? target : path);
+    free(target);
+    return hr;
+}
+
+HRESULT shell_properties(HWND owner, const char *path) {
+    wchar_t *w = dfm_wide(path);
+    if (!w) return HRESULT_FROM_WIN32(GetLastError());
+    HRESULT hr = execute(owner, w, L"properties", SEE_MASK_INVOKEIDLIST);
+    free(w);
+    return hr;
+}
+
 HRESULT shell_open_with(HWND owner, const char *path) {
     wchar_t *w = dfm_wide(path);
-    OPENASINFO info = {0}; HRESULT hr;
+    OPENASINFO info = {0}; DWORD attrs;
     if (!w) return HRESULT_FROM_WIN32(GetLastError());
+    HRESULT hr = attributes(path, w, &attrs);
+    if (FAILED(hr) || (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        free(w);
+        return FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+    }
     wchar_t args[32768];
     _snwprintf_s(args, 32768, _TRUNCATE, L"\"%s\"", w);
+    BOOL test_mode = logged("open-with", path);
     hr = test_launch(L"DFM_TEST_OPEN_WITH", args, NULL);
     if (hr != S_FALSE) { free(w); return hr; }
-    if (logged("open-with", path)) { free(w); return S_OK; }
+    if (test_mode) { free(w); return S_OK; }
     info.pcszFile = w; info.oaifInFlags = OAIF_ALLOW_REGISTRATION | OAIF_EXEC;
-    hr = SHOpenWithDialog(owner, &info); free(w); return hr;
+    hr = SHOpenWithDialog(owner, &info); free(w); return quiet_cancel(hr);
 }
 HRESULT shell_terminal(const char *folder) {
     wchar_t *w = dfm_wide(folder), *cmd, *terminal_dir, wt[MAX_PATH], comspec[32768];

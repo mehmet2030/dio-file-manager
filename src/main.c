@@ -478,19 +478,6 @@ void app_up(void) {
     if (A.loc == LOC_FOLDER && fs_parent(A.path, p, sizeof p)) app_navigate(p);
 }
 
-void app_open_vis(int i) {
-    if (i < 0 || i >= A.vis_n || A.loc == LOC_TRASH || (app_item(i)->flags & FS_INCOMING)) return;
-    char p[FS_PATH_MAX];
-    app_path_of(i, p, sizeof p);
-    if (app_item(i)->flags & FS_DIR) { app_navigate(p); return; }
-    HRESULT hr = shell_open((HWND)A.hwnd, p);
-    if (FAILED(hr)) {
-        char d[DLG_TOAST_DESC_CAP];
-        dlg_path_fit(p, d, sizeof d);
-        cui_toast(A.ui, "Could not open the file", .description = d, .tone = CUI_TONE_DANGER);
-    }
-}
-
 
 /* ---- keys ---- */
 

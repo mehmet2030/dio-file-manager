@@ -7,6 +7,8 @@
 #include <windows.h>
 void shell_test_log(const char *path);
 HRESULT shell_open(HWND owner, const char *path);
+/* When an unassociated shortcut target is returned, the caller frees it. */
+HRESULT shell_open_no_fallback(HWND owner, const char *path, char **target);
 HRESULT shell_open_with(HWND owner, const char *path);
 HRESULT shell_terminal(const char *folder);
 HRESULT shell_properties(HWND owner, const char *path);

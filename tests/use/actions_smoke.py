@@ -325,6 +325,53 @@ def inside():
         finally:
             close_native(a, h)
 
+    def fallback(a, trigger, expected, toast=False):
+        opened = Path(str(a.base)+'.opened')
+        marker = WORK/'open-with-launch.json'
+        marker.unlink(missing_ok=True)
+        recorded = opened.read_text(encoding='utf-8').splitlines() if opened.exists() else []
+        trigger(a)
+        choice = next((name for verb, name in expected if verb == 'open-with'), None)
+        if choice:
+            h, _, _ = native_window(a, lambda r: r[1].startswith('DFM shell stand-in open-with'))
+            try:
+                record = json.loads(marker.read_text(encoding='utf-8'))
+                assert record['desktop'] == desktop(a.tid), record
+                assert record['args'] == [str(SAND/choice)], record
+            finally:
+                close_native(a, h)
+        if toast:
+            a.until('Expected an Open error notice', lambda: a.snap()['toast_rect'][3] > 0)
+        else:
+            assert a.snap()['toast_rect'][3] == 0, 'Open showed an unexpected toast'
+        actual = opened.read_text(encoding='utf-8').splitlines() if opened.exists() else []
+        assert actual == recorded + [verb+'\t'+str(SAND/name) for verb, name in expected], actual
+        if not choice:
+            assert not marker.exists(), 'Unexpected Open With stand-in'
+
+    def double_open(a):
+        xy = a.cell_xy(0)
+        a.click(*xy)
+        a.click(*xy)
+
+    def enter_open(a):
+        a.cell(0)
+        a.key(13)
+
+    def missing_open(a):
+        a.cell(0)
+        assert a.snap()['selection'] == ['پروندهٔ پاک‌شده.dfm-noassoc']
+        (SAND/'پروندهٔ پاک‌شده.dfm-noassoc').unlink()
+        a.key(13)
+
+    def multi_open(a):
+        names = a.snap()['names']
+        a.cell(0)
+        for i in range(1, len(names)):
+            a.cell(i, (17,))
+        assert sorted(a.snap()['selection']) == sorted(names)
+        menu(a, 'Open')
+
     def control(a, label):
         """The window's own longest wait while it only opens and closes the menu: what frames and a busy computer cost
         without any terminal. Open in Terminal gets that plus 150 ms."""
@@ -662,6 +709,24 @@ def inside():
             os.environ.pop('DFM_TEST_COPY_DELAY_MS', None)
 
     check('1-open-with', lambda a: launch(a, 'open-with', 'Open With…', True))
+    # Let the real association lookup run. Both native launch paths remain intercepted.
+    unexpected_open = os.environ.pop('DFM_TEST_OPEN')
+    os.environ['DFM_TEST_OPEN_ASSOC'] = '1'
+    try:
+        for type_name, leaf in (('unknown', 'unknown.dfm-noassoc'), ('extensionless', 'extensionless')):
+            for entry, trigger in (('double-click', double_open), ('enter', enter_open),
+                                   ('menu', lambda a: menu(a, 'Open'))):
+                check(f'1b-fallback-{type_name}-{entry}',
+                      lambda a: fallback(a, trigger, [('open-with', leaf)]), (leaf,))
+        check('1b-fallback-missing', lambda a: fallback(a, missing_open, [], toast=True),
+              ('پروندهٔ پاک‌شده.dfm-noassoc',), theme='dark', extra=('--size', '360x280'))
+        check('1b-fallback-multi-one', lambda a: fallback(a, multi_open,
+              [('open', 'a.txt'), ('open-with', 'b.dfm-noassoc')]), ('a.txt', 'b.dfm-noassoc'))
+        check('1b-fallback-multi-several', lambda a: fallback(a, multi_open, [('open', 'a.txt')], toast=True),
+              ('a.txt', 'b.dfm-noassoc', 'c'))
+    finally:
+        os.environ['DFM_TEST_OPEN'] = unexpected_open
+        os.environ.pop('DFM_TEST_OPEN_ASSOC', None)
     check('2-terminal', quiet)
     os.environ['DFM_TEST_TERMINAL_DELAY_MS'] = '1500'   # the app reads it at its start
     try:

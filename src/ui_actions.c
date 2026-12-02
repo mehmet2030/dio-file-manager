@@ -354,14 +354,43 @@ static void ask_delete_forever(void) {
     G.delete_open = true;
 }
 
+void app_open_vis(int i) {
+    if (i < 0 || i >= A.vis_n || A.loc == LOC_TRASH || (app_item(i)->flags & FS_INCOMING)) return;
+    char p[FS_PATH_MAX];
+    app_path_of(i, p, sizeof p);
+    if (app_item(i)->flags & FS_DIR) { app_navigate(p); return; }
+    HRESULT hr = shell_open(hwnd(), p);
+    if (FAILED(hr)) toast_error("Could not open the file", (DWORD)hr, p);
+}
+
 static void open_selected(void) {
     if (A.sel_n == 1) { app_open_vis(first_selected()); return; }
-    size_t n;
+    size_t n, unassoc_n = 0;
+    char *first_target = NULL;
+    const char *unassociated = NULL, *failed = NULL;
+    HRESULT error = S_OK;
     char **paths = selected_paths(&n);
     for (size_t i = 0; i < n; i++) if (!fs_is_dir(paths[i])) {
-        HRESULT hr = shell_open(hwnd(), paths[i]);
-        if (FAILED(hr)) toast_error("Could not open the file", (DWORD)hr, paths[i]);
+        char *target;
+        HRESULT hr = shell_open_no_fallback(hwnd(), paths[i], &target);
+        if (hr == HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)) {
+            if (unassoc_n++ == 0) {
+                first_target = target; target = NULL;
+                unassociated = first_target ? first_target : paths[i];
+            }
+        } else if (FAILED(hr) && !failed) { failed = paths[i]; error = hr; }
+        free(target);
     }
+    if (unassoc_n == 1) {
+        HRESULT hr = shell_open_with(hwnd(), unassociated);
+        if (FAILED(hr) && !failed) { failed = unassociated; error = hr; }
+    } else if (unassoc_n > 1) {
+        char detail[96];
+        snprintf(detail, sizeof detail, "%zu files have no default app. Open one file to choose an app.", unassoc_n);
+        cui_toast(A.ui, "No default app", .description = detail, .tone = CUI_TONE_WARNING, .duration = 7);
+    }
+    if (failed) toast_error("Could not open the file", (DWORD)error, failed);
+    free(first_target);
     free_paths(paths, n);
 }
 
