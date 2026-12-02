@@ -14,12 +14,14 @@
 BOOL WINAPI shell_test_execute(SHELLEXECUTEINFOW *info);
 HRESULT WINAPI shell_test_chooser(HWND owner, const OPENASINFO *info);
 DWORD WINAPI shell_test_attributes(LPCWSTR path);
+HANDLE WINAPI shell_test_find(LPCWSTR path, LPWIN32_FIND_DATAW data);
 HANDLE WINAPI shell_test_follow(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
                                 DWORD creation, DWORD flags, HANDLE template_file);
 HRESULT WINAPI shell_test_association(ASSOCF flags, ASSOCSTR kind, LPCWSTR ext, LPCWSTR verb, LPWSTR out, DWORD *size);
 #define ShellExecuteExW shell_test_execute
 #define SHOpenWithDialog shell_test_chooser
 #define GetFileAttributesW shell_test_attributes
+#define FindFirstFileW shell_test_find
 #define CreateFileW shell_test_follow
 #define AssocQueryStringW shell_test_association
 #endif
@@ -74,14 +76,24 @@ static HRESULT attributes(const char *path, const wchar_t *wide, DWORD *attrs) {
         DWORD err = GetLastError();
         hr = err ? HRESULT_FROM_WIN32(err) : E_FAIL;
     } else if ((*attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == FILE_ATTRIBUTE_REPARSE_POINT) {
-        /* GetFileAttributesW describes the reparse point itself. Open through it to check the target. */
-        HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                  NULL, OPEN_EXISTING, 0, NULL);
-        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-        else {
+        WIN32_FIND_DATAW data;
+        HANDLE find = FindFirstFileW(wide, &data);
+        if (find == INVALID_HANDLE_VALUE) {
             DWORD err = GetLastError();
-            if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED)
-                hr = err ? HRESULT_FROM_WIN32(err) : E_FAIL;
+            hr = err ? HRESULT_FROM_WIN32(err) : E_FAIL;
+        } else {
+            FindClose(find);
+            /* App execution aliases and cloud placeholders must reach the Shell without opening them here. */
+            if ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && data.dwReserved0 == IO_REPARSE_TAG_SYMLINK) {
+                HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          NULL, OPEN_EXISTING, 0, NULL);
+                if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+                else {
+                    DWORD err = GetLastError();
+                    if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED)
+                        hr = err ? HRESULT_FROM_WIN32(err) : E_FAIL;
+                }
+            }
         }
     }
     free(extended);
@@ -117,7 +129,7 @@ static HRESULT link_association(const wchar_t *path, char **target) {
             hr = attributes(*target, resolved, &attrs);
             if (SUCCEEDED(hr)) { if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) hr = association(resolved); break; }
             if (attempt || (hr != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && hr != HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))) break;
-            if (IShellLinkW_Resolve(link, NULL, SLR_NO_UI | SLR_NOSEARCH | SLR_NOUPDATE) != S_OK) break;
+            if (IShellLinkW_Resolve(link, NULL, MAKELONG(SLR_NO_UI | SLR_NOUPDATE, 500)) != S_OK) break;
             free(*target); *target = NULL;
         }
         IPersistFile_Release(file);

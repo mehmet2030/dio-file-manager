@@ -18,7 +18,9 @@ static HRESULT chooser_result;
 static unsigned executes, choosers;
 static wchar_t chosen[MAX_PATH];
 static BOOL real_associations;
+static DWORD reparse_tag;
 static DWORD follow_error;
+static unsigned alias_tags;
 
 /* Windows 11 probe results. Developer and CI machines can have different registered apps. */
 static const struct { const wchar_t *leaf; ASSOCSTR handler; } types[] = {
@@ -47,7 +49,20 @@ HRESULT WINAPI shell_test_association(ASSOCF flags, ASSOCSTR kind, LPCWSTR ext, 
 
 DWORD WINAPI shell_test_attributes(LPCWSTR path) {
     DWORD attrs = GetFileAttributesW(path);
-    return follow_error ? attrs | FILE_ATTRIBUTE_REPARSE_POINT : attrs;
+    return reparse_tag ? attrs | FILE_ATTRIBUTE_REPARSE_POINT : attrs;
+}
+
+HANDLE WINAPI shell_test_find(LPCWSTR path, LPWIN32_FIND_DATAW data) {
+    HANDLE find = FindFirstFileW(path, data);
+    if (find != INVALID_HANDLE_VALUE) {
+        if (reparse_tag) {
+            data->dwFileAttributes |= FILE_ATTRIBUTE_REPARSE_POINT;
+            data->dwReserved0 = reparse_tag;
+        }
+        if ((data->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && data->dwReserved0 == IO_REPARSE_TAG_APPEXECLINK)
+            alias_tags++;
+    }
+    return find;
 }
 
 HANDLE WINAPI shell_test_follow(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
@@ -82,11 +97,18 @@ static void touch(const wchar_t *path) {
     CHECK(CloseHandle(h));
 }
 
-static void shortcut(const wchar_t *path, const wchar_t *target) {
+static void shortcut(const wchar_t *path, const wchar_t *target, BOOL no_tracking) {
     IShellLinkW *link = NULL;
     IPersistFile *file = NULL;
     CHECK(SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link)));
     CHECK(SUCCEEDED(IShellLinkW_SetPath(link, target)));
+    if (no_tracking) {
+        IShellLinkDataList *data = NULL;
+        CHECK(SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IShellLinkDataList, (void **)&data)));
+        /* Remove the TrackerDataBlock so real local search can run without the tracking service. */
+        CHECK(SUCCEEDED(IShellLinkDataList_RemoveDataBlock(data, 0xA0000003)));
+        IShellLinkDataList_Release(data);
+    }
     CHECK(SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)));
     CHECK(SUCCEEDED(IPersistFile_Save(file, path, TRUE)));
     IPersistFile_Release(file);
@@ -155,6 +177,7 @@ static void check_dangling(const wchar_t *folder, const wchar_t *missing, const 
     } else printf("Unprivileged CreateSymbolicLinkW unavailable (Win32 %lu). Exercising the reparse seam.\n", GetLastError());
     free(symlink);
     const DWORD missing_errors[] = {ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_CANT_ACCESS_FILE};
+    reparse_tag = IO_REPARSE_TAG_SYMLINK;
     for (size_t i = 0; i < _countof(missing_errors); i++) {
         follow_error = missing_errors[i];
         HRESULT hr = HRESULT_FROM_WIN32(follow_error);
@@ -170,6 +193,60 @@ static void check_dangling(const wchar_t *folder, const wchar_t *missing, const 
         CHECK(shell_open_with(NULL, path) == S_OK && choosers == choices + 1);
     }
     follow_error = 0;
+    reparse_tag = 0;
+}
+
+static void check_alias_open(const wchar_t *path) {
+    char *utf8 = dfm_utf8(path);
+    unsigned open_before = executes, choose_before = choosers, tags_before = alias_tags;
+    CHECK(utf8 && shell_open(NULL, utf8) == S_OK);
+    CHECK(executes == open_before + 1 && choosers == choose_before && alias_tags == tags_before + 1);
+    free(utf8);
+}
+
+static void check_aliases(const wchar_t *folder, const wchar_t *fixture) {
+    reparse_tag = IO_REPARSE_TAG_APPEXECLINK;
+    follow_error = ERROR_CANT_ACCESS_FILE;
+    check_alias_open(fixture);
+    follow_error = 0;
+    reparse_tag = 0;
+    puts("PASS app execution alias seam");
+
+    wchar_t local[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, _countof(local));
+    if (n && n < _countof(local)) {
+        wchar_t *apps = dfm_join(local, L"Microsoft\\WindowsApps");
+        CHECK(apps);
+        wchar_t *pattern = dfm_join(apps, L"*.exe");
+        CHECK(pattern);
+        WIN32_FIND_DATAW data;
+        HANDLE find = FindFirstFileW(pattern, &data);
+        wchar_t *alias = NULL;
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                if ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && data.dwReserved0 == IO_REPARSE_TAG_APPEXECLINK)
+                    alias = dfm_join(apps, data.cFileName);
+            } while (!alias && FindNextFileW(find, &data));
+            FindClose(find);
+        }
+        free(pattern); free(apps);
+        if (alias) {
+            wchar_t *link = dfm_join(folder, L"alias.lnk");
+            char *path = dfm_utf8(alias);
+            CHECK(link && path);
+            wchar_t *extended = dfm_wide_long(path);
+            CHECK(extended);
+            shortcut(link, alias, FALSE);
+            check_alias_open(alias);
+            check_alias_open(extended);
+            check_alias_open(link);
+            printf("PASS real WindowsApps alias %ls, extended path and shortcut, launch intercepted\n", PathFindFileNameW(alias));
+            CHECK(DeleteFileW(link));
+            free(extended); free(path); free(link); free(alias);
+            return;
+        }
+    }
+    puts("SKIP real alias: no App Execution Alias in WindowsApps");
 }
 
 int main(void) {
@@ -189,23 +266,34 @@ int main(void) {
             *broken = dfm_join(folder, L"broken.lnk"), *txt = dfm_join(folder, L"associated.txt");
     CHECK(unknown && extensionless && missing && link && broken && txt);
     touch(unknown); touch(extensionless); touch(txt);
-    shortcut(link, unknown); shortcut(broken, missing);
+    /* Files created in one scheduler tick can share an NTFS creation time. Give the search one match. */
+    HANDLE target_file = CreateFileW(unknown, FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
+    SYSTEMTIME date = {2021, 1, 0, 4};
+    FILETIME created;
+    CHECK(target_file != INVALID_HANDLE_VALUE && SystemTimeToFileTime(&date, &created));
+    CHECK(SetFileTime(target_file, &created, NULL, NULL) && CloseHandle(target_file));
+    shortcut(link, unknown, TRUE); shortcut(broken, missing, FALSE);
     probe("unregistered extension", unknown, NO_ASSOC, unknown);
     probe("extensionless", extensionless, NO_ASSOC, extensionless);
     probe("missing file", missing, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), NULL);
     probe("shortcut to unassociated file", link, NO_ASSOC, unknown);
+    ULONGLONG start = GetTickCount64();
     probe("broken shortcut", broken, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), NULL);
-    /* Windows tracks a rename with the same extension. Changing file type can invalidate the saved target. */
+    ULONGLONG elapsed = GetTickCount64() - start;
+    printf("Broken shortcut preflight and fallback: %llu ms\n", elapsed);
+    CHECK(elapsed < 2000);  /* Two searches at 500 ms each plus setup and scheduling. */
+    /* Local search matches the file after an in-place rename with the same extension. */
     CHECK(swprintf_s(name, _countof(name), L"renamed%s", PathFindExtensionW(unknown)) > 0);
     wchar_t *renamed = dfm_join(folder, name);
     CHECK(renamed && MoveFileW(unknown, renamed));
-    probe("shortcut to renamed NTFS target", link, NO_ASSOC, renamed);
+    probe("shortcut to renamed NTFS target with link tracking disabled", link, NO_ASSOC, renamed);
     CHECK(MoveFileW(renamed, unknown));
     free(renamed);
 
     char *path = dfm_utf8(txt), *absent = dfm_utf8(missing), *directory = dfm_utf8(folder);
     CHECK(path && absent && directory);
     check_dangling(folder, missing, txt, path);
+    check_aliases(folder, txt);
     executes = choosers = 0;
     unsigned choices = choosers;
     CHECK(shell_open(NULL, path) == S_OK && executes == 1 && choosers == choices);

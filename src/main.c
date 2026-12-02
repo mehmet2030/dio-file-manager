@@ -96,10 +96,11 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         state[VK_SHIFT] = 0x80;
         SetKeyboardState(state);
         SendMessageW(h, WM_KEYDOWN, VK_DELETE, 1);
-        SendMessageW(h, WM_KEYUP, VK_DELETE, 0xC0000001);
         state[VK_SHIFT] = 0;
         SetKeyboardState(state);
         SendMessageW(h, WM_KEYUP, VK_SHIFT, 0xC0000001);
+        SendMessageW(h, WM_KEYDOWN, VK_DELETE, 0x40000001);
+        SendMessageW(h, WM_KEYUP, VK_DELETE, 0xC0000001);
         SendMessageW(h, WM_KEYDOWN, VK_RETURN, 1);
         SendMessageW(h, WM_KEYUP, VK_RETURN, 0xC0000001);
         state[VK_SHIFT] = shift;
@@ -108,7 +109,6 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (m == WM_COPYDATA && test_mode && (dnd_test_message((void *)l) || cmp_test_message((void *)l))) return TRUE;
     if (m == WM_NCMOUSELEAVE && test_mode) return 0;   /* same reason: the maximize button's hover comes from the driver */
-    if (chrome_message(h, m, w, l, (intptr_t *)&chrome_result)) return chrome_result;
     if (m == WM_MOUSELEAVE && test_mode) return 0;
     /* A press can arrive two ways: WM_XBUTTONUP, which DefWindowProc would turn into WM_APPCOMMAND, or WM_APPCOMMAND
      * itself (browser keys, drivers). Answering TRUE to each means one press moves once, never twice. */
@@ -160,7 +160,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         delete_held = key_down;
         if (key_down && repeat && (prompt || block_delete_repeat)) { block_delete_repeat = true; return 0; }
         block_delete_repeat = prompt && key_down;
-        if (key_down) {
+        if (key_down && !repeat) {
             /* CUI keeps the most recent modifiers, even when Delete was pressed earlier in the batch. */
             delete_mods = (GetKeyState(VK_SHIFT) & 0x8000) ? CUI_MOD_SHIFT : 0;
             if ((GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000)
@@ -171,10 +171,11 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         bool *blocked = w == VK_RETURN ? &block_enter_repeat : &block_space_repeat;
         if (key_down && repeat && (prompt || *blocked)) { *blocked = true; return 0; }
         *blocked = false;
-        if (prompt && key_down && w == VK_RETURN &&
+        if (prompt && key_down &&
             ((l & (1L << 29)) || ((GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000)))
             return 0;
     }
+    if (chrome_message(h, m, w, l, (intptr_t *)&chrome_result)) return chrome_result;
     if (m == WM_KEYDOWN || m == WM_KEYUP) {
         if (w == VK_ADD) w = VK_OEM_PLUS;
         else if (w == VK_SUBTRACT) w = VK_OEM_MINUS;

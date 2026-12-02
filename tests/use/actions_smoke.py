@@ -584,12 +584,18 @@ def inside():
         source.mkdir()
         with preserved_clipboard(a.hwnd):
             a.key(ord('L'), (17,))
-            other = threading.Thread(target=put_text, args=(str(source), .15))
+            other = threading.Thread(target=put_text, args=('xx' + str(source), .15))
             other.start(); time.sleep(.05)
             a.key(ord('V'), (17,)); other.join()
+            a.key(36)  # Home, then delete one character on press and one on repeat.
+            a.msg(0x100, 46, 1)
+            time.sleep(.06)
+            a.msg(0x100, 46, 0x40000001)
+            time.sleep(.06)
+            a.msg(0x101, 46, 0xC0000001)
             a.key(13)
             s = a.wait_ready()
-            assert s['path'].lower() == str(source).lower(), ('Pasted text did not reach the path field', s['path'])
+            assert s['path'].lower() == str(source).lower(), ('Pasting and repeated Delete did not edit the path field', s['path'])
 
     def busy_clipboard(a):
         """Ctrl+C and then Ctrl+V while another program has the clipboard open for 700 ms each time (the app waited only
@@ -717,9 +723,15 @@ def inside():
             a.msg(0x100, key, 0x40000001)
             assert a.snap()['act'] & 4 and target.exists(), 'A repeat without a fresh press confirmed Delete'
             a.msg(0x101, key, 0xC0000001)
-        for modifier in (18, 17, 91):
-            a.key(13, (modifier,))
-            assert a.snap()['act'] & 4 and target.exists(), 'Modified Enter confirmed Delete'
+        for key in (13, 32):
+            for modifier in (18, 17, 91):
+                a.key(key, (modifier,))
+                assert a.snap()['act'] & 4 and target.exists(), (key, modifier, 'Modified key confirmed Delete')
+        a.keys((18,))
+        a.msg(0x104, 32, 0x20000001)  # Windows sends Alt+Space as WM_SYSKEYDOWN.
+        a.msg(0x105, 32, 0xE0000001)
+        a.keys(())
+        assert a.snap()['act'] & 4 and target.exists(), 'Alt+Space confirmed Delete'
         a.key(27)
         cancelled()
 
@@ -741,11 +753,12 @@ def inside():
         a.until('Restored fixture was not listed', lambda: target.name in a.snap()['names'])
         a.cell(a.snap()['names'].index(target.name))
 
-        # The window dispatches Shift+Delete, Shift release and Enter before it can draw a frame.
+        # The window dispatches Shift+Delete, Shift release, a Delete repeat, and Enter before drawing.
         burst = CopyData(0x44464B, 0, None)
         a.msg(0x4A, 0, C.addressof(burst))
-        a.until('Coalesced Shift+Delete+Enter did not leave the prompt open', lambda: a.snap()['act'] & 4)
-        assert target.exists() and unexpected.read_bytes() == opened, 'Opening-frame Enter acted on the file'
+        a.until('Coalesced Shift+Delete and repeat did not leave the prompt open', lambda: a.snap()['act'] & 4)
+        assert not a.snap()['act'] & 2 and target.exists(), 'Coalesced Delete moved the file to Trash'
+        assert unexpected.read_bytes() == opened, 'Opening-frame Enter opened the file'
         a.key(13)
         a.until('Fresh Enter did not delete the file', lambda: not target.exists())
         finished(a)
