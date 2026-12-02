@@ -760,14 +760,30 @@ def inside():
         a.until('Tab+Enter did not cancel the mouse-opened Trash prompt', lambda: not a.snap()['views'] & 1)
         assert a.snap()['selection'] == [target.name], 'Cancelling removed the Trash fixture'
 
-        for cancel_keys in ((27,), (9, 13), ()):
+        def reflow_prompt():
+            window, client = W.RECT(), W.RECT()
+            assert U.GetWindowRect(a.hwnd, C.byref(window))
+            assert U.GetClientRect(a.hwnd, C.byref(client))
+            width, height = window.right - window.left, window.bottom - window.top
+            scale = U.GetDpiForWindow(a.hwnd) / 96
+            narrow = width - client.right + round(360 * scale)
+            assert U.SetWindowPos(a.hwnd, None, 0, 0, narrow, height, 0x16)
+            a.until('Trash prompt did not reflow to narrow width', lambda: a.snap()['vw'] <= 361)
+            assert a.snap()['views'] & 1
+            assert U.SetWindowPos(a.hwnd, None, 0, 0, width, height, 0x16)
+            a.until('Trash prompt did not return to desktop width', lambda: a.snap()['vw'] > 900)
+
+        for action in ('Escape', 'Tab then Enter', 'Enter'):
             a.key(46, (16,))
             a.until('Trash Shift+Delete did not ask', lambda: a.snap()['views'] & 1)
             assert a.snap()['names'] == [target.name], 'Trash item was removed before confirmation'
-            for key in cancel_keys or (13,):
-                a.key(key)
-            a.until('Trash delete prompt stayed open', lambda: not a.snap()['views'] & 1)
-            if cancel_keys:
+            if action == 'Tab then Enter':
+                a.key(9)
+            if action != 'Escape':
+                reflow_prompt()
+            a.key(27 if action == 'Escape' else 13)
+            a.until(f'Trash delete prompt stayed open after {action}', lambda: not a.snap()['views'] & 1)
+            if action != 'Enter':
                 assert a.snap()['selection'] == [target.name], 'Cancelling removed the Trash fixture'
         a.until('Enter did not permanently delete the Trash fixture', lambda: not a.snap()['views'] & 4 and target.name not in a.snap()['names'])
 
