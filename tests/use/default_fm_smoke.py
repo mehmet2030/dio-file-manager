@@ -58,7 +58,7 @@ def dump(path=TEST_KEY, rel=''):
     out = []
     try:
         k = winreg.OpenKey(HIVE, path)
-    except OSError:
+    except FileNotFoundError:
         return out
     with k:
         out.append((rel, None, None, None))
@@ -66,7 +66,9 @@ def dump(path=TEST_KEY, rel=''):
         while True:
             try:
                 name, data, typ = winreg.EnumValue(k, i)
-            except OSError:
+            except OSError as e:
+                if e.winerror != 259:
+                    raise
                 break
             out.append((rel, name, typ, repr(data)))
             i += 1
@@ -74,7 +76,9 @@ def dump(path=TEST_KEY, rel=''):
         while True:
             try:
                 sub = winreg.EnumKey(k, i)
-            except OSError:
+            except OSError as e:
+                if e.winerror != 259:
+                    raise
                 break
             out += dump(path + '\\' + sub, rel + '\\' + sub)
             i += 1
@@ -177,6 +181,21 @@ WIN_E_CMD = 'CLSID\\%s\\shell\\opennewwindow\\command' % WIN_E
 WIN_E_OPEN = 'CLSID\\%s\\shell\\open\\command' % WIN_E   # the verb a launch without a verb gets; Windows' own copy sends it to Explorer
 
 
+def live_keys():
+    """Read only the live keys and values the application could change."""
+    roots = (r'Software\Classes\Folder', r'Software\Classes\CLSID\%s' % WIN_E, r'Software\Dio File Manager')
+    snapshot = {key: dump(key, key) for key in roots}
+    for subkey, name in ((r'Explorer\Advanced', 'DisabledHotkeys'), ('Run', RUN_NAME), ('RunOnce', CLEANUP_NAME)):
+        key = r'Software\Microsoft\Windows\CurrentVersion' + '\\' + subkey
+        try:
+            with winreg.OpenKey(HIVE, key) as k:
+                value = winreg.QueryValueEx(k, name)
+        except FileNotFoundError:
+            value = None
+        snapshot[key + '\\' + name] = value
+    return snapshot
+
+
 # ---- running the exe ----
 
 def env():
@@ -186,11 +205,33 @@ def env():
     return e
 
 
+def checked_command(command, e):
+    if isinstance(command, str):
+        split = ctypes.windll.shell32.CommandLineToArgvW
+        split.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
+        split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+        count = ctypes.c_int()
+        argv = split(command, ctypes.byref(count))
+        if not argv:
+            raise OSError('Could not parse the generated Windows command')
+        try:
+            args = argv[1:count.value]
+        finally:
+            ctypes.windll.kernel32.LocalFree(ctypes.cast(argv, ctypes.c_void_p))
+    else:
+        args = command[1:]
+    if e.get('DFM_TEST_REGROOT') != TEST_KEY or not any(
+        arg == '--test-state' and str(value) == str(BASE) for arg, value in zip(args, args[1:])
+    ):
+        raise RuntimeError('Refusing to run a command outside the redirected test state')
+    return command
+
+
 def exe_run(args, exe=None, extra_env=None, timeout=15, capture=False):
     e = env()
     e.update(extra_env or {})
-    assert '--test-state' in args and e['DFM_TEST_REGROOT'] == TEST_KEY
-    proc = subprocess.run([str(exe or APP_EXE), *args], env=e, cwd=ROOT, timeout=timeout,
+    command = checked_command([str(exe or APP_EXE), *args], e)
+    proc = subprocess.run(command, env=e, cwd=ROOT, timeout=timeout,
                           creationflags=NO_WINDOW, capture_output=capture)
     return proc if capture else proc.returncode
 
@@ -298,10 +339,15 @@ def wait_for(what, cond, seconds=8):
     raise AssertionError(what)
 
 
-def fire(command_text):
-    """Start a command line text the way the shell starts a registered command; do not wait."""
-    assert '--test-state' in command_text
-    return subprocess.Popen(command_text, env=env(), cwd=ROOT, creationflags=NO_WINDOW)
+def fire(command, e=None):
+    """Start a checked command the way the shell does."""
+    e = env() if e is None else e
+    return subprocess.Popen(checked_command(command, e), env=e, cwd=ROOT, creationflags=NO_WINDOW)
+
+
+def run_registered(command):
+    e = env()
+    return subprocess.run(checked_command(command, e), env=e, cwd=ROOT, creationflags=NO_WINDOW, timeout=15).returncode
 
 
 def arrival():
@@ -327,6 +373,13 @@ APP_EXE = APP_DIR / 'dio-file-manager.exe'
 
 def inside():
     results = []
+    live_before = live_keys()
+
+    def assert_live_unchanged():
+        changed = [key for key, value in live_keys().items() if live_before[key] != value]
+        if changed:
+            raise RuntimeError('Live registry entries changed: ' + ', '.join(changed))
+
     sandbox = WORK / 'a folder with space'
     shutil.rmtree(sandbox, ignore_errors=True)
     sandbox.mkdir(parents=True)
@@ -344,6 +397,7 @@ def inside():
     def check(name, fn):
         if os.environ.get('USE_ONLY') and not name.startswith(tuple(os.environ['USE_ONLY'].split(','))):
             return
+        assert_live_unchanged()
         try:
             reset_case()
             fn()
@@ -351,7 +405,9 @@ def inside():
         except Exception as e:
             results.append({'check': name, 'result': 'FAILED', 'reason': '%s: %s' % (type(e).__name__, e)})
         finally:
+            assert_live_unchanged()
             reset_case()
+            assert_live_unchanged()
         print(json.dumps(results[-1]), flush=True)
 
     on = lambda: exe_run(['--default-fm', 'on', '--test-state', str(BASE)])
@@ -395,8 +451,7 @@ time.sleep(600)
             return
         with winreg.OpenKey(HIVE, RUNONCE, 0, winreg.KEY_SET_VALUE) as k:
             winreg.DeleteValue(k, CLEANUP_NAME)
-        assert '--test-state' in cmd
-        subprocess.run(cmd, env=env(), cwd=ROOT, creationflags=NO_WINDOW, timeout=15)
+        assert run_registered(cmd) == 0
 
     def settle():
         for pid in [p for p in res_pids() if pid_alive(p)]:
@@ -507,7 +562,7 @@ time.sleep(600)
         reset_case()
         # a stand-in that calls the registered command back with the same arguments, five times at most
         e = dict(env(), STANDIN_RELAUNCH=launcher, STANDIN_BASE=str(BASE))
-        subprocess.Popen(prefix + ' shell:ControlPanelFolder', env=e, cwd=ROOT, creationflags=NO_WINDOW)
+        fire(prefix + ' shell:ControlPanelFolder', e)
         wait_for('The loop was not refused: %r' % lines(), lambda: any(l.startswith('refused') for l in lines()))
         time.sleep(2.5)
         assert len(standin_lines()) == 1, 'The stand-in was called %d times' % len(standin_lines())
@@ -549,7 +604,7 @@ time.sleep(600)
                 break
             except PermissionError:
                 time.sleep(.05)
-        p = subprocess.Popen([str(exe), '--path', str(sandbox), '--test-state', str(BASE)], env=env(), cwd=ROOT, creationflags=NO_WINDOW)
+        p = fire([str(exe), '--path', str(sandbox), '--test-state', str(BASE)])
         try:
             wait_for('The app did not finish starting', lambda: frames.exists(), seconds=15)
         except BaseException:
@@ -645,7 +700,7 @@ time.sleep(600)
             return 'launcher' in (command_of(rel) or '')
 
         make_old()
-        p = subprocess.Popen([str(APP_EXE), '--path', str(sandbox), '--test-state', str(BASE)], env=env(), cwd=ROOT, creationflags=NO_WINDOW)
+        p = fire([str(APP_EXE), '--path', str(sandbox), '--test-state', str(BASE)])
         try:
             wait_for('The open verb was not added when the app started', lambda: is_ours(WIN_E_OPEN))
         finally:
@@ -746,7 +801,7 @@ time.sleep(600)
         before = dump()
         assert on() == 0
         launcher = LOCAL / 'dio-file-manager-launcher.exe'
-        saved = dump(STATE)
+        saved = dump(STATE + '\\Saved')
         deny, allow = acl_of(CLASSES + '\\' + WIN_E_CMD, 'SetValue')
         assert deny() == 0, 'Could not deny writes to the Win+E key'
         try:
@@ -755,11 +810,17 @@ time.sleep(600)
             assert 'launcher' in (command_of(WIN_E_CMD) or ''), 'The test needs Win+E to still be ours'
             assert status() == 0, 'The switch reads as off while Win+E still points to the launcher'
             assert launcher.exists(), 'The launcher Win+E points to was deleted'
-            assert dump(STATE) == saved, 'The record of the old values changed'
+            assert dump(STATE + '\\Saved') == saved, 'The record of the old values changed'
+            paused = dump()
+            app = start_app(APP_EXE)
+            try:
+                assert dump() == paused, 'Starting the registered app changed a pending turn-off'
+            finally:
+                app.kill(); app.wait()
             on()   # a turn-on on top of the waiting one (it cannot write Win+E either) must not replace the record
-            assert dump(STATE) == saved, 'A turn-on replaced the record of the old values'
+            assert dump(STATE + '\\Saved') == saved, 'A turn-on replaced the record of the old values'
             assert off() != 0, 'Turning off said it worked while Win+E could still not be restored'
-            assert dump(STATE) == saved and launcher.exists(), 'The second failed turn-off lost the record or the launcher'
+            assert dump(STATE + '\\Saved') == saved and launcher.exists(), 'The second failed turn-off lost the record or the launcher'
         finally:
             allow()
         assert off() == 0, 'The retry failed once the key could be written again'
@@ -968,6 +1029,13 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         assert exe_run(reset) == 0 and adv_value() == ('XR', winreg.REG_EXPAND_SZ)
         set_adv(('eE', winreg.REG_SZ))
         assert exe_run(reset) == 0 and adv_value() is None
+        for kind in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+            set_adv(('', kind))
+            cleared = exe_run(reset, capture=True)
+            assert cleared.returncode == 0 and b'Sign out and back in' in cleared.stdout and adv_value() is None, cleared
+        for args in (['--default-fm'], ['--default-fm', 'reset-win-e']):
+            invalid = exe_run([*args, '--test-state', str(BASE)], capture=True)
+            assert invalid.returncode == 2 and b'Usage:' in invalid.stderr, invalid
         assert exe_run(reset) == 0 and adv_value() is None
         set_adv((b'E', winreg.REG_BINARY))
         assert exe_run(reset) == 1 and adv_value() == (b'E', winreg.REG_BINARY)
@@ -975,10 +1043,11 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         assert on() == 0
         resident_up()
         failed = exe_run(reset, capture=True)
-        assert failed.returncode == 1 and b'--default-fm off first' in failed.stderr, failed
+        assert failed.returncode == 1 and b'--default-fm off) first' in failed.stderr, failed
         assert adv_value() == ('E', winreg.REG_SZ) and status() == 0
         assert off_raw() == 0 and status() == 10
-        assert exe_run(reset) == 1, 'Reset accepted while the Win+E bridge was still running'
+        failed = exe_run(reset, capture=True)
+        assert failed.returncode == 1 and b'Dio still holds Win+E' in failed.stderr, failed
         settle()
         assert exe_run(reset) == 0
 
@@ -1144,7 +1213,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         wait_for('The new process did not take Win+E', lambda: sum(l.startswith('hotkey-ok') for l in res_lines()) >= 2)
         second = res_pids()[-1]
         assert second != first and pid_alive(second)
-        subprocess.run(cmd, env=env(), cwd=ROOT, creationflags=NO_WINDOW, timeout=15)   # a cleanup that fires anyway
+        assert run_registered(cmd) == 0   # a cleanup that fires anyway
         assert launcher_file.exists(), 'The cleanup deleted the launcher of a switch that is on'
         post_hotkey()
         assert arrival() == ['arrive-home\t\t'], 'Win+E did not open the app after turning on again'
@@ -1208,18 +1277,38 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         gone = APP_DIR / 'launcher-fallback.exe'
         shutil.copyfile(EXE, gone)
         assert exe_run(['--default-fm', 'on', '--test-state', str(BASE)], exe=gone) == 0
+        resident_up()
+        prefix = registered_prefix()
         gone.unlink()
         deny, allow = acl_of(CLASSES + '\\' + FOLDER_OPEN, 'SetValue')
         assert deny() == 0
         try:
-            assert fire(registered_prefix() + ' shell:Downloads').wait(timeout=15) == 0
+            assert fire(prefix + ' shell:Downloads').wait(timeout=15) == 0
             wait_for('The stand-in Explorer was not called', lambda: standin_lines())
             assert not any(l.startswith('delete-launcher') for l in lines()), lines()
             assert launcher_file.exists() and state_value('App') == str(gone)
             assert adv_value() is None and run_value() is None
         finally:
             assert allow() == 0
-        assert off() == 0 and dump() == before and not launcher_file.exists()
+        assert fire(prefix + ' shell:ControlPanelFolder').wait(timeout=15) == 0
+        assert dump() == before
+        events = [line.split('\t', 1)[0] for line in lines()]
+        assert [event for event in events if event in ('restored', 'delete-launcher')] == ['restored', 'delete-launcher'], lines()
+        settle()
+
+    def bridge_with_deleted_app():
+        seed_rich()
+        before = dump()
+        app = APP_DIR / 'uninstalled.exe'
+        shutil.copyfile(EXE, app)
+        assert exe_run(['--default-fm', 'on', '--test-state', str(BASE)], exe=app) == 0
+        pid = resident_up()
+        assert off_raw() == 0 and runonce_value()
+        app.unlink()
+        explorer_restarts()
+        wait_for('The bridge did not exit after the app was deleted', lambda: not pid_alive(pid))
+        assert not runonce_value() and dump() == before
+        assert any(line.startswith('delete-launcher') for line in lines()), lines()
 
     def locked_launcher_update():
         seed_rich()
@@ -1228,10 +1317,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         resident_up()
         kill_resident()
         original = launcher_file.read_bytes()
-
-        reg = APP_DIR / 'cross-desktop.exe'
-        reg.write_bytes(stale_copy_of(APP_EXE))
-        assert reg.stat().st_size == len(original) and reg.read_bytes() != original
+        launcher_file.write_bytes(stale_copy_of(APP_EXE))
         stale = LOCAL / (launcher_file.name + '.old-stale.exe')
         stale.write_bytes(original)
 
@@ -1239,18 +1325,24 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         sys.path.insert(0, r'C:\Users\Omid\.agents\source\correct')
         from hidden import popen
         with (WORK / 'cross-desktop.log').open('wb') as log:
-            other = popen([launcher_file, '--resident', '--test-state', BASE], ROOT, env(), b'', log, log)
+            e = env()
+            command = checked_command([launcher_file, '--resident', '--test-state', BASE], e)
+            other = popen(command, ROOT, e, b'', log, log)
             try:
                 wait_for('The resident did not start on the second desktop', lambda: res_pids()[-1] == other.pid)
                 assert other.poll() is None and not resident_window()
-                assert exe_run(['--default-fm', 'on', '--test-state', str(BASE)], exe=reg) == 0
-                assert other.poll() is None and status() == 0
-                assert launcher_file.read_bytes() == reg.read_bytes() and run_value() == want_run()
+                app = start_app(APP_EXE)
+                try:
+                    wait_for('The mapped launcher was not replaced', lambda: launcher_file.read_bytes() == original)
+                    assert other.poll() is None and status() == 0 and run_value() == want_run()
+                finally:
+                    app.kill(); app.wait()
                 assert not stale.exists(), 'An unlocked old launcher was left behind'
                 assert not list(LOCAL.glob(launcher_file.name + '.new-*')), 'A staged launcher was left behind'
             finally:
                 other.close()
-        assert off() == 0 and dump() == before
+        stale.write_bytes(original)
+        assert off() == 0 and dump() == before and not stale.exists()
 
     def resident_start_cost():
         """Budget: a posted Win+E shows the window at most 50 ms later than a plain launcher start (median of 7); idle CPU is 0."""
@@ -1328,10 +1420,16 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         check('28-explicit-win-e-recovery', reset_wine)
         check('29-launcher-keeps-recovery-after-a-failed-restore', launcher_keeps_failed_recovery)
         check('30-replace-mapped-launcher-on-another-desktop', locked_launcher_update)
+        check('31-bridge-clears-cleanup-for-an-uninstalled-app', bridge_with_deleted_app)
     finally:
-        exe_run(['--default-fm', 'off', '--test-state', str(BASE)])
-        wipe()
-        (WORK / 'default-fm-results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
+        try:
+            assert_live_unchanged()
+            exe_run(['--default-fm', 'off', '--test-state', str(BASE)])
+            assert_live_unchanged()
+        finally:
+            kill_started()
+            wipe()
+            (WORK / 'default-fm-results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
     assert not dump(), 'The test key is still there'
     return int(any(r['result'] != 'passed' for r in results))
 
@@ -1345,7 +1443,7 @@ def main():
     gaming = Path(r'C:\Users\Omid\.agents\tools\gaming.py')
     code = subprocess.run([sys.executable, str(gaming), 'check'], creationflags=NO_WINDOW).returncode
     if code == 3:
-        subprocess.run([sys.executable, str(gaming), 'wait', '--cap', '60'], check=True, creationflags=NO_WINDOW)
+        return code
     elif code:
         return code
     sys.path.insert(0, r'C:\Users\Omid\.agents\source\correct')

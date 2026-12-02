@@ -272,16 +272,18 @@ until restoration finishes (including nested checks and exception paths).
   `Saved\<i>` for each key: `Path`, `Existed`, `Top` (the first key the registration created) and `Values`
   (a copy of every value with its type). Turning off restores the values, or removes the keys it created (each
   key from the leaf up to `Top`, and a parent only while it is empty, so another program's entries beside ours stay).
-  Only when every key is back does it delete this key, the launcher copy and its folder (when empty); if a key
-  cannot be restored, turning off reports failure and keeps both, and the next try starts from the same record.
+  Turning off marks the record before restoring the keys. A partial failure keeps the record and launcher so the
+  next turn-off can retry. A successful turn-off deletes the record and removes the launcher as described below.
   Any registry error other than "not found" while turning off (a saved value that cannot be read, a key that
   cannot be written) is such a failure; only a record that is really absent means "remove what is ours". While
   the record is left, or any command is still ours, the switch reads as on, so the next click retries turning
   off and a turn-on never replaces the record.
 - The launcher is a copy of the exe named `dio-file-manager-launcher.exe` in `%LOCALAPPDATA%\dio-file-manager`.
-  `main()` checks its own file name first: with the app present it starts it with the same arguments and exits
-  (no window); with the app gone it restores the keys, hands the request to Explorer and deletes itself.
-  A normal start refreshes the launcher copy by content (a thread beside the window) and follows an exe that moved.
+  `main()` checks its own file name first. The launcher waits for the shared executable swap lock before starting the
+  registered app with the same arguments. With the app gone it hands the request to Explorer and retires its own
+  image only after recovery succeeds. Delayed deletion targets the uniquely renamed image.
+  A normal start refreshes the launcher by content on a background thread only for the registered app with an
+  active registration. PowerShell updates use the same swap lock and backup name as the in-app updater.
 - Win+E (`src/resident.c`, shared registry helpers in `defaultfm_int.h`): `main()` first asks `resident_main`, which
   takes over only for `--resident` (the Run entry's command). The resident process has one hidden top-level window
   (a message-only window gets no `TaskbarCreated` broadcast), registers Win+E with `RegisterHotKey`, and on
@@ -291,12 +293,12 @@ until restoration finishes (including nested checks and exception paths).
   `resident_keys_restore` puts the saved value back exactly and removes the Run value. `defaultfm_enable` stops a
   running process before it replaces a different launcher (a bridge left over from a turn-off is ended first, and
   the pending cleanup entry is dropped), then sets the keys and starts the process;
-  `defaultfm_disable` restores the keys last, only when every shell command is back, then calls `resident_release`: a
+  `defaultfm_disable` attempts to restore the hotkey keys even when a shell command fails. When all writes succeed it calls `resident_release`. A
   process that holds Win+E stays on as a bridge (it sends `MSG_RELEASE` to the hidden window) that opens Explorer on
   Win+E and ends when the Explorer process behind `Shell_TrayWnd` ends (a wait on its handle in the message loop;
-  `TaskbarCreated` only names an Explorer to watch when there was none), and the launcher is then deleted by `RunOnce` -> `--cleanup-launcher` at the next sign-in
-  (`defaultfm_cleanup_main`, run from `main()` before any UI); a process that never held it is stopped and the
-  launcher deleted at once. The launcher refresh thread stops, copies over, sets the keys and starts. In a check,
+  `TaskbarCreated` only names an Explorer to watch when there was none). A sign-in cleanup started through RunOnce
+  removes the launcher. If its app is already gone, the bridge clears RunOnce and retires the launcher as it exits.
+  A process that never held Win+E is stopped and the launcher is removed at once. In a check,
   `--test-state` redirects `Advanced`, `Run` and `RunOnce` next to `Classes` and `State`, the process logs to
   `BASE.resident` (`pid`, `hotkey-ok`, `hotkey-busy <error>`, `taskbar-created`, `hotkey-open`, `hotkey-gone`,
   `bridge`, `bridge-open`, `bridge-exit`, `take-window`) and takes
@@ -315,7 +317,10 @@ until restoration finishes (including nested checks and exception paths).
 - Test hooks, only with `--test-state BASE`: `DFM_TEST_REGROOT` (registry root under HKCU with `\Classes` and `\State`),
   `DFM_TEST_LOCAL` (launcher folder), `DFM_TEST_EXPLORER` (command that stands in for Explorer; the real one is
   never started). `BASE.opened` lines: `pid`, `arrive-folder	<path>	<select>`, `arrive-home`, `arrive-place	<loc>`,
-  `explorer	<cmd>`, `refused`, `restored`. `--default-fm on|off|status` (status exits 10 when off).
+  `explorer	<cmd>`, `refused`, `restored`. The CLI accepts `--default-fm on|off|status|reset-wine`.
+  `status` exits 10 when off. Unknown or missing subcommands exit 2. Enable, disable, refresh, cleanup and
+  `reset-wine` share a per-user mutex. Recovery removes E from `DisabledHotkeys` only while the default is off
+  and Dio has released Win+E.
 
 ## Jobs, Recent and removable drives
 

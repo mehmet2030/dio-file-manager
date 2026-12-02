@@ -25,6 +25,8 @@ bool defaultfm_enabled(void);
 /* extra_args is put between the launcher and the folder in the registered commands (tests only), or NULL. */
 bool defaultfm_enable(const wchar_t *extra_args);
 bool defaultfm_disable(void);
+enum { DFM_RESET_OK, DFM_RESET_ENABLED, DFM_RESET_RESIDENT, DFM_RESET_FAILED };
+int defaultfm_reset_wine(void);
 void defaultfm_sync(void);
 void defaultfm_quiesce(void);        /* a normal start of the registered app only: refresh the launcher copy and the open verbs */
 
@@ -44,6 +46,5 @@ bool defaultfm_is_launcher(void);
 int defaultfm_launcher_main(void);
 bool defaultfm_cleanup_main(int *rc);     /* main(): true when this start is the sign-in cleanup (--cleanup-launcher); it has run */
 void defaultfm_bridge_ended(void);        /* the Win+E process ended after a turn-off */
-void defaultfm_delete_self_later(void);   /* the launcher copy that is running removes itself a few seconds after it ends */
 
 #endif

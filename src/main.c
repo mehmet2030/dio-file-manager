@@ -836,6 +836,7 @@ typedef struct options {
     wchar_t *req[8];               /* what Explorer would get: a path, a shell: place, /select,file ... */
     int req_n;
     char default_fm[16];           /* --default-fm on|off|status|reset-wine */
+    bool default_fm_cli;
     unsigned long long take_window; /* --take-window <hex>: an Explorer window to replace (from the Win+E process) */
     int loc;                       /* 0 folder, else LOC_* for --loc */
     float zoomv;                   /* --zoom 0..5, the continuous view size; -1 keeps the saved one */
@@ -868,7 +869,10 @@ static void parse_args(options *o) {
         else if (!wcscmp(a, L"--zoom") && more) o->zoomv = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--theme") && more) { ++i; o->theme = !wcscmp(argv[i], L"dark") ? 2 : !wcscmp(argv[i], L"light") ? 1 : 0; }
         else if (!wcscmp(a, L"--size") && more) { ++i; int w, h; if (swscanf_s(argv[i], L"%dx%d", &w, &h) == 2) { o->w = w; o->h = h; } }
-        else if (!wcscmp(a, L"--default-fm") && more) arg_u8(argv[++i], o->default_fm, sizeof o->default_fm);
+        else if (!wcscmp(a, L"--default-fm")) {
+            o->default_fm_cli = true;
+            if (more && wcsncmp(argv[i + 1], L"--", 2)) arg_u8(argv[++i], o->default_fm, sizeof o->default_fm);
+        }
         else if (!wcscmp(a, L"--take-window") && more) o->take_window = wcstoull(argv[++i], NULL, 16);
         else if (wcsncmp(a, L"--", 2) && o->req_n < 8) o->req[o->req_n++] = _wcsdup(a);
     }
@@ -1065,14 +1069,18 @@ static void shot_action(const options *o, int k) {
     if (o->act == 4 && k == 3) act_new_folder();
 }
 
-static int default_fm_error(const char *message) {
-    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-    if (!err || err == INVALID_HANDLE_VALUE) {
+static void default_fm_print(DWORD stream, const char *message) {
+    HANDLE out = GetStdHandle(stream);
+    if (!out || out == INVALID_HANDLE_VALUE) {
         AttachConsole(ATTACH_PARENT_PROCESS);
-        err = GetStdHandle(STD_ERROR_HANDLE);
+        out = GetStdHandle(stream);
     }
     DWORD written;
-    WriteFile(err, message, (DWORD)strlen(message), &written, NULL);
+    WriteFile(out, message, (DWORD)strlen(message), &written, NULL);
+}
+
+static int default_fm_error(const char *message) {
+    default_fm_print(STD_ERROR_HANDLE, message);
     return 1;
 }
 
@@ -1087,10 +1095,11 @@ int main(void) {
     if (defaultfm_is_launcher()) return defaultfm_launcher_main();   /* the registered command: no window, no CUI */
     memset(&o, 0, sizeof o);
     parse_args(&o);
-    if (o.test_state[0] && o.update_ready[0] && getenv("DFM_TEST_UPDATE_CRASH")) return 5;
     test_base_u8 = o.test_state;
-    if (o.test_state[0]) { fs_u8_to_w(o.test_state, test_base, FS_PATH_MAX); defaultfm_test_mode(test_base); }
-    if (o.default_fm[0]) {
+    if (o.test_state[0]) fs_u8_to_w(o.test_state, test_base, FS_PATH_MAX);
+    defaultfm_test_mode(test_base);
+    if (o.test_state[0] && o.update_ready[0] && getenv("DFM_TEST_UPDATE_CRASH")) return 5;
+    if (o.default_fm_cli) {
         if (!strcmp(o.default_fm, "on")) {
             wchar_t extra[FS_PATH_MAX + 32] = L"";
             if (test_base[0]) _snwprintf_s(extra, FS_PATH_MAX + 32, _TRUNCATE, L"--test-state \"%s\"", test_base);
@@ -1099,12 +1108,22 @@ int main(void) {
         if (!strcmp(o.default_fm, "off")) {
             return defaultfm_disable() ? 0 : default_fm_error("Could not restore all file manager settings. Run --default-fm off again.\r\n");
         }
+        if (!strcmp(o.default_fm, "status")) return defaultfm_enabled() ? 0 : 10;
         if (!strcmp(o.default_fm, "reset-wine")) {
-            if (defaultfm_enabled() || resident_running())
-                return default_fm_error("Run --default-fm off first. If Dio still holds Win+E, sign out and back in before retrying.\r\n");
-            return resident_keys_reset_wine() ? 0 : default_fm_error("Could not reset the Win+E setting.\r\n");
+            switch (defaultfm_reset_wine()) {
+            case DFM_RESET_OK:
+                default_fm_print(STD_OUTPUT_HANDLE, "Win+E was reset. Sign out and back in for the change to take effect.\r\n");
+                return 0;
+            case DFM_RESET_ENABLED:
+                return default_fm_error("Turn off Use as Default File Manager (or run --default-fm off) first.\r\n");
+            case DFM_RESET_RESIDENT:
+                return default_fm_error("Dio still holds Win+E for this session. Sign out and back in, then run --default-fm reset-wine again.\r\n");
+            default:
+                return default_fm_error("Could not reset the Win+E setting.\r\n");
+            }
         }
-        return defaultfm_enabled() ? 0 : 10;
+        default_fm_print(STD_ERROR_HANDLE, "Usage: dio-file-manager.exe --default-fm on|off|status|reset-wine\r\n");
+        return 2;
     }
     if (o.take_window) {           /* an Explorer window opened on a folder: open the same place here, or leave it */
         if (!defaultfm_take_window((HWND)(ULONG_PTR)o.take_window, &rq)) return 0;

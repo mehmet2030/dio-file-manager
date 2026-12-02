@@ -8,8 +8,16 @@ irm https://github.com/omid3098/dio-file-manager/releases/latest/download/instal
 
 Or download `dio-file-manager.exe` below, put it in a folder of your own and run it. The file is not signed, so Windows may warn you the first time.
 
-To make Dio your default file manager, choose **Use as Default File Manager** from the main menu (≡). To turn it off, clear that option or run `dio-file-manager.exe --default-fm off` from the install folder.
+To make Dio your default file manager, choose **Use as Default File Manager** from the main menu (≡). Sign out and back in for Win+E. To turn it off, clear the same option or run this in PowerShell.
 
-If Win+E still fails after interrupted setup, turn off Default File Manager, run `dio-file-manager.exe --default-fm reset-wine`, and sign out and back in. If the helper still holds Win+E, sign out and back in before retrying the command.
+```powershell
+& "$env:LOCALAPPDATA\Programs\Dio File Manager\dio-file-manager.exe" --default-fm off
+```
 
-To uninstall, turn off Default File Manager and close Dio. Delete the installed folder `%LOCALAPPDATA%\Programs\Dio File Manager` and its Start menu shortcut, or delete the executable if you downloaded it by hand.
+If Win+E still fails after an interrupted setup, turn off Default File Manager, run the command below and sign out and back in. If Dio still holds Win+E, sign out and back in before retrying. For a manual installation, use the path to your own copy in both commands.
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Dio File Manager\dio-file-manager.exe" --default-fm reset-wine
+```
+
+To uninstall, turn off Default File Manager and close Dio. Delete `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in Start menu Programs (`shell:Programs`). If you downloaded the executable by hand, remove it from the folder you chose. If Dio was the default this session, sign out and back in before removing any remaining `%LOCALAPPDATA%\dio-file-manager` folder. Delete `%APPDATA%\dio-file-manager` to remove saved settings and history.

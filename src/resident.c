@@ -25,6 +25,7 @@ static HWND win;
 static UINT taskbar_created;
 static bool registered;
 static bool bridge;               /* the switch is off, Win+E is still ours: it opens Explorer until Explorer restarts */
+static bool bridge_ended;
 static HANDLE shell_proc;         /* the Explorer that owned the taskbar when the bridge began; NULL when there was none */
 static wchar_t tail[1200];        /* what follows --resident: handed to the app as the launcher hands over its own */
 static HWINEVENTHOOK show_hook;   /* new Explorer windows: see take_window */
@@ -152,7 +153,7 @@ bool resident_keys_reset_wine(void) {
         n += sizeof(wchar_t);   /* RegGetValueW can add a missing terminator */
         wchar_t *value = malloc(n);
         r = value ? RegGetValueW(adv, NULL, HOTKEYS, flags, &type, value, &n) : ERROR_OUTOFMEMORY;
-        if (!r && has_e(value)) {
+        if (!r && (!*value || has_e(value))) {
             wchar_t *out = value;
             for (const wchar_t *p = value; *p; p++) {
                 if (*p != L'E' && *p != L'e') *out++ = *p;
@@ -282,7 +283,7 @@ static void open_home(void) {
         }
     }
     update_unlock_install(gate);
-    defaultfm_disable();   /* in this process: it becomes the bridge; when the keys cannot be put back it stays as it is and tries again at the next press */
+    dfm_disable_wait(0);   /* An on/off command can be waiting for this window. Retry on the next press if busy. */
     dfm_explorer_open();
     log_line(L"hotkey-gone", NULL);
 }
@@ -327,7 +328,7 @@ static void end_bridge(void) {
     log_line(L"bridge-exit", NULL);
     if (registered) { UnregisterHotKey(win, HOTKEY_ID); registered = false; }
     if (show_hook) { UnhookWinEvent(show_hook); show_hook = NULL; }
-    defaultfm_bridge_ended();
+    bridge_ended = true;
     DestroyWindow(win);
 }
 
@@ -403,7 +404,11 @@ bool resident_main(int *rc) {
             end_bridge();
         }
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) { CloseHandle(mutex); return true; }
+            if (msg.message == WM_QUIT) {
+                CloseHandle(mutex);
+                if (bridge_ended) defaultfm_bridge_ended();
+                return true;
+            }
             DispatchMessageW(&msg);
         }
     }
