@@ -71,24 +71,37 @@ static void urls(void) {
     assert(!update_feed(true, feed, &preview, &loopback));
     SetEnvironmentVariableW(L"DFM_TEST_UPDATE_FEED", NULL);
 }
-static void fixture(unsigned char p[512]) {
-    memcpy(p, "MZ", 2); p[60] = 128; memcpy(p + 128, "PE\0\0", 4); p[132] = 0x64; p[133] = 0x86; p[148] = 0xf0; p[152] = 0x0b; p[153] = 2; p[220] = 2;
-    p[150] = 2;
+static void stub(unsigned char p[256]) {
+    memcpy(p, "MZ", 2); p[60] = 64; memcpy(p + 64, "PE\0\0", 4);
+    p[68] = 0x64; p[69] = 0x86; p[84] = 70; p[86] = 2; p[88] = 0x0b; p[89] = 2; p[156] = 2;
 }
 static void hash(unsigned char *p, DWORD n, unsigned char sha[32]) {
     assert(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, p, n, sha, 32) >= 0);
 }
-static void pe(void) {
-    unsigned char p[512] = {0}, sha[32]; fixture(p);
-    assert(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, p, sizeof p, sha, 32) >= 0);
-    assert(update_verify(p, sizeof p, sha));
-    sha[31] ^= 1; assert(!update_verify(p, sizeof p, sha)); sha[31] ^= 1;
+static void pe(const wchar_t *exe) {
+    HANDLE f = CreateFileW(exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    assert(f != INVALID_HANDLE_VALUE);
+    DWORD size = GetFileSize(f, NULL), got, off;
+    unsigned char *p = malloc(size), sha[32];
+    assert(p && ReadFile(f, p, size, &got, NULL) && got == size);
+    CloseHandle(f);
+    memcpy(&off, p + 60, sizeof off);
+    hash(p, size, sha);
+    assert(update_verify(p, size, sha));
+    sha[31] ^= 1; assert(!update_verify(p, size, sha)); sha[31] ^= 1;
     assert(!update_verify(p, 32, sha));
-    const int offsets[] = {0, 60, 128, 132, 148, 152, 220};
-    for (size_t i = 0; i < sizeof offsets / sizeof *offsets; i++) { p[offsets[i]] ^= 0xff; hash(p, sizeof p, sha); assert(!update_verify(p, sizeof p, sha)); p[offsets[i]] ^= 0xff; }
-    p[151] = 0x20; hash(p, sizeof p, sha); assert(!update_verify(p, sizeof p, sha));
-    p[151] = 0; p[150] = 0; hash(p, sizeof p, sha); assert(!update_verify(p, sizeof p, sha)); p[150] = 2;
-    p[63] = 0xff; hash(p, sizeof p, sha); assert(!update_verify(p, sizeof p, sha));
+    const DWORD offsets[] = {0, 63, off, off + 4, off + 21, off + 24, off + 92, off + 24 + sizeof(IMAGE_OPTIONAL_HEADER64) + 23};
+    for (size_t i = 0; i < _countof(offsets); i++) {
+        p[offsets[i]] ^= 0xff;
+        hash(p, size, sha);
+        assert(!update_verify(p, size, sha));
+        p[offsets[i]] ^= 0xff;
+    }
+    p[off + 23] |= 0x20; hash(p, size, sha); assert(!update_verify(p, size, sha));
+    free(p);
+    unsigned char malformed[256] = {0}; stub(malformed);
+    hash(malformed, sizeof malformed, sha);
+    assert(!update_verify(malformed, sizeof malformed, sha));
 }
 static void persistence(void) {
     wchar_t path[MAX_PATH]; swprintf_s(path, MAX_PATH, L"%hs\\update-%lu.txt", DFM_TEST_WORK, GetCurrentProcessId());
@@ -123,16 +136,22 @@ static PROCESS_INFORMATION child(const wchar_t *tail) {
     STARTUPINFOW si = {sizeof si}; PROCESS_INFORMATION pi;
     assert(CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)); CloseHandle(pi.hThread); return pi;
 }
-static void recovery(void) {
-    wchar_t app[MAX_PATH], backup[MAX_PATH + 40];
+static void recovery(const wchar_t *exe) {
+    wchar_t app[MAX_PATH], backup[MAX_PATH + 40], newer[MAX_PATH + 40];
     swprintf_s(app, MAX_PATH, L"%hs\\recover-%lu.exe", DFM_TEST_WORK, GetCurrentProcessId());
     PROCESS_INFORMATION pi = child(L"--exit"); assert(WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0); CloseHandle(pi.hProcess);
     swprintf_s(backup, MAX_PATH + 40, L"%s.old-%lu.exe", app, pi.dwProcessId);
-    unsigned char data[512] = {0}; fixture(data); DWORD n;
-    HANDLE f = CreateFileW(backup, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    assert(f != INVALID_HANDLE_VALUE && WriteFile(f, data, sizeof data, &n, NULL)); CloseHandle(f);
+    assert(CopyFileW(exe, backup, TRUE));
+    swprintf_s(newer, _countof(newer), L"%s.old.123.2.exe", app);
+    unsigned char data[256] = {0}; stub(data); DWORD n;
+    HANDLE f = CreateFileW(newer, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    assert(f != INVALID_HANDLE_VALUE && WriteFile(f, data, sizeof data, &n, NULL) && n == sizeof data);
+    FILETIME now; GetSystemTimeAsFileTime(&now);
+    assert(SetFileTime(f, NULL, NULL, &now)); CloseHandle(f);
     HANDLE gate = update_lock_install(app, 0); assert(gate && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
-    assert(GetFileAttributesW(backup) == INVALID_FILE_ATTRIBUTES);
+    assert(GetFileAttributesW(backup) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(newer) != INVALID_FILE_ATTRIBUTES);
+    HMODULE image = LoadLibraryExW(app, NULL, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    assert(image); FreeLibrary(image);
     /* Both rename boundaries: an existing replacement must never be overwritten by recovery. */
     assert(CopyFileW(app, backup, FALSE)); gate = update_lock_install(app, 0); assert(gate && GetFileAttributesW(backup) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
     wchar_t live_app[MAX_PATH], live_backup[MAX_PATH + 40], missing[MAX_PATH];
@@ -186,6 +205,7 @@ int wmain(int argc, wchar_t **argv) {
         return gate ? 0 : 1;
     }
     if (argc == 2 && !wcscmp(argv[1], L"--live")) return live();
-    versions(); parser(); urls(); pe(); persistence(); swap(); recovery(); quoting(); merging();
+    assert(argc == 2);
+    versions(); parser(); urls(); pe(argv[1]); persistence(); swap(); recovery(argv[1]); quoting(); merging();
     puts("PASS updater versions, structural JSON, URL policy, hash, PE, atomic state, swap and rollback"); return 0;
 }

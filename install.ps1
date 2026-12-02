@@ -29,13 +29,39 @@
             if ($offset -lt 64 -or $offset -gt ($size - 96)) { throw $invalid }
             $pe.BaseStream.Position = $offset
             if ($pe.ReadUInt32() -ne 0x4550 -or $pe.ReadUInt16() -ne 0x8664) { throw $invalid }
+            $sections = $pe.ReadUInt16()
             $pe.BaseStream.Position = $offset + 20
             $optional = $pe.ReadUInt16()
             $flags = $pe.ReadUInt16()
-            if ($optional -lt 70 -or $optional -gt ($size - $offset - 24) -or
+            $table = [long]$offset + 24 + $optional
+            if ($optional -lt 112 -or $sections -lt 1 -or $sections -gt 96 -or
+                $table + 40 * $sections -gt $size -or
                 ($flags -band 0x2002) -ne 2 -or $pe.ReadUInt16() -ne 0x20b) { throw $invalid }
+            $pe.BaseStream.Position = $offset + 40
+            $entry = $pe.ReadUInt32()
+            $pe.BaseStream.Position = $offset + 84
+            $headers = $pe.ReadUInt32()
+            if ($headers -lt $table + 40 * $sections -or $headers -gt $size) { throw $invalid }
             $pe.BaseStream.Position = $offset + 92
             if ($pe.ReadUInt16() -ne 2) { throw $invalid }
+            $pe.BaseStream.Position = $offset + 132
+            $directories = $pe.ReadUInt32()
+            if ($directories -gt 16 -or 112 + 8 * $directories -gt $optional) { throw $invalid }
+            $entryFound = $false
+            for ($i = 0; $i -lt $sections; $i++) {
+                $pe.BaseStream.Position = $table + 40 * $i + 12
+                $address = $pe.ReadUInt32()
+                $rawSize = $pe.ReadUInt32()
+                $rawStart = $pe.ReadUInt32()
+                if ($rawSize -and ($rawStart -lt $headers -or [long]$rawStart + $rawSize -gt $size)) { throw $invalid }
+                $pe.BaseStream.Position += 12
+                $sectionFlags = $pe.ReadUInt32()
+                if ($rawSize -and ($sectionFlags -band 0x20000000) -and
+                    (-not $entry -or ($entry -ge $address -and [long]$entry - $address -lt $rawSize))) {
+                    $entryFound = $true
+                }
+            }
+            if (-not $entryFound) { throw $invalid }
         } finally { $pe.Dispose() }
     }
 
@@ -81,9 +107,19 @@
             }
             if ($downloadError) { throw $downloadError }
             $update = Test-Path -LiteralPath $exe -PathType Leaf
-            $old = "$exe.old.$PID.exe"
-            for ($n = 1; Test-Path -LiteralPath $old; $n++) { $old = "$exe.old.$PID.$n.exe" }
-            if ($update) { Move-Item -LiteralPath $exe -Destination $old }
+            if ($update) {
+                # Shipped launchers recover only .old-<PID>.exe. The swap mutex also protects a collision retry.
+                $old = "$exe.old-$PID.exe"
+                if (Test-Path -LiteralPath $old) {
+                    $n = 2147483644
+                    do {
+                        $old = "$exe.old-$n.exe"
+                        $used = (Test-Path -LiteralPath $old) -or (Get-Process -Id $n -ErrorAction SilentlyContinue)
+                        $n -= 4
+                    } while ($used)
+                }
+                Move-Item -LiteralPath $exe -Destination $old
+            }
             $installed = $false
             try {
                 Move-Item -LiteralPath $new -Destination $exe
@@ -95,6 +131,9 @@
                     $app.StartInfo.WorkingDirectory = $dir
                     $app.StartInfo.UseShellExecute = $true
                     if (-not $app.Start()) { throw 'Dio File Manager did not start.' }
+                    if ($app.WaitForExit(300) -and $app.ExitCode -ne 0) {
+                        throw "Dio File Manager exited during startup (exit code $($app.ExitCode))."
+                    }
                 } finally { $app.Dispose() }
             } catch {
                 try {

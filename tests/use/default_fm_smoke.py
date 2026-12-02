@@ -715,7 +715,7 @@ time.sleep(600)
         base.EXE = APP_EXE
         seed_rich()
         before = dump()
-        a = base.App('default-fm-ui', sandbox, 'grid', 'light')
+        a = base.App(BASE.name, sandbox, 'grid', 'light')
         try:
             s = a.snap()
             assert s['default_fm'] == 0, 'The switch starts on'
@@ -1143,13 +1143,15 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         post_hotkey()
         wait_for('The process did not notice the app is gone: %r' % res_lines(), lambda: has_line('hotkey-gone'))
         wait_for('The stand-in was not called', lambda: standin_lines())
-        assert dump() == before, 'Keys not restored:\n%s' % ([r for r in dump() if r not in before] + [r for r in before if r not in dump()])
+        want = '"%s" --cleanup-launcher --test-state "%s"' % (launcher_file, BASE)
+        assert runonce_value() == want, 'Sign-in cleanup entry: %r' % runonce_value()
         assert pid_alive(pid), 'The process ended with the keys back, so Win+E does nothing until Explorer restarts'
         post_hotkey()
         wait_for('The second press did not open Explorer', lambda: len(standin_lines()) == 2)
         explorer_restarts()
         wait_for('The process did not end at the Explorer restart', lambda: not pid_alive(pid))
         assert has_line('bridge-exit')
+        assert dump() == before, 'Keys not restored:\n%s' % ([r for r in dump() if r not in before] + [r for r in before if r not in dump()])
 
     def bridge_after_turn_off():
         """The case a user meets: Explorer already restarted with E disabled, then the switch is turned off. Win+E must still open
@@ -1322,7 +1324,8 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         resident_up()
         kill_resident()
         original = launcher_file.read_bytes()
-        launcher_file.write_bytes(stale_copy_of(APP_EXE))
+        old_image = stale_copy_of(APP_EXE)
+        launcher_file.write_bytes(old_image)
         stale = LOCAL / (launcher_file.name + '.old-123-456.exe')
         stale.write_bytes(original)
 
@@ -1338,14 +1341,22 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
                 assert other.poll() is None and not resident_window()
                 app = start_app(APP_EXE)
                 try:
-                    wait_for('The mapped launcher was not replaced', lambda: launcher_file.read_bytes() == original)
+                    end = time.monotonic() + 3
+                    while time.monotonic() < end:
+                        assert launcher_file.read_bytes() == old_image, 'The mapped launcher changed during refresh'
+                        time.sleep(.02)
                     assert other.poll() is None and status() == 0 and run_value() == want_run()
                 finally:
                     app.kill(); app.wait()
-                assert not stale.exists(), 'An unlocked old launcher was left behind'
                 assert not list(LOCAL.glob(launcher_file.name + '.new-*')), 'A staged launcher was left behind'
             finally:
                 other.close()
+        app = start_app(APP_EXE)
+        try:
+            wait_for('The unmapped launcher was not replaced', lambda: launcher_file.read_bytes() == original)
+            wait_for('An unlocked old launcher was left behind', lambda: not stale.exists())
+        finally:
+            app.kill(); app.wait()
         stale.write_bytes(original)
         assert off() == 0 and dump() == before and not stale.exists()
 
@@ -1424,7 +1435,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         check('27-show-in-folder-explorer-windows-open-here', show_in_folder_windows)
         check('28-explicit-win-e-recovery', reset_wine)
         check('29-launcher-keeps-recovery-after-a-failed-restore', launcher_keeps_failed_recovery)
-        check('30-replace-mapped-launcher-on-another-desktop', locked_launcher_update)
+        check('30-defer-refresh-while-launcher-is-mapped-on-another-desktop', locked_launcher_update)
         check('31-launcher-cleans-itself-at-sign-in-after-uninstall', bridge_with_deleted_app)
     finally:
         try:

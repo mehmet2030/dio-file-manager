@@ -36,8 +36,11 @@ The old process waits at most ten seconds for readiness or early process exit. F
 successor, restores the old bytes and leaves the original GUI open. Success commits, releases the gate and closes the old GUI.
 Stale .old-PID.exe and .download.PID files are cleaned only when their owning process has ended.
 While holding the swap gate, an opener finding self missing restores the newest valid adjacent backup.
-The updater's `.old-PID.exe` backups are eligible when their owner has exited. PowerShell uses
-`.old.PID.exe` or `.old.PID.N.exe` and restores an interrupted swap even if its previous download fails.
+The updater and PowerShell use `.old-PID.exe` backups that shipped launchers can recover after the owner
+exits. A repeated PowerShell update can use an unused numeric ID under the swap lock. Recovery also accepts
+the earlier dotted names and checks the PE headers and section bounds before restoring an image.
+PowerShell restores an interrupted swap even if the new download fails and rolls back if the new process exits
+with a failure code during startup.
 Rollback retries transient file locks five times and removes failed staging after restoration.
 
 `DFM_LOCAL_UPDATE_FEED` is a compile-time, loopback-only bootstrap option, with update-local.txt storage.
@@ -282,11 +285,13 @@ until restoration finishes (including nested checks and exception paths).
   off and a turn-on never replaces the record.
 - The launcher is a copy of the exe named `dio-file-manager-launcher.exe` in `%LOCALAPPDATA%\dio-file-manager`.
   `main()` checks its own file name first. The launcher waits for the shared executable swap lock before starting the
-  registered app with the same arguments. Folder-open and Win+E recovery confirm the registered app is still
-  missing under the registration lock before handing the request to Explorer and restoring registration.
+  registered app with the same arguments. Folder-open and Win+E recovery hold the registration and swap locks
+  from the missing-app check through registry restoration. They release the swap lock before messaging the resident.
   A normal start refreshes the launcher by content on a background thread for the registered app with an
   active registration. It restores a valid moved-aside launcher if the canonical copy is missing. Replacement
-  stages a new image beside the launcher and restores the original if moving the staged image into place fails.
+  stages a new image beside the launcher before stopping any resident. An existing launcher is refreshed with
+  `ReplaceFileW`. If a mapped launcher on another desktop prevents replacement, the working file stays in place
+  and a later start can retry. If Dio stopped the local resident and replacement fails, it restarts the old launcher.
   PowerShell updates use the same swap lock as the in-app updater.
 - Win+E (`src/resident.c`, shared registry helpers in `defaultfm_int.h`): `main()` first asks `resident_main`, which
   takes over only for `--resident` (the Run entry's command). The resident process has one hidden top-level window
@@ -301,7 +306,8 @@ until restoration finishes (including nested checks and exception paths).
   process that holds Win+E stays on as a bridge (it sends `MSG_RELEASE` to the hidden window) that opens Explorer on
   Win+E and ends when the Explorer process behind `Shell_TrayWnd` ends (a wait on its handle in the message loop;
   `TaskbarCreated` only names an Explorer to watch when there was none). The bridge removes the launcher as it
-  exits. A RunOnce entry invokes the launcher itself with `--cleanup-launcher` if sign-out stops the bridge first.
+  exits. A RunOnce entry invokes `--cleanup-launcher` if sign-out stops the bridge first. An explicit turn-off uses
+  the current app for cleanup when its bytes differ from the launcher. Failure to schedule cleanup makes turn-off report an error.
   Cleanup runs without a window and checks that registration is off and the resident has exited. A process that
   never held Win+E is stopped and the launcher is removed at once. In a check,
   `--test-state` redirects `Advanced`, `Run` and `RunOnce` next to `Classes` and `State`, the process logs to

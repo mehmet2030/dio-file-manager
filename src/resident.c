@@ -195,6 +195,8 @@ static HWND resident_window(void) {
     return FindWindowW(CLASS_NAME, title);
 }
 
+bool resident_on_desktop(void) { return resident_window() != NULL; }
+
 /* Send the process one of our messages and wait for its answer (1 or 0); -1 when it is not there or does not answer. */
 static int ask_process(UINT msg) {
     HWND w = resident_window();

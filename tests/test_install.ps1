@@ -38,20 +38,26 @@ function Invoke-WebRequest {
         [IO.File]::WriteAllText($OutFile, 'not an executable')
         return
     }
-    if ($case -eq 'truncated-download') { [IO.File]::WriteAllBytes($OutFile, $bytes[0..63]) }
-    else { [IO.File]::WriteAllBytes($OutFile, $bytes) }
+    if ($case -eq 'truncated-download') { [IO.File]::WriteAllBytes($OutFile, $bytes) }
+    elseif ($case -eq 'startup-error') { [IO.File]::Copy($crashFixture, $OutFile) }
+    else { [IO.File]::Copy($fixture, $OutFile) }
     if ($case -eq 'download-error') { throw 'injected download failure' }
 }
 
 function New-Object {
     param($ComObject, $TypeName)
     if ($TypeName -eq 'Diagnostics.Process') {
-        if ($PipeChild) { return Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName }
-        $process = [pscustomobject]@{ StartInfo = [Diagnostics.ProcessStartInfo]::new() }
+        if ($PipeChild -or $case -eq 'startup-error') { return Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName }
+        $process = [pscustomobject]@{ StartInfo = [Diagnostics.ProcessStartInfo]::new(); ExitCode = 0 }
         $process | Add-Member ScriptMethod Start {
             Assert $this.StartInfo.UseShellExecute 'The app needs a detached shell launch'
             Invoke-AppMock -FilePath $this.StartInfo.FileName -WorkingDirectory $this.StartInfo.WorkingDirectory
             return $true
+        }
+        $process | Add-Member ScriptMethod WaitForExit {
+            param($timeout)
+            Assert ($timeout -eq 300) 'Startup checks must only wait briefly'
+            return $case -eq 'clean-handoff'
         }
         $process | Add-Member ScriptMethod Dispose {}
         return $process
@@ -86,14 +92,16 @@ function Invoke-AppMock {
     Assert (-not $PassThru -and -not $WindowStyle) 'The app must open visibly'
     Assert-Gate $false
     if ($Existing -and $record.Calls.Count -eq 0) {
-        Assert ([IO.File]::ReadAllText("$exe.old.$PID.exe") -eq 'old bytes') 'The backup was discarded before launch'
+        Assert ([IO.File]::ReadAllText("$exe.old-$PID.exe") -eq 'old bytes') 'The backup was discarded before launch'
         if ($case -eq 'repeated') {
-            $record.Lock = [IO.File]::Open("$exe.old.$PID.exe", 'Open', 'Read', 'Read')
+            $record.Lock = [IO.File]::Open("$exe.old-$PID.exe", 'Open', 'Read', 'Read')
         }
     }
     if ($case -eq 'repeated' -and $record.Calls.Count -eq 1) {
-        Assert ([IO.File]::Exists("$exe.old.$PID.1.exe")) 'The second swap did not choose a different backup'
-        Assert ([IO.File]::ReadAllText("$exe.old.$PID.exe") -eq 'old bytes') 'The second swap overwrote the first backup'
+        $retry = @(Get-ChildItem -LiteralPath $dir -Filter 'dio-file-manager.exe.old-*.exe' | Where-Object Name -ne "dio-file-manager.exe.old-$PID.exe")
+        Assert ($retry.Count -eq 1 -and $retry[0].Name -match '\.old-([1-9][0-9]*)\.exe$') 'The second swap did not choose a compatible backup'
+        Assert (-not (Get-Process -Id $Matches[1] -ErrorAction SilentlyContinue)) 'The retry backup ID belongs to a live process'
+        Assert ([IO.File]::ReadAllText("$exe.old-$PID.exe") -eq 'old bytes') 'The second swap overwrote the first backup'
     }
     $record.Calls += 'open'
     if ($case -in 'launch-error', 'interrupted-launch') { throw 'injected process creation failure' }
@@ -160,7 +168,8 @@ function Check-Install($case, $expected, [switch]$Existing) {
     $observer = [Threading.Mutex]::new($false, $gateName)
     if ($Existing) {
         [IO.Directory]::CreateDirectory($dir) | Out-Null
-        [IO.File]::WriteAllText($exe, 'old bytes')
+        if ($case -eq 'startup-error') { [IO.File]::Copy($fixture, $exe) }
+        else { [IO.File]::WriteAllText($exe, 'old bytes') }
         if ($case -eq 'update') {
             $kept = @('dio-file-manager-custom.old.exe', 'dio-file-manager.portable.old-known-good.exe',
                       'dio-file-manager.old.exe', 'dio-file-manager.exe.old-+123.exe')
@@ -171,13 +180,11 @@ function Check-Install($case, $expected, [switch]$Existing) {
     }
     if ($case -like 'interrupted-*') {
         [IO.Directory]::CreateDirectory($dir) | Out-Null
-        $older = [byte[]]$bytes.Clone()
-        $older[255] = 100
-        $rollback = [byte[]]$bytes.Clone()
-        $rollback[255] = 200
+        $older = [IO.File]::ReadAllBytes($fixture)
+        $rollback = $older + [byte]200
         [IO.File]::WriteAllBytes("$exe.old.123.exe", $older)
         [IO.File]::WriteAllBytes("$exe.old.123.2.exe", $rollback)
-        [IO.File]::WriteAllText("$exe.old.123.3.exe", 'invalid backup')
+        [IO.File]::WriteAllBytes("$exe.old.123.3.exe", $bytes)
         $now = [DateTime]::UtcNow
         [IO.File]::SetLastWriteTimeUtc("$exe.old.123.exe", $now.AddMinutes(-2))
         [IO.File]::SetLastWriteTimeUtc("$exe.old.123.2.exe", $now.AddMinutes(-1))
@@ -191,7 +198,7 @@ function Check-Install($case, $expected, [switch]$Existing) {
             Get-Content -Raw -LiteralPath $installer | Invoke-Expression
             if ($case -eq 'repeated') {
                 Get-Content -Raw -LiteralPath $installer | Invoke-Expression
-                $kept = @((Split-Path -Leaf "$exe.old.$PID.exe"))
+                $kept = @((Split-Path -Leaf "$exe.old-$PID.exe"))
             }
         }
     } catch { $failure = $_ }
@@ -205,6 +212,10 @@ function Check-Install($case, $expected, [switch]$Existing) {
     if ($case -eq 'move-error') {
         Assert ("$failure" -like '*injected final move failure*') "$case returned $failure"
         Assert ([IO.File]::ReadAllText($exe) -eq 'old bytes') 'The old executable was not restored'
+    } elseif ($case -eq 'startup-error') {
+        Assert ("$failure" -like '*exited during startup (exit code 1)*') "$case returned $failure"
+        Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($exe)) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($fixture))) 'The working executable was not restored after startup failure'
+        Assert (-not $record.ShortcutSaved) 'A failed install published a shortcut'
     } elseif ($case -eq 'download-error') {
         Assert ("$failure" -like '*injected download failure*') "$case returned $failure"
         Assert (-not [IO.File]::Exists($exe)) 'The partial download was installed'
@@ -222,7 +233,7 @@ function Check-Install($case, $expected, [switch]$Existing) {
     } else {
         if ($failure) { throw $failure }
         Assert $record.ShortcutSaved 'The Start menu shortcut was not saved'
-        Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($exe)) -eq [Convert]::ToBase64String($bytes)) 'Installed bytes differ'
+        Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($exe)) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($fixture))) 'Installed bytes differ'
     }
     Assert (($record.Calls -join ',') -eq $expected) "Unexpected process calls for $case ($($record.Calls))"
     $left = @(Get-ChildItem -LiteralPath $dir -File | Where-Object Name -ne 'dio-file-manager.exe')
@@ -240,11 +251,11 @@ if ($PipeChild) {
     exit
 }
 
-function Check-DetachedLaunch {
+$fixture = Join-Path $work 'fixture.exe'
+$crashFixture = Join-Path $work 'crash-fixture.exe'
+function Build-Fixtures {
     [IO.Directory]::CreateDirectory($work) | Out-Null
     $source = Join-Path $work 'fixture.cs'
-    $fixture = Join-Path $work 'fixture.exe'
-    $ready = 'fixture.pid'
     @'
 using System.Diagnostics;
 using System.IO;
@@ -259,7 +270,12 @@ class Fixture {
     $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     & $compiler /nologo /target:winexe /platform:x64 "/out:$fixture" $source
     Assert ($LASTEXITCODE -eq 0) 'Could not build the windowless GUI fixture'
+    'class Fixture { static int Main() { return 1; } }' | Set-Content -LiteralPath $source
+    & $compiler /nologo /target:winexe /platform:x64 "/out:$crashFixture" $source
+    Assert ($LASTEXITCODE -eq 0) 'Could not build the startup-failure fixture'
+}
 
+function Check-DetachedLaunch {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = (Get-Process -Id $PID).Path
     $start.Arguments = '-NoProfile -NonInteractive -File "' + $PSCommandPath + '" -PipeChild'
@@ -271,7 +287,7 @@ class Fixture {
     $start.EnvironmentVariables['LOCALAPPDATA'] = Join-Path $work 'pipes'
     $start.EnvironmentVariables['DFM_PIPE_FIXTURE'] = $fixture
     $start.EnvironmentVariables.Remove('DFM_INSTALL_DEFAULT')
-    $pidFile = Join-Path $start.EnvironmentVariables['LOCALAPPDATA'] "Programs\Dio File Manager\$ready"
+    $pidFile = Join-Path $start.EnvironmentVariables['LOCALAPPDATA'] 'Programs\Dio File Manager\fixture.pid'
     $caller = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $caller.StandardOutput.ReadToEndAsync()
@@ -299,9 +315,11 @@ class Fixture {
 
 Set-Alias -Name 'Start-Process' -Value Invoke-AppMock
 try {
+    Build-Fixtures
     Check-Install fresh 'open'
     Check-Install fresh-again 'open'
     Assert ((@($downloadPaths | ForEach-Object { Split-Path -Leaf $_ } | Select-Object -Unique)).Count -eq 2) 'Download filenames were reused'
+    Check-Install clean-handoff 'open'
     Check-Install update 'open' -Existing
     Check-Install accented-profile 'open'
     Check-Install repeated 'open,open' -Existing
@@ -313,6 +331,7 @@ try {
     Check-Install truncated-download '' -Existing
     Check-Install move-error '' -Existing
     Check-Install launch-error 'open' -Existing
+    Check-Install startup-error '' -Existing
     Check-Install interrupted-invalid ''
     Check-Install interrupted-launch 'open'
     Check-DetachedLaunch

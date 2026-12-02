@@ -450,22 +450,32 @@ static void sweep_retired_launchers(const wchar_t *launcher) {
     }
 }
 
-static bool copy_launcher(const wchar_t *self, const wchar_t *launcher) {
+static bool copy_launcher(const wchar_t *self, const wchar_t *launcher, const wchar_t *args, bool replace_resident) {
     wchar_t part[MAX_PATH + 48], old[MAX_PATH + 48];
-    update_recover(launcher, true);
     if (same_content(self, launcher)) return true;
-    resident_stop();
     CreateDirectoryW(local_dir, NULL);
     _snwprintf_s(part, _countof(part), _TRUNCATE, L"%s.new-%lu-%llu", launcher, GetCurrentProcessId(), GetTickCount64());
-    retired_launcher_name(launcher, old, _countof(old));
     if (!CopyFileW(self, part, TRUE)) { DeleteFileW(part); return false; }
-    /* A backup lets ReplaceFile preserve the mapped launcher and recover either rename boundary. */
-    bool ok = ReplaceFileW(launcher, part, old, 0, NULL, NULL) != 0;
-    if (!ok && GetLastError() == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) {
-        MoveFileExW(old, launcher, MOVEFILE_WRITE_THROUGH);
-    } else if (!ok) {
-        ok = MoveFileExW(part, launcher, MOVEFILE_WRITE_THROUGH) || update_swap(launcher, part, old);
+    bool ok = false, stopped = false;
+    if (resident_running()) {
+        if (!resident_on_desktop()) goto done;
+        if (replace_resident) {
+            resident_stop();
+            if (resident_running()) goto done;
+            stopped = true;
+        }
     }
+    update_recover(launcher, true);
+    if (GetFileAttributesW(launcher) == INVALID_FILE_ATTRIBUTES && dfm_is_missing(GetLastError())) {
+        ok = MoveFileExW(part, launcher, MOVEFILE_WRITE_THROUGH) != 0;
+    } else {
+        /* Supply a backup so ReplaceFile preserves the canonical path on a failed rename. */
+        retired_launcher_name(launcher, old, _countof(old));
+        ok = ReplaceFileW(launcher, part, old, 0, NULL, NULL) != 0;
+        if (!ok && GetLastError() == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) MoveFileExW(old, launcher, MOVEFILE_WRITE_THROUGH);
+    }
+    if (stopped) resident_start(launcher, args);
+done:
     if (!ok) {
         DeleteFileW(part);
         return false;
@@ -478,9 +488,11 @@ static void clear_cleanup_entry(void);
 static bool disable(void);
 
 static bool enable(const wchar_t *extra_args) {
-    wchar_t self[MAX_PATH], launcher[MAX_PATH];
+    wchar_t self[MAX_PATH], launcher[MAX_PATH], old_args[520] = L"";
     paths();
     if (defaultfm_is_launcher() || !GetModuleFileNameW(NULL, self, MAX_PATH) || !dfm_launcher_path(launcher, MAX_PATH)) return false;
+    dfm_get_string(HKEY_CURRENT_USER, state_base, L"Args", old_args, _countof(old_args));
+    if (!copy_launcher(self, launcher, old_args, defaultfm_enabled())) return false;
     HKEY state;
     if (!defaultfm_enabled()) {      /* the keys are not ours: save what is there now */
         RegDeleteTreeW(HKEY_CURRENT_USER, state_base);
@@ -502,7 +514,6 @@ static bool enable(const wchar_t *extra_args) {
     RegCloseKey(state);
     clear_cleanup_entry();      /* the launcher is in use again */
     resident_end_bridge();      /* a process left over from a turn-off is replaced by a fresh one below */
-    ok = ok && copy_launcher(self, launcher);
     ok = ok && write_commands(launcher, extra_args);
     ok = ok && resident_keys_set(launcher, extra_args ? extra_args : L"");
     if (ok) {
@@ -565,12 +576,12 @@ static bool remove_launcher(wchar_t *launcher) {
     return true;
 }
 
-static bool write_cleanup_entry(const wchar_t *launcher) {
+static bool write_cleanup_entry(const wchar_t *exe) {
     wchar_t cmd[1200];
     HKEY k;
     bool ok;
-    if (test_on && test_arg[0]) _snwprintf_s(cmd, 1200, _TRUNCATE, L"\"%s\" --cleanup-launcher --test-state \"%s\"", launcher, test_arg);
-    else _snwprintf_s(cmd, 1200, _TRUNCATE, L"\"%s\" --cleanup-launcher", launcher);
+    if (test_on && test_arg[0]) _snwprintf_s(cmd, 1200, _TRUNCATE, L"\"%s\" --cleanup-launcher --test-state \"%s\"", exe, test_arg);
+    else _snwprintf_s(cmd, 1200, _TRUNCATE, L"\"%s\" --cleanup-launcher", exe);
     if (RegCreateKeyExW(HKEY_CURRENT_USER, runonce_base, 0, NULL, 0, KEY_SET_VALUE, NULL, &k, NULL)) return false;
     ok = dfm_set_string(k, CLEANUP_VALUE, cmd);
     RegCloseKey(k);
@@ -585,18 +596,21 @@ static void clear_cleanup_entry(void) {
     RegCloseKey(k);
 }
 
-static void cleanup_launcher(void) {
+static bool cleanup_launcher(const wchar_t *app) {
     wchar_t launcher[MAX_PATH];
-    if (defaultfm_enabled() || !dfm_launcher_path(launcher, MAX_PATH)) return;
-    if (!resident_running() && remove_launcher(launcher)) clear_cleanup_entry();
-    else write_cleanup_entry(launcher);
+    if (defaultfm_enabled() || !dfm_launcher_path(launcher, MAX_PATH)) return true;
+    if (!resident_running() && remove_launcher(launcher)) {
+        clear_cleanup_entry();
+        return true;
+    }
+    return write_cleanup_entry(app && !same_content(app, launcher) ? app : launcher);
 }
 
 /* RunOnce covers a bridge that is terminated during sign-out. */
 void defaultfm_bridge_ended(void) {
     HANDLE gate = lock_registration(0);
     if (!gate) return;
-    cleanup_launcher();
+    cleanup_launcher(NULL);
     update_unlock_install(gate);
 }
 
@@ -613,7 +627,8 @@ bool defaultfm_cleanup_main(int *rc) {
     *rc = 0;
     HANDLE gate = lock_registration(12000);
     if (gate) {
-        cleanup_launcher();
+        wchar_t self[MAX_PATH];
+        if (!cleanup_launcher(GetModuleFileNameW(NULL, self, MAX_PATH) ? self : NULL)) *rc = 1;
         update_unlock_install(gate);
     }
     return true;
@@ -622,7 +637,7 @@ bool defaultfm_cleanup_main(int *rc) {
 /* Nothing is thrown away until every target is back: a failed restore keeps the record and the launcher the
  * registered commands point to, and the next turn-off tries again. Every registry error except "not there" is a
  * failed restore; the record is only trusted or replaced by a restore that finished. */
-static bool disable(void) {
+static bool restore_registration(void) {
     HKEY state, saved;
     bool ok = true;
     LONG r;
@@ -645,18 +660,24 @@ static bool disable(void) {
     }
     bool resident_ok = resident_keys_restore();
     if (!ok || !resident_ok || any_ours()) return false;
-    /* Explorer reads DisabledHotkeys only when it starts, so when it started with E in it, Win+E has no owner now.
-     * The Win+E process that holds the hotkey stays on as a bridge (it opens Explorer on Win+E) until Explorer
-     * restarts; a process that does not hold it ends. The launcher goes at once, or at the next sign-in. */
     wchar_t saved_path[520];
     sub(saved_path, state_base, L"Saved");
     r = RegDeleteTreeW(HKEY_CURRENT_USER, saved_path);
     if (!r || dfm_is_missing(r)) r = RegDeleteKeyW(HKEY_CURRENT_USER, state_base);
     if (r && !dfm_is_missing(r)) return false;           /* the record stays, so the switch still reads as waiting */
-    if (!resident_release()) resident_stop();
-    cleanup_launcher();
     if (!wcscmp(state_base, L"Software\\Dio File Manager\\DefaultFileManager")) RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Dio File Manager");
     return true;
+}
+
+/* The hotkey owner bridges to Explorer until Explorer restarts. It can take the swap lock while handling messages. */
+static bool finish_disable(const wchar_t *app) {
+    if (!resident_release()) resident_stop();
+    return cleanup_launcher(app);
+}
+
+static bool disable(void) {
+    wchar_t self[MAX_PATH];
+    return restore_registration() && finish_disable(GetModuleFileNameW(NULL, self, MAX_PATH) ? self : NULL);
 }
 
 bool defaultfm_disable(void) {
@@ -676,8 +697,9 @@ bool dfm_recover_registration(DWORD timeout) {
                           RRF_NOEXPAND, NULL, app, &size);
     HANDLE swap = !r ? update_lock_install(app, 0) : NULL;
     bool gone = dfm_is_missing(r) || (swap && GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES && dfm_is_missing(GetLastError()));
+    bool ok = gone && restore_registration();
     update_unlock_install(swap);
-    bool ok = gone && disable();
+    if (ok) ok = finish_disable(NULL);
     update_unlock_install(gate);
     return ok;
 }
@@ -728,7 +750,7 @@ static DWORD WINAPI refresh_launcher(void *unused) {
     wchar_t self[MAX_PATH], launcher[MAX_PATH], args[520] = L"";
     if (sync_paths(self, launcher) && !restore_pending()) {
         dfm_get_string(HKEY_CURRENT_USER, state_base, L"Args", args, _countof(args));
-        if (!copy_launcher(self, launcher)) { update_unlock_install(gate); return 0; }
+        if (!copy_launcher(self, launcher, args, true)) { update_unlock_install(gate); return 0; }
         register_missing(launcher, args);
         if (resident_keys_set(launcher, args)) resident_start(launcher, args);
     }

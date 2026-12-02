@@ -392,8 +392,8 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   Win+E and other programs start a copy of the app, the launcher (`%LOCALAPPDATA%\dio-file-manager`). Only the
   registered app, the exe whose full path is the saved App path (compared after normalising the path), keeps it
   current: at each start it compares the launcher byte by byte (not only the size) beside the window, and replaces it
-  through a temporary name when it differs, and it also adds a missing open verb. A launcher still mapped by a
-  resident on another desktop can be renamed before the new copy is moved into place. Any other copy (a test build, a
+  through a staged replacement when it differs, and it also adds a missing open verb. If a resident on another
+  desktop prevents replacement, the old launcher stays at its registered path and a later start can retry. Any other copy (a test build, a
   worktree build, a moved exe) leaves the launcher and the keys alone; turning the switch on from that copy
   registers it. Its start-up cost on the UI thread is about 0.1 ms.
   Win+E is registered on both verbs of Windows' Win+E class, `opennewwindow` and `open` (Windows' own copy sends
@@ -436,10 +436,12 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
     the delete waits for the bridge to exit. If sign-out stops the bridge first, a `RunOnce` entry
     (`Dio File Manager launcher cleanup`) starts `"<launcher>" --cleanup-launcher` at the next sign-in.
     The launcher exits before drawing a window. It removes its copy while the switch is off and the resident
-    has exited, even if the user already removed the main app. Turning the switch on removes the cleanup entry.
+    has exited, even if the user already removed the main app. If the launcher differs from the app that turns
+    the switch off, the entry uses that app because it knows the cleanup command. Keep that app until sign-in.
+    Turning the switch on removes the cleanup entry.
   - An install or launcher sync while the process runs from the launcher: the registered app notices the launcher
-    differs, stops the process (a running exe cannot be replaced), copies the new build over the launcher and
-    starts the process again, so it runs the new code. An install made before this existed gets the keys and the
+    differs and stages the new build before touching the resident. If replacement requires stopping the local
+    process, it starts again from whichever launcher is in place after the attempt. An install made before this existed gets the keys and the
     process at the first start behind the same registered-app gate.
   - Budgets, each a check in `tests/use/default_fm_smoke.py` (24): process working set at most 5 MB (measured
     about 2 MB); idle CPU 0 (`cpu_budget.py --max 0`, five 30-second windows all pass); a Win+E (posted

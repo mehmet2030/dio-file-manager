@@ -8,22 +8,49 @@ static BOOL replace_for_test(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPVOID, LPVOID);
 #undef ReplaceFileW
 
 #define check(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s (Windows error %lu)\n", __FILE__, __LINE__, #c, GetLastError()); exit(1); } } while (0)
-static bool resident_alive, interrupt_replace;
+static bool resident_alive, other_desktop, interrupt_replace, reject_replace;
+static unsigned stops, starts;
 static wchar_t launcher[MAX_PATH], work[MAX_PATH], root[200];
+static const wchar_t *probe_app;
+
+static DWORD WINAPI probe_swap(LPVOID path) {
+    HANDLE gate = update_lock_install(path, 0);
+    update_unlock_install(gate);
+    return gate != NULL;
+}
+
+static void check_swap(bool available) {
+    if (!probe_app) return;
+    HANDLE worker = CreateThread(NULL, 0, probe_swap, (LPVOID)probe_app, 0, NULL);
+    DWORD code;
+    check(worker && WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0 && GetExitCodeThread(worker, &code) && code == (DWORD)available);
+    CloseHandle(worker);
+}
 
 /* These checks use the real file/registry code without starting a resident window. */
 bool resident_running(void) { return resident_alive; }
-bool resident_release(void) { return resident_alive; }
-void resident_stop(void) {}
+bool resident_on_desktop(void) { return resident_alive && !other_desktop; }
+bool resident_release(void) { check_swap(true); return resident_alive; }
+void resident_stop(void) { stops++; resident_alive = false; }
 void resident_end_bridge(void) {}
-void resident_start(const wchar_t *path, const wchar_t *args) { (void)path; (void)args; }
+void resident_start(const wchar_t *path, const wchar_t *args) {
+    (void)args;
+    check(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES);
+    starts++;
+    resident_alive = true;
+}
 bool resident_keys_set(const wchar_t *path, const wchar_t *args) { (void)path; (void)args; return true; }
-bool resident_keys_restore(void) { return true; }
+bool resident_keys_restore(void) { check_swap(false); return true; }
 bool resident_keys_reset_wine(void) { return true; }
 int fs_w_to_u8(const wchar_t *in, char *out, int cap) { return WideCharToMultiByte(CP_UTF8, 0, in, -1, out, cap, NULL, NULL); }
 int fs_u8_to_w(const char *in, wchar_t *out, int cap) { return MultiByteToWideChar(CP_UTF8, 0, in, -1, out, cap); }
 
 static BOOL replace_for_test(LPCWSTR path, LPCWSTR staged, LPCWSTR old, DWORD flags, LPVOID exclude, LPVOID reserved) {
+    if (reject_replace) {
+        check(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(staged) != INVALID_FILE_ATTRIBUTES);
+        SetLastError(ERROR_SHARING_VIOLATION);
+        return FALSE;
+    }
     if (!interrupt_replace) return ReplaceFileW(path, staged, old, flags, exclude, reserved);
     check(MoveFileExW(path, old, MOVEFILE_WRITE_THROUGH));
     SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2);
@@ -90,24 +117,39 @@ static void registration_race(const wchar_t *app) {
     puts("PASS folder-open and resident recovery recheck the registered app under the lock");
 }
 
+static PSECURITY_DESCRIPTOR deny_access(HANDLE handle, SE_OBJECT_TYPE type, DWORD access) {
+    PACL original, denied;
+    PSECURITY_DESCRIPTOR sd;
+    check(!GetSecurityInfo(handle, type, DACL_SECURITY_INFORMATION, NULL, NULL, &original, NULL, &sd));
+    BYTE sid[SECURITY_MAX_SID_SIZE]; DWORD size = sizeof sid;
+    check(CreateWellKnownSid(WinWorldSid, NULL, sid, &size));
+    EXPLICIT_ACCESSW entry = { access, DENY_ACCESS, NO_INHERITANCE };
+    BuildTrusteeWithSidW(&entry.Trustee, sid);
+    check(!SetEntriesInAclW(1, &entry, original, &denied));
+    check(!SetSecurityInfo(handle, type, DACL_SECURITY_INFORMATION, NULL, NULL, denied, NULL));
+    LocalFree(denied);
+    return sd;
+}
+
+static DWORD restore_access(HANDLE handle, SE_OBJECT_TYPE type, PSECURITY_DESCRIPTOR sd) {
+    PACL original;
+    BOOL present, defaulted;
+    check(GetSecurityDescriptorDacl(sd, &present, &original, &defaulted));
+    DWORD result = SetSecurityInfo(handle, type, DACL_SECURITY_INFORMATION, NULL, NULL, original, NULL);
+    LocalFree(sd);
+    return result;
+}
+
 static void read_only_record(const wchar_t *app) {
     seed(app);
     HKEY key, mark;
     check(!RegOpenKeyExW(HKEY_CURRENT_USER, state_base, 0, READ_CONTROL | WRITE_DAC, &key));
-    PACL original, denied;
-    PSECURITY_DESCRIPTOR sd;
-    check(!GetSecurityInfo(key, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, NULL, NULL, &original, NULL, &sd));
-    BYTE sid[SECURITY_MAX_SID_SIZE]; DWORD size = sizeof sid;
-    check(CreateWellKnownSid(WinWorldSid, NULL, sid, &size));
-    EXPLICIT_ACCESSW entry = { KEY_SET_VALUE, DENY_ACCESS, NO_INHERITANCE };
-    BuildTrusteeWithSidW(&entry.Trustee, sid);
-    check(!SetEntriesInAclW(1, &entry, original, &denied));
-    check(!SetSecurityInfo(key, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, NULL, NULL, denied, NULL));
+    PSECURITY_DESCRIPTOR sd = deny_access(key, SE_REGISTRY_KEY, KEY_SET_VALUE);
     LONG access = RegOpenKeyExW(HKEY_CURRENT_USER, state_base, 0, KEY_SET_VALUE, &mark);
     if (!access) RegCloseKey(mark);
     bool restored = defaultfm_disable();
-    DWORD reset = SetSecurityInfo(key, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, NULL, NULL, original, NULL);
-    LocalFree(denied); LocalFree(sd); RegCloseKey(key);
+    DWORD reset = restore_access(key, SE_REGISTRY_KEY, sd);
+    RegCloseKey(key);
     check(!reset || reset == ERROR_KEY_DELETED);
     check(access == ERROR_ACCESS_DENIED && restored);
     check_restored();
@@ -118,6 +160,24 @@ static void read_only_record(const wchar_t *app) {
 static void mapped_replacement(const wchar_t *app, const wchar_t *changed) {
     check(CreateDirectoryW(local_dir, NULL) || GetLastError() == ERROR_ALREADY_EXISTS);
     check(CopyFileW(app, launcher, TRUE));
+    HANDLE dir = CreateFileW(local_dir, READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    check(dir != INVALID_HANDLE_VALUE);
+    PSECURITY_DESCRIPTOR sd = deny_access(dir, SE_FILE_OBJECT, FILE_ADD_FILE);
+    resident_alive = true;
+    unsigned before = stops;
+    bool staged = copy_launcher(changed, launcher, L"", true);
+    check(!restore_access(dir, SE_FILE_OBJECT, sd));
+    CloseHandle(dir);
+    check(!staged && stops == before && resident_alive && same_content(app, launcher));
+    reject_replace = true;
+    unsigned was_started = starts;
+    check(!copy_launcher(changed, launcher, L"", true) && stops == before + 1 && starts == was_started + 1 &&
+          resident_alive && same_content(app, launcher));
+    reject_replace = false;
+    resident_alive = false;
+    puts("PASS staging failure preserves the resident and replacement failure restarts it");
+
     HANDLE file = CreateFileW(launcher, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     check(file != INVALID_HANDLE_VALUE);
     HANDLE image = CreateFileMappingW(file, NULL, PAGE_READONLY | SEC_IMAGE, 0, 0, NULL);
@@ -126,24 +186,28 @@ static void mapped_replacement(const wchar_t *app, const wchar_t *changed) {
     check(view);
     CloseHandle(file);
     interrupt_replace = true;
-    check(copy_launcher(app, launcher));                    /* identical mapped bytes never reach ReplaceFileW */
-    check(!copy_launcher(changed, launcher) && same_content(app, launcher)); /* the second rename failed */
+    check(copy_launcher(app, launcher, L"", true));             /* identical mapped bytes never reach ReplaceFileW */
+    check(!copy_launcher(changed, launcher, L"", true) && same_content(app, launcher));
     interrupt_replace = false;
-    check(copy_launcher(changed, launcher) && same_content(changed, launcher));
-    check(*(const WORD *)view == IMAGE_DOS_SIGNATURE);       /* the previous image is still mapped */
+    resident_alive = other_desktop = true;
+    check(!copy_launcher(changed, launcher, L"", true) && same_content(app, launcher) && stops == before + 1);
+    resident_alive = other_desktop = false;
+    check(*(const WORD *)view == IMAGE_DOS_SIGNATURE);
     UnmapViewOfFile(view); CloseHandle(image);
-    sweep_retired_launchers(launcher);
+    check(copy_launcher(changed, launcher, L"", true) && same_content(changed, launcher));
     wchar_t backup[MAX_PATH + 48];
     retired_launcher_name(launcher, backup, _countof(backup));
     check(MoveFileExW(launcher, backup, MOVEFILE_WRITE_THROUGH));
-    check(copy_launcher(changed, launcher) && same_content(changed, launcher) && !exists(backup));
+    check(copy_launcher(app, launcher, L"", true) && same_content(app, launcher) && !exists(backup));
     puts("PASS identical, mapped, failed and interrupted launcher replacement");
 }
 
 static void bridge_cleanup(const wchar_t *app, const wchar_t *installed) {
     seed(installed);
     resident_alive = true;
+    probe_app = installed;
     check(DeleteFileW(installed) && dfm_recover_registration(0));
+    probe_app = NULL;
     check_restored();
     wchar_t cmd[1200], retired[MAX_PATH + 48], want[1200];
     check(exists(launcher) && dfm_get_string(HKEY_CURRENT_USER, runonce_base, CLEANUP_VALUE, cmd, _countof(cmd)));
@@ -158,7 +222,7 @@ static void bridge_cleanup(const wchar_t *app, const wchar_t *installed) {
     check(CopyFileW(app, installed, TRUE) && CopyFileW(app, launcher, TRUE));
     seed(installed);
     resident_alive = true;
-    check(defaultfm_disable() && DeleteFileW(installed) && exists(launcher));
+    check(restore_registration() && finish_disable(app) && DeleteFileW(installed) && exists(launcher));
     check(dfm_get_string(HKEY_CURRENT_USER, runonce_base, CLEANUP_VALUE, cmd, _countof(cmd)) && !wcscmp(cmd, want));
     retired_launcher_name(launcher, retired, _countof(retired));
     check(CopyFileW(app, retired, TRUE));
@@ -172,6 +236,27 @@ static void bridge_cleanup(const wchar_t *app, const wchar_t *installed) {
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     check(!exists(launcher) && !exists(retired) && !dfm_get_string(HKEY_CURRENT_USER, runonce_base, CLEANUP_VALUE, cmd, _countof(cmd)));
     puts("PASS the real GUI-subsystem launcher ran RunOnce without the main app and deleted itself");
+
+    check(CreateDirectoryW(local_dir, NULL));
+    check(CopyFileW(app, launcher, TRUE) && CopyFileW(app, installed, TRUE));
+    seed(installed);
+    resident_alive = true;
+    HKEY key;
+    check(!RegCreateKeyExW(HKEY_CURRENT_USER, runonce_base, 0, NULL, 0, READ_CONTROL | WRITE_DAC, NULL, &key, NULL));
+    PSECURITY_DESCRIPTOR sd = deny_access(key, SE_REGISTRY_KEY, KEY_SET_VALUE);
+    bool ok = defaultfm_disable();
+    check(!restore_access(key, SE_REGISTRY_KEY, sd));
+    RegCloseKey(key);
+    check(!ok && resident_alive && !defaultfm_enabled() && !dfm_get_string(HKEY_CURRENT_USER, runonce_base, CLEANUP_VALUE, cmd, _countof(cmd)));
+    check(defaultfm_disable());
+    wchar_t self[MAX_PATH];
+    check(GetModuleFileNameW(NULL, self, MAX_PATH));
+    swprintf_s(want, _countof(want), L"\"%s\" --cleanup-launcher --test-state \"%s\"", self, test_arg);
+    check(dfm_get_string(HKEY_CURRENT_USER, runonce_base, CLEANUP_VALUE, cmd, _countof(cmd)) && !wcscmp(cmd, want));
+    resident_alive = false;
+    defaultfm_bridge_ended();
+    check(!exists(launcher) && DeleteFileW(installed));
+    puts("PASS denied RunOnce reports failure and a retry selects the new executable for an older launcher");
 }
 
 int wmain(int argc, wchar_t **argv) {

@@ -17,6 +17,7 @@ bool resident_keys_reset_wine(void);
 
 bool resident_running(void);
 void resident_start(const wchar_t *launcher, const wchar_t *extra);   /* does nothing while one runs */
+bool resident_on_desktop(void);                                      /* the current desktop can message its resident */
 void resident_stop(void);                                            /* returns when the process and its file are free */
 /* The switch was turned off and its keys are back. A process that holds Win+E stays on as a bridge (Explorer reads
  * DisabledHotkeys only when it starts, so it may still skip Win+E): Win+E opens Explorer, and when the Explorer that

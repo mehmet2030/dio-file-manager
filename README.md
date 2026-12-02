@@ -53,7 +53,7 @@ irm https://github.com/omid3098/dio-file-manager/releases/latest/download/instal
 
 **Yourself, in PowerShell.** Run the same line. It installs or updates the app for your user, adds it to the Start menu and opens it. Updates keep your current default file manager setting. [install.ps1](install.ps1) is the script it runs.
 
-**By hand.** Download `dio-file-manager.exe` from the [latest release](https://github.com/omid3098/dio-file-manager/releases/latest), put it in a folder of your own and run it. The file is not signed, so Windows may warn you the first time.
+**By hand.** Download `dio-file-manager.exe` from the [latest release](https://github.com/omid3098/dio-file-manager/releases/latest), put it in a folder of your own and run it. Windows may warn you the first time you open an unsigned release.
 
 **From source.** You need:
 
@@ -106,8 +106,8 @@ If Win+E still fails after an interrupted setup, turn off Default File Manager, 
 ### Uninstall
 
 1. Turn off **Use as Default File Manager**. If turning it off reports an error, retry before removing the app.
-2. Close Dio File Manager. Delete the installed folder `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in your Start menu's Programs folder (`shell:Programs`). For a manual install, delete the executable from the folder you chose.
-3. If Dio still handles Win+E, it opens Explorer until Explorer restarts. If you sign out first, the launcher removes itself at your next sign-in, even after you delete the main app.
+2. Close Dio File Manager. If you manually replaced the executable just before turning off the default, sign out and back in so that executable can finish cleanup. Delete the installed folder `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in your Start menu's Programs folder (`shell:Programs`). For a manual install, delete the executable from the folder you chose.
+3. If Dio still handles Win+E, it opens Explorer until Explorer restarts. If you sign out first, cleanup runs at your next sign-in.
 4. To remove your saved settings and history too, delete `%APPDATA%\dio-file-manager`.
 
 ### Command line
@@ -125,6 +125,14 @@ The code is in `src/`. The window is built with CUI; the file work (copying, tra
 `tests/` holds console tests, which build with the app and run with CTest (`ctest --test-dir build -C MinSizeRel`), and real-input checks that drive the window with Win32 mouse and keyboard messages on a hidden desktop. Those checks use helper tools that are not in this repository, so for now they only run on the author's machine. They keep their files under `.agent-work/`, which git ignores.
 
 Releases are automatic. A push to `main` that changes `src/`, `CMakeLists.txt`, `cmake/` or `install.ps1` builds the app, runs the console tests, and, when they pass, publishes the next patch version (`v0.1.3` after `v0.1.2`) as a GitHub release with `dio-file-manager.exe` and `install.ps1` attached. The install line above always takes the newest release. A push that only touches docs, the README, the film source, tests or `.github/` releases nothing. The workflow is `.github/workflows/release.yml`; it can also rebuild an existing tag by hand.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Omid Saadat (@omid3098) is the committer, reviewer and approver. GitHub Actions builds official release binaries from this repository using the [release workflow](.github/workflows/release.yml). Omid approves each build before signing.
+
+Dio File Manager does not collect telemetry, analytics or personal data. It connects to GitHub Releases to check for updates and to download updates you choose to install. If you explicitly invoke an optional local AI assistant, that assistant may connect to its provider under its own privacy terms. See the data policies for [Claude Code](https://code.claude.com/docs/en/data-usage), [Codex](https://openai.com/policies/privacy-policy/), [Gemini CLI](https://geminicli.com/docs/resources/tos-privacy/) and [Ollama](https://ollama.com/privacy).
 
 ## License
 

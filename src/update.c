@@ -183,12 +183,31 @@ static bool gui_executable(const void *data, DWORD size) {
     const unsigned char *p = data;
     if (size < 256 || memcmp(p, "MZ", 2)) return false;
     DWORD offset; memcpy(&offset, p + 60, 4);
-    if (offset < 64 || offset > size - 96 || memcmp(p + offset, "PE\0\0", 4)) return false;
-    WORD machine, magic, subsystem, opt, ch;
-    memcpy(&machine, p + offset + 4, 2); memcpy(&opt, p + offset + 20, 2);
-    memcpy(&ch, p + offset + 22, 2); memcpy(&magic, p + offset + 24, 2); memcpy(&subsystem, p + offset + 92, 2);
-    return (ch & 0x2002) == 0x0002 && machine == IMAGE_FILE_MACHINE_AMD64 && opt >= 70 &&
-           opt <= size - offset - 24 && magic == 0x20b && subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    const DWORD fixed = offsetof(IMAGE_OPTIONAL_HEADER64, DataDirectory);
+    if (offset < 64 || offset > size - 24 - fixed || memcmp(p + offset, "PE\0\0", 4)) return false;
+    IMAGE_FILE_HEADER file;
+    IMAGE_OPTIONAL_HEADER64 image;
+    memcpy(&file, p + offset + 4, sizeof file);
+    memcpy(&image, p + offset + 24, fixed);
+    size_t table = (size_t)offset + 24 + file.SizeOfOptionalHeader;
+    if (file.Machine != IMAGE_FILE_MACHINE_AMD64 || (file.Characteristics & 0x2002) != 2 ||
+        image.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || image.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_GUI ||
+        !file.NumberOfSections || file.NumberOfSections > 96 ||
+        image.NumberOfRvaAndSizes > IMAGE_NUMBEROF_DIRECTORY_ENTRIES ||
+        file.SizeOfOptionalHeader < fixed + image.NumberOfRvaAndSizes * sizeof(IMAGE_DATA_DIRECTORY) ||
+        table + file.NumberOfSections * sizeof(IMAGE_SECTION_HEADER) > image.SizeOfHeaders ||
+        image.SizeOfHeaders > size) return false;
+    bool entry = false;
+    for (WORD i = 0; i < file.NumberOfSections; i++) {
+        IMAGE_SECTION_HEADER section;
+        memcpy(&section, p + table + i * sizeof section, sizeof section);
+        if (section.SizeOfRawData && (section.PointerToRawData < image.SizeOfHeaders ||
+            (uint64_t)section.PointerToRawData + section.SizeOfRawData > size)) return false;
+        if (section.SizeOfRawData && (section.Characteristics & IMAGE_SCN_MEM_EXECUTE) &&
+            (!image.AddressOfEntryPoint || (image.AddressOfEntryPoint >= section.VirtualAddress &&
+             image.AddressOfEntryPoint - section.VirtualAddress < section.SizeOfRawData))) entry = true;
+    }
+    return entry;
 }
 bool update_verify(const void *data, DWORD size, const unsigned char sha[32]) {
     unsigned char hash[32];
