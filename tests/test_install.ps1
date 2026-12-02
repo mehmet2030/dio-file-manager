@@ -29,6 +29,11 @@ function Invoke-WebRequest {
     param([switch]$UseBasicParsing, $Uri, $OutFile)
     Assert ($Uri -eq 'https://github.com/omid3098/dio-file-manager/releases/latest/download/dio-file-manager.exe') "Unexpected download $Uri"
     if ($PipeChild) {
+        if ($env:DFM_OVERLAP_WAIT_FILE) {
+            for ($w = 0; $w -lt 200 -and -not [IO.File]::Exists($env:DFM_OVERLAP_WAIT_FILE); $w++) {
+                Start-Sleep -Milliseconds 25
+            }
+        }
         [IO.File]::Copy($env:DFM_PIPE_FIXTURE, $OutFile)
         return
     }
@@ -185,16 +190,21 @@ function Check-Install($case, $expected, [switch]$Existing) {
         $zeroImage = [byte[]]$older.Clone()
         $peOff = [BitConverter]::ToUInt32($zeroImage, 60)
         for ($k = 0; $k -lt 4; $k++) { $zeroImage[$peOff + 80 + $k] = 0 }
+        $subPage = [byte[]]$older.Clone()
+        [Array]::Copy([BitConverter]::GetBytes([uint32]2048), 0, $subPage, $peOff + 56, 4)
+        [Array]::Copy([BitConverter]::GetBytes([uint32]512), 0, $subPage, $peOff + 60, 4)
         [IO.File]::WriteAllBytes("$exe.old.123.exe", $older)
         [IO.File]::WriteAllBytes("$exe.old.123.2.exe", $rollback)
         [IO.File]::WriteAllBytes("$exe.old.123.3.exe", $bytes)
         [IO.File]::WriteAllBytes("$exe.old.123.4.exe", $zeroImage)
+        [IO.File]::WriteAllBytes("$exe.old.123.5.exe", $subPage)
         $now = [DateTime]::UtcNow
-        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.exe", $now.AddMinutes(-3))
-        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.2.exe", $now.AddMinutes(-2))
-        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.3.exe", $now.AddMinutes(-1))
-        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.4.exe", $now)
-        $kept = @((Split-Path -Leaf "$exe.old.123.exe"), (Split-Path -Leaf "$exe.old.123.3.exe"), (Split-Path -Leaf "$exe.old.123.4.exe"))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.exe", $now.AddMinutes(-4))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.2.exe", $now.AddMinutes(-3))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.3.exe", $now.AddMinutes(-2))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.4.exe", $now.AddMinutes(-1))
+        [IO.File]::SetLastWriteTimeUtc("$exe.old.123.5.exe", $now)
+        $kept = @((Split-Path -Leaf "$exe.old.123.exe"), (Split-Path -Leaf "$exe.old.123.3.exe"), (Split-Path -Leaf "$exe.old.123.4.exe"), (Split-Path -Leaf "$exe.old.123.5.exe"))
     }
     if ($case -eq 'readonly-iex') { Set-Variable -Name Default -Value $true -Option ReadOnly }
     $failure = $null
@@ -259,6 +269,7 @@ if ($PipeChild) {
 
 $fixture = Join-Path $work 'fixture.exe'
 $crashFixture = Join-Path $work 'crash-fixture.exe'
+$slowCrashFixture = Join-Path $work 'slow-crash-fixture.exe'
 function Build-Fixtures {
     [IO.Directory]::CreateDirectory($work) | Out-Null
     $source = Join-Path $work 'fixture.cs'
@@ -301,6 +312,34 @@ class Fixture {
 '@ | Set-Content -LiteralPath $source
     & $compiler /nologo /target:winexe /platform:x64 "/out:$crashFixture" $source
     Assert ($LASTEXITCODE -eq 0) 'Could not build the startup-failure fixture'
+    @'
+using System;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+class Fixture {
+    static int Main() {
+        string exe = Assembly.GetExecutingAssembly().Location.Replace('/', '\\');
+        ulong h = 14695981039346656037UL;
+        foreach (char ch in exe) {
+            uint c = ch;
+            if (c >= 65 && c <= 90) c += 32;
+            h = (h ^ c) * 1099511628211UL;
+        }
+        using (var m = new Mutex(false, "Local\\DioFmUpdate_" + h.ToString("x16"))) {
+            bool got = false;
+            try { got = m.WaitOne(1000); } catch (AbandonedMutexException) { got = true; }
+            if (!got) return 2;
+            m.ReleaseMutex();
+        }
+        File.WriteAllText("overlap-started.txt", "started");
+        Thread.Sleep(180);
+        return 1;
+    }
+}
+'@ | Set-Content -LiteralPath $source
+    & $compiler /nologo /target:winexe /platform:x64 "/out:$slowCrashFixture" $source
+    Assert ($LASTEXITCODE -eq 0) 'Could not build the overlap-crash fixture'
 }
 
 function Check-DetachedLaunch {
@@ -341,6 +380,74 @@ function Check-DetachedLaunch {
     }
 }
 
+function Check-OverlappingInstall {
+    $local = Join-Path $work 'overlap'
+    $dir = Join-Path $local 'Programs\Dio File Manager'
+    $exe = Join-Path $dir 'dio-file-manager.exe'
+    $marker = Join-Path $dir 'overlap-started.txt'
+    $pidFile = Join-Path $dir 'fixture.pid'
+    [IO.Directory]::CreateDirectory($dir) | Out-Null
+    [IO.File]::Copy($fixture, $exe, $true)
+
+    $s1 = [Diagnostics.ProcessStartInfo]::new()
+    $s1.FileName = (Get-Process -Id $PID).Path
+    $s1.Arguments = '-NoProfile -NonInteractive -File "' + $PSCommandPath + '" -PipeChild'
+    $s1.UseShellExecute = $false
+    $s1.CreateNoWindow = $true
+    $s1.RedirectStandardOutput = $true
+    $s1.RedirectStandardError = $true
+    $s1.WorkingDirectory = $work
+    $s1.EnvironmentVariables['LOCALAPPDATA'] = $local
+    $s1.EnvironmentVariables['DFM_PIPE_FIXTURE'] = $slowCrashFixture
+    $s1.EnvironmentVariables.Remove('DFM_OVERLAP_WAIT_FILE')
+    $s1.EnvironmentVariables.Remove('DFM_INSTALL_DEFAULT')
+
+    $s2 = [Diagnostics.ProcessStartInfo]::new()
+    $s2.FileName = $s1.FileName
+    $s2.Arguments = $s1.Arguments
+    $s2.UseShellExecute = $false
+    $s2.CreateNoWindow = $true
+    $s2.RedirectStandardOutput = $true
+    $s2.RedirectStandardError = $true
+    $s2.WorkingDirectory = $work
+    $s2.EnvironmentVariables['LOCALAPPDATA'] = $local
+    $s2.EnvironmentVariables['DFM_PIPE_FIXTURE'] = $fixture
+    $s2.EnvironmentVariables['DFM_OVERLAP_WAIT_FILE'] = $marker
+    $s2.EnvironmentVariables.Remove('DFM_INSTALL_DEFAULT')
+
+    $p2 = [Diagnostics.Process]::Start($s2)
+    $p1 = [Diagnostics.Process]::Start($s1)
+    try {
+        $e1 = $p1.StandardError.ReadToEndAsync()
+        $e2 = $p2.StandardError.ReadToEndAsync()
+        $o1 = $p1.StandardOutput.ReadToEndAsync()
+        $o2 = $p2.StandardOutput.ReadToEndAsync()
+        Assert ($p1.WaitForExit(15000) -and $p2.WaitForExit(15000)) 'Overlapping installers timed out'
+        Assert ($e1.Wait(2000) -and $e2.Wait(2000) -and $o1.Wait(2000) -and $o2.Wait(2000)) 'Overlapping installer pipes stayed open'
+        Assert ([IO.File]::Exists($marker)) 'First installer never reached startup verification window'
+        Assert ($p1.ExitCode -ne 0 -and $e1.Result -like '*exited during startup (exit code 1)*' -and $e1.Result -notlike '*Could not roll back*') "First overlapping installer failed unexpectedly: $($e1.Result)"
+        Assert ($p2.ExitCode -eq 0) "Second overlapping installer failed: $($e2.Result)"
+        Assert ([IO.File]::Exists($exe)) 'Overlapping installs left the executable missing'
+        Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($exe)) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($fixture))) 'Installed bytes after overlapping installs differ'
+        $left = @(Get-ChildItem -LiteralPath $dir -Filter 'dio-file-manager.exe.old*' -File)
+        Assert ($left.Count -eq 0) "Leftover backups after overlapping installs ($($left.Name))"
+        Write-Output 'PASS overlapping-install'
+    } finally {
+        if (-not $p1.HasExited) { $p1.Kill() }
+        if (-not $p2.HasExited) { $p2.Kill() }
+        $p1.Dispose()
+        $p2.Dispose()
+        for ($i = 0; $i -lt 20 -and -not [IO.File]::Exists($pidFile); $i++) { Start-Sleep -Milliseconds 50 }
+        if ([IO.File]::Exists($pidFile)) {
+            $app = Get-Process -Id ([int][IO.File]::ReadAllText($pidFile)) -ErrorAction SilentlyContinue
+            if ($app -and $app.Path -eq $exe) {
+                $app.Kill()
+                $null = $app.WaitForExit(5000)
+            }
+        }
+    }
+}
+
 Set-Alias -Name 'Start-Process' -Value Invoke-AppMock
 try {
     Build-Fixtures
@@ -363,6 +470,7 @@ try {
     Check-Install interrupted-invalid ''
     Check-Install interrupted-launch 'open'
     Check-DetachedLaunch
+    Check-OverlappingInstall
 } finally {
     $env:LOCALAPPDATA = $originalLocal
     $env:DFM_INSTALL_DEFAULT = $originalDefault

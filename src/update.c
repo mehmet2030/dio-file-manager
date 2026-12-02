@@ -199,6 +199,7 @@ static bool gui_executable(const void *data, DWORD size) {
         image.SizeOfHeaders > size ||
         image.FileAlignment < 512 || (image.FileAlignment & (image.FileAlignment - 1)) ||
         image.SectionAlignment < image.FileAlignment || (image.SectionAlignment & (image.SectionAlignment - 1)) ||
+        (image.SectionAlignment < 4096 && image.SectionAlignment != image.FileAlignment) ||
         image.SizeOfImage < image.SizeOfHeaders || (image.SizeOfImage % image.SectionAlignment) ||
         (image.AddressOfEntryPoint && image.AddressOfEntryPoint >= image.SizeOfImage)) return false;
     bool entry = false;

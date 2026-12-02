@@ -103,6 +103,15 @@ static void pe(const wchar_t *exe) {
     hash(p, size, sha);
     assert(!update_verify(p, size, sha));
     memcpy(p + off + 80, saved_image, 4);
+    DWORD saved_sec, saved_file, bad_sec = 2048, bad_file = 512;
+    memcpy(&saved_sec, p + off + 56, 4);
+    memcpy(&saved_file, p + off + 60, 4);
+    memcpy(p + off + 56, &bad_sec, 4);
+    memcpy(p + off + 60, &bad_file, 4);
+    hash(p, size, sha);
+    assert(!update_verify(p, size, sha));
+    memcpy(p + off + 56, &saved_sec, 4);
+    memcpy(p + off + 60, &saved_file, 4);
     p[off + 23] |= 0x20; hash(p, size, sha); assert(!update_verify(p, size, sha));
     free(p);
     unsigned char malformed[256] = {0}; stub(malformed);
@@ -156,15 +165,27 @@ static void recovery(const wchar_t *exe) {
     assert(corrupt && ReadFile(src, corrupt, esz, &got, NULL) && got == esz);
     CloseHandle(src);
     memcpy(&off, corrupt + 60, sizeof off);
+    DWORD saved_sec, saved_file, bad_sec = 2048, bad_file = 512, n;
+    memcpy(&saved_sec, corrupt + off + 56, 4);
+    memcpy(&saved_file, corrupt + off + 60, 4);
     memset(corrupt + off + 80, 0, 4); /* zero SizeOfImage must be rejected in favor of older valid backup */
-    DWORD n;
     HANDLE f = CreateFileW(newer, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     assert(f != INVALID_HANDLE_VALUE && WriteFile(f, corrupt, esz, &n, NULL) && n == esz);
-    free(corrupt);
     FILETIME now; GetSystemTimeAsFileTime(&now);
     assert(SetFileTime(f, NULL, NULL, &now)); CloseHandle(f);
+    wchar_t subpage[MAX_PATH + 40];
+    swprintf_s(subpage, _countof(subpage), L"%s.old.123.3.exe", app);
+    HANDLE src2 = CreateFileW(exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    assert(src2 != INVALID_HANDLE_VALUE && ReadFile(src2, corrupt, esz, &got, NULL) && got == esz);
+    CloseHandle(src2);
+    memcpy(corrupt + off + 56, &bad_sec, 4);
+    memcpy(corrupt + off + 60, &bad_file, 4); /* SectionAlignment < 4096 != FileAlignment must also be rejected */
+    f = CreateFileW(subpage, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    assert(f != INVALID_HANDLE_VALUE && WriteFile(f, corrupt, esz, &n, NULL) && n == esz);
+    free(corrupt);
+    assert(SetFileTime(f, NULL, NULL, &now)); CloseHandle(f);
     HANDLE gate = update_lock_install(app, 0); assert(gate && GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES); update_unlock_install(gate);
-    assert(GetFileAttributesW(backup) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(newer) != INVALID_FILE_ATTRIBUTES);
+    assert(GetFileAttributesW(backup) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(newer) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(subpage) != INVALID_FILE_ATTRIBUTES);
     HMODULE image = LoadLibraryExW(app, NULL, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     assert(image); FreeLibrary(image);
     /* Both rename boundaries: an existing replacement must never be overwritten by recovery. */

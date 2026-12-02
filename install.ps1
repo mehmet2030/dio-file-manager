@@ -48,6 +48,7 @@
             if ($headers -lt $table + 40 * $sections -or $headers -gt $size -or
                 $fileAlign -lt 512 -or ($fileAlign -band ($fileAlign - 1)) -ne 0 -or
                 $secAlign -lt $fileAlign -or ($secAlign -band ($secAlign - 1)) -ne 0 -or
+                ($secAlign -lt 4096 -and $secAlign -ne $fileAlign) -or
                 $imageSize -lt $headers -or ($imageSize % $secAlign) -ne 0 -or
                 ($entry -and $entry -ge $imageSize)) { throw $invalid }
             $pe.BaseStream.Position = $offset + 92
@@ -88,9 +89,11 @@
     Write-Host 'Downloading Dio File Manager...'
     try {
         $downloadError = $null
+        $newHash = $null
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
             Assert-DfmExecutable $new
+            $newHash = (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash
         } catch { $downloadError = $_ }
 
         # Match the shipped C-locale hash over UTF-16 code units.
@@ -101,9 +104,15 @@
             if ($code -ge 65 -and $code -le 90) { $code += 32 }
             $hash = (($hash -bxor $code) * 1099511628211L) -band $mask
         }
+        $installGate = [Threading.Mutex]::new($false, ('Local\DioFmInstall_{0:x16}' -f [uint64]$hash))
         $gate = [Threading.Mutex]::new($false, ('Local\DioFmUpdate_{0:x16}' -f [uint64]$hash))
+        $installLocked = $false
         $locked = $false
         try {
+            try { $installLocked = $installGate.WaitOne(12000) }
+            catch [Threading.AbandonedMutexException] { $installLocked = $true }
+            if (-not $installLocked) { throw 'Another window is updating Dio File Manager. Try again.' }
+
             try { $locked = $gate.WaitOne(12000) }
             catch [Threading.AbandonedMutexException] { $locked = $true }
             if (-not $locked) { throw 'Another window is updating Dio File Manager. Try again.' }
@@ -135,7 +144,8 @@
             try {
                 Move-Item -LiteralPath $new -Destination $exe
                 $installed = $true
-                # Release the swap lock before launching so the new app can run startup cleanup unblocked.
+                # Release the swap lock before launching so the new app can run startup cleanup unblocked,
+                # while keeping the installer lock held across startup verification and rollback.
                 $gate.ReleaseMutex()
                 $locked = $false
                 # The verified Windows GUI image opens visibly without inheriting the caller's pipes.
@@ -156,8 +166,14 @@
                         catch [Threading.AbandonedMutexException] { $locked = $true }
                         if (-not $locked) { throw 'Could not re-acquire the update lock for rollback.' }
                     }
-                    if ($installed) { Move-Item -LiteralPath $exe -Destination $new }
-                    if ($update) { Move-Item -LiteralPath $old -Destination $exe }
+                    $ownsInstalled = $installed -and (Test-Path -LiteralPath $exe -PathType Leaf) -and
+                        ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $newHash)
+                    if ($ownsInstalled -and (-not $update -or (Test-Path -LiteralPath $old -PathType Leaf))) {
+                        Move-Item -LiteralPath $exe -Destination $new
+                        if ($update) { Move-Item -LiteralPath $old -Destination $exe }
+                    } elseif ($update -and -not (Test-Path -LiteralPath $exe -PathType Leaf) -and (Test-Path -LiteralPath $old -PathType Leaf)) {
+                        Move-Item -LiteralPath $old -Destination $exe
+                    }
                 } catch { throw "Could not roll back Dio File Manager. Check $dir for the previous executable. $_" }
                 throw
             }
@@ -173,6 +189,8 @@
         } finally {
             if ($locked) { $gate.ReleaseMutex() }
             $gate.Dispose()
+            if ($installLocked) { $installGate.ReleaseMutex() }
+            $installGate.Dispose()
         }
     } finally {
         Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
