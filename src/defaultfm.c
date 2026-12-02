@@ -466,7 +466,13 @@ static bool copy_launcher(const wchar_t *self, const wchar_t *launcher, const wc
         }
     }
     update_recover(launcher, true);
-    ok = MoveFileExW(part, launcher, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        ok = MoveFileExW(part, launcher, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        if (ok) break;
+        DWORD err = GetLastError();
+        if (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION) break;
+        if (attempt < 15) Sleep(25);
+    }
     if (stopped) resident_start(launcher, args);
 done:
     if (!ok) {
