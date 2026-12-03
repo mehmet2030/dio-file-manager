@@ -83,11 +83,11 @@ def midpoint(rect):
     return x + w / 2, y + h / 2
 
 
-def wait_state(a, predicate, message):
+def wait_state(a, predicate, message, timeout=4):
     def check():
         state = a.snap()
         return state if predicate(state) else None
-    return collect(check, message)
+    return collect(check, message, timeout)
 
 
 def opening(a, action):
@@ -377,6 +377,7 @@ def capture_strips(folder, output):
                 assert image.convert('RGB').getpixel(point) == expected, 'Closed menu covers folder RGB'
             state = a.snap()
             assert not state['popups'] and not state['file_icons'], 'Show App Icons did not close and toggle'
+            print(f'Show App Icons: {name} RGB {expected} at {point} on {path.name}', flush=True)
         return compare
 
     def view(a):
@@ -442,8 +443,12 @@ def capture_strips(folder, output):
         return lambda _: wait_state(a, ready, 'Surface stayed open on close')
 
     def why(a):
-        a.cell(a.snap()['names'].index('cache-x'))
-        wait_state(a, lambda s: s['ghost']['why']['state'] == 1, 'Why offer did not appear')
+        names = a.snap()['names']
+        a.cell(names.index('copy.txt'))
+        a.key(0x71)  # Explicit Rename loads the saved agent choice before passive offers.
+        a.key(27)
+        a.cell(names.index('cache-x'))
+        wait_state(a, lambda s: s['ghost']['why']['state'] == 1, 'Why offer did not appear', timeout=8)
         time.sleep(.14)  # let the offer settle before arming for the answer
         a.keys((16,))
         return lambda: a.tap(0xBF), lambda s: s['ghost']['why']['state'] == 3

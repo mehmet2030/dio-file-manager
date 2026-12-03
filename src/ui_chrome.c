@@ -172,6 +172,7 @@ static void main_menu(const header_plan *hp) {
         bool menu_open = ui_motion_menu_begin(ui, "Main Menu", &(cui_menu_opts){ .icon = CUI_ICON_MENU, .icon_only = true });
         dfm_menu.button = cui_last_rect(ui);
         if (menu_open) {
+            ui->nodes[ui->last_node].bg = cui_color_of(ui, CUI_COLOR_ACTIVE);
             if (!dfm_menu.was_open) dfm_menu.on = app_default_fm();   /* read again each time the menu opens */
             /* The menu grows when actions move into it: it scrolls where the window is too short for it, and follows the keyboard. */
             menu_rows_begin("menu-scroll");
@@ -545,7 +546,10 @@ static void view_options_menu(cui_placement where) {
     bool clicked = cui_button(ui, "", .variant = CUI_BUTTON_GHOST, .icon = A.zoom <= Z_LIST ? CUI_ICON_LIST : CUI_ICON_GRID_3X3, .icon_right = CUI_ICON_CHEVRON_DOWN,
                               .tooltip = "View options", .selected = open, .color = chrome_icon_color());
     cui_pop_id(ui);
-    if (clicked) cui_popover_toggle(ui, "view-options");
+    if (clicked) {
+        cui_popover_toggle(ui, "view-options");
+        if (!open) ui->nodes[ui->last_node].bg = cui_color_of(ui, CUI_COLOR_ACTIVE);
+    }
     chrome_nodrag_last();
     /* A menu popup, so the arrow keys move a highlight through its rows; the rows scroll in a window too short for all of them. */
     if (!popover_menu_begin(ui, "view-options", where, 300, 12, 4)) return;
