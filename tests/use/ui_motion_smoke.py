@@ -111,19 +111,30 @@ def modified_key(a, key, mods):
     a.msg(0)
 
 
-def quiet(a, seconds=.4):
+def quiet(a, measure_cpu=False):
     from watch_smoke import cpu_seconds
 
     time.sleep(.85)  # let startup notifications and the entrance settle
     before = a.frame_log()[-1][0]
-    started = time.monotonic()
-    cpu_before = cpu_seconds(a.proc.pid)
-    time.sleep(seconds)
-    assert a.frame_log()[-1][0] == before, f'{a.name}: settled overlay still draws frames'
-    if seconds >= 20:
-        cpu = 100 * (cpu_seconds(a.proc.pid) - cpu_before) / (time.monotonic() - started)
-        print(f'{a.name}: zero extra frames, idle CPU {cpu:.4f}%', flush=True)
-        assert cpu < .10, (a.name, cpu)
+    if not measure_cpu:
+        time.sleep(.4)
+        assert a.frame_log()[-1][0] == before, f'{a.name}: settled overlay still draws frames'
+        return
+
+    # A 15.625 ms Windows CPU tick is about 0.078% in a 20 s window.
+    samples = []
+    for _ in range(3):
+        cpu_before = cpu_seconds(a.proc.pid)
+        started = time.monotonic()
+        time.sleep(20)
+        cpu_used = cpu_seconds(a.proc.pid) - cpu_before
+        samples.append(100 * cpu_used / (time.monotonic() - started))
+        assert a.frame_log()[-1][0] == before, f'{a.name}: settled overlay still draws frames'
+    mean, peak = sum(samples) / len(samples), max(samples)
+    print(f'{a.name}: zero extra frames in each window, idle CPU '
+          f'{", ".join(f"{cpu:.6f}%" for cpu in samples)}, mean {mean:.6f}%, peak {peak:.6f}%',
+          flush=True)
+    assert mean < .10 and peak <= .21, (a.name, samples, mean, peak)
 
 
 def view_button(s):
@@ -145,11 +156,11 @@ def main_menu(folder):
         assert s['popups'] == 1
         # The trigger's CUI tooltip has its own hover timer, including on main.
         a.msg(0x200, 0, a.point(s['vw'] / 2, s['vh'] - 72))
-        quiet(a, seconds=20)
+        quiet(a, measure_cpu=True)
         assert a.snap()['popups'] == 1
         opening(a, lambda: a.tap(27))
         assert not a.snap()['popups']
-        quiet(a, seconds=20)
+        quiet(a, measure_cpu=True)
 
 
 def context_and_view(folder):
