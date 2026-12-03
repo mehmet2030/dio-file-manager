@@ -208,9 +208,26 @@ def screenshot(app):
         return state, image.convert('RGB')
 
 
+def set_client_size(app, size):
+    client = W.RECT()
+    assert base.U.GetClientRect(app.hwnd, C.byref(client))
+    if (client.right, client.bottom) == size:
+        return
+    outer = W.RECT()
+    assert base.U.GetWindowRect(app.hwnd, C.byref(outer))
+    # SWP_NOSENDCHANGING avoids the monitor's size clamp on the private desktop.
+    assert base.U.SetWindowPos(app.hwnd, None, 0, 0,
+                               outer.right - outer.left + size[0] - client.right,
+                               outer.bottom - outer.top + size[1] - client.bottom, 0x416)
+
+
 def capture(app, label, size=(1080, 720)):
     state, image = screenshot(app)
+    if image.size != size:
+        set_client_size(app, size)
+        state, image = screenshot(app)
     assert image.size == size, (label, image.size, size)
+    assert state['popups'] == int('-menu' in label), label
     shutil.copyfile(str(app.base) + '.png', CAPTURES / (label + '.png'))
     return state, image
 
@@ -287,22 +304,22 @@ def midpoint(rect):
     return x + w / 2, y + h / 2
 
 
-def toggle(app, enabled):
+def toggle(app, enabled, overlap=False):
     state = app.snap()
     kb = state['kb_item']
     rows = [r for r in state['menu_rows'] if r[3] > 0 and r[1] < kb[1]]
     app.click(*midpoint(max(rows, key=lambda row: row[1])))
+    clicked = time.monotonic()
+    view = WORK / 'appdata/dio-file-manager/view.txt'
+    assert view.read_text().splitlines()[2:] == [f'file-icons {int(enabled)}'], (
+        'App icon preference was not committed when the click returned')
+    if overlap:
+        with window('overlapping-launch', 0) as launched:
+            assert launched.snap()['file_icons'] == enabled
+            print(json.dumps(dict(view=launched.name, launch_after_click_ms=round(1000 * (launched.started - clicked)),
+                                  file_icons=enabled)), flush=True)
     state = app.snap()
     assert state['file_icons'] == enabled and state['popups'] == 0, state['file_icons']
-    view = WORK / 'appdata/dio-file-manager/view.txt'
-
-    def saved():
-        try:
-            return view.read_text().splitlines()[2:] == [f'file-icons {int(enabled)}']
-        except (FileNotFoundError, PermissionError):
-            return False  # Windows can deny a read while the app atomically replaces the file.
-
-    app.until('app icon preference was not saved', saved)
 
 
 @contextmanager
@@ -337,10 +354,11 @@ def settled(app, reference):
     return state, image
 
 
-def check_idle(app, seconds=8):
-    wakes = app.snap()['icon_wakes']
-
+def check_idle(app, seconds=8, samples=1, size=None):
     def sample(flaps):
+        if size:
+            set_client_size(app, size)
+        wakes = app.snap()['icon_wakes']
         start = len(frames(app))
         # A fixed one-second wait can consume the quiet gap after a display restore.
         for _ in range(4):
@@ -349,46 +367,53 @@ def check_idle(app, seconds=8):
             if current == start:
                 break
             start = current
-        cpu_start = cpu_seconds(app.proc.pid)
+        began = time.monotonic()
+        used = cpu_seconds(app.proc.pid)
         time.sleep(seconds)
-        cpu_delta = cpu_seconds(app.proc.pid) - cpu_start
+        cpu = 100 * (cpu_seconds(app.proc.pid) - used) / (time.monotonic() - began)
         end = len(frames(app))
         after = app.snap()
         interrupted = app.flaps != flaps
-        print(json.dumps(dict(view=app.name, idle_seconds=seconds, frames=[start, end],
+        print(json.dumps(dict(view=app.name, sample_seconds=seconds, frames=[start, end],
                               icon_wakes=[wakes, after['icon_wakes']], display_interrupted=interrupted,
-                              idle_cpu_pct=round(100 * cpu_delta / seconds, 6))), flush=True)
+                              idle_cpu_pct=round(cpu, 6))), flush=True)
         assert not interrupted, 'Windows minimized the test window during the idle sample'
         assert end == start, 'The settled window still drew frames'
+        assert after['icon_wakes'] == wakes, 'The settled window still received icon wakes'
+        return cpu
 
-    app.retry_on_flap(sample)
-    assert app.snap()['icon_wakes'] == wakes, 'The settled window still received icon wakes'
+    cpu = [app.retry_on_flap(sample) for _ in range(samples)]
+    if samples == 5:
+        mean = sum(cpu) / samples
+        print(json.dumps(dict(view=app.name, idle_cpu_samples_pct=[round(value, 6) for value in cpu],
+                              idle_cpu_mean_pct=round(mean, 6))), flush=True)
+        assert mean < .10 and max(cpu) <= .21, ('List idle CPU exceeded its budget', cpu)
 
 
-def check_large_list():
-    folder = WORK / 'large-list'
+def check_large_list(ext):
+    folder = WORK / f'large-list-{ext}'
     folder.mkdir(exist_ok=True)
     count = 640
     colors = [(208 + i % 32, 24 + i // 32, 224 - 4 * (i % 40)) for i in range(count)]
     for i, rgb in enumerate(colors):
-        Image.new('RGBA', (16, 16), rgb + (255,)).save(folder / f'Icon-{i:04d}.ico', sizes=[(16, 16)])
-    app = base.App('large-list-window', folder, 'saved', 'dark', extra=('--zoom', '1', '--size', '3840x2160'))
+        path = folder / f'Art-{i:04d}.{ext}'
+        if ext == 'ico':
+            Image.new('RGBA', (16, 16), rgb + (255,)).save(path, sizes=[(16, 16)])
+        else:
+            Image.new('RGB', (64, 64), rgb).save(path)
+    app = base.App(folder.name + '-window', folder, 'saved', 'dark', extra=('--zoom', '1', '--size', '3840x2160'))
     try:
-        outer, client = W.RECT(), W.RECT()
-        assert base.U.GetWindowRect(app.hwnd, C.byref(outer))
-        assert base.U.GetClientRect(app.hwnd, C.byref(client))
         scale = base.U.GetDpiForWindow(app.hwnd) / 96
-        width, height = round(3840 * scale), round(2160 * scale)
-        if (client.right, client.bottom) != (width, height):
-            # SWP_NOSENDCHANGING avoids the monitor's size clamp on the private desktop.
-            assert base.U.SetWindowPos(app.hwnd, None, 0, 0,
-                                       outer.right - outer.left + width - client.right,
-                                       outer.bottom - outer.top + height - client.bottom, 0x416)
+        size = round(3840 * scale), round(2160 * scale)
+        set_client_size(app, size)
         measured = {}
 
-        def all_icons_rendered():
+        def all_art_rendered():
             state, image = screenshot(app)
             assert state['zoom'] == 1 and state['file_icons'] and state['count'] == count
+            if image.size != size:
+                set_client_size(app, size)
+                return False
             width, height = image.size
             scale = state['chrome']['scale']
             measured.update(window_px=image.size, visible=0, rendered=0)
@@ -401,10 +426,10 @@ def check_large_list():
 
         start = time.monotonic()
         try:
-            app.until('The 640-file List did not render all icons in view', all_icons_rendered, 40)
+            app.until(f'The 640-file List did not render all {ext.upper()} art in view', all_art_rendered, 40)
         finally:
             print(json.dumps(dict(view=app.name, settle_ms=round((time.monotonic() - start) * 1000), **measured)), flush=True)
-        check_idle(app)
+        check_idle(app, seconds=30, samples=5, size=size)
     finally:
         app.close()
 
@@ -413,7 +438,7 @@ def check_two_windows(app, reference):
     with window('peer-details', 0) as peer:
         settled(peer, reference)
         main_menu(app)
-        toggle(app, False)
+        toggle(app, False, overlap=True)
         off, image = screenshot(app)
         assert near(center_rgb(off, image, PHOTO), PHOTO_RGB), 'OFF removed List thumbnail'
         assert not near(center_rgb(off, image, LOW), RED_RGB), 'OFF left the List ICO icon'
@@ -514,7 +539,8 @@ def inside():
     with window('narrow', 3, size='360x280') as app:
         main_menu(app, narrow=True)
         capture(app, 'narrow-360x280-menu-dark', (360, 280))
-    check_large_list()
+    for ext in ('ico', 'png'):
+        check_large_list(ext)
     print('Passed app icon smoke and 11 captures', flush=True)
     return 0
 
@@ -534,7 +560,7 @@ def main():
     with (WORK / 'app-icons.log').open('wb') as out, (WORK / 'app-icons.err').open('wb') as err:
         run = popen([sys.executable, __file__, '--inside'], base.ROOT, env, b'', out, err)
         try:
-            return run.wait(timeout=180)
+            return run.wait(timeout=1200)
         finally:
             run.close()
 

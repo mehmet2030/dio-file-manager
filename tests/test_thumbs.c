@@ -22,6 +22,7 @@
 #define HR(call) CHECK(SUCCEEDED(call))
 
 thumbs_icon_image thumbs_test_render_icon(HICON icon);
+int thumbs_test_file_icon_edge(const wchar_t *path, const wchar_t *ext);
 HANDLE thumbs_test_thread(thumbs_cache *c);
 static wchar_t long_dir[512], long_icon[512];
 static HANDLE extract_entered, extract_continue;
@@ -42,9 +43,13 @@ static void cleanup(void) {
     DeleteFileA(SANDBOX "\\plain.txt");
     DeleteFileA(SANDBOX "\\red.ico");
     DeleteFileA(SANDBOX "\\blue.ico");
+    DeleteFileA(SANDBOX "\\small.ico");
+    DeleteFileA(SANDBOX "\\truncated.ico");
     DeleteFileA(SANDBOX "\\missing-target.lnk");
     DeleteFileA(SANDBOX "\\offline-target.lnk");
+    DeleteFileA(SANDBOX "\\offline-env-target.lnk");
     DeleteFileA(SANDBOX "\\legacy.exe");
+    DeleteFileA(SANDBOX "\\malformed.exe");
     if (*long_icon) DeleteFileW(long_icon);
     if (*long_dir) RemoveDirectoryW(long_dir);
     for (i = 0; i < 500; ++i) {
@@ -149,24 +154,24 @@ typedef struct icon_dib {
     BYTE mask[AND_BYTES];
 } icon_dib;
 
-static void icon_fixture(icon_dib *dib, BYTE red, BYTE blue, BYTE alpha) {
+static void icon_fixture(icon_dib *dib, int edge, BYTE red, BYTE blue, BYTE alpha) {
     memset(dib, 0, sizeof(*dib));
-    dib->header = (BITMAPINFOHEADER){ sizeof(BITMAPINFOHEADER), ICON_EDGE, 2 * ICON_EDGE, 1, 32, BI_RGB };
+    dib->header = (BITMAPINFOHEADER){ sizeof(BITMAPINFOHEADER), edge, 2 * edge, 1, 32, BI_RGB };
     /* A colored square at the upper center with a transparent surround. ICO DIBs are bottom-up. */
-    for (int y = 16; y < 28; ++y) {
-        for (int x = 8; x < 24; ++x) {
-            BYTE *p = dib->pixels + 4 * (y * ICON_EDGE + x);
+    for (int y = edge / 2; y < edge * 7 / 8; ++y) {
+        for (int x = edge / 4; x < edge * 3 / 4; ++x) {
+            BYTE *p = dib->pixels + 4 * (y * edge + x);
             p[0] = blue; p[1] = 38; p[2] = red; p[3] = alpha;
         }
     }
 }
 
-static void write_ico(const wchar_t *path, BYTE red, BYTE blue) {
+static void write_ico(const wchar_t *path, BYTE edge, BYTE red, BYTE blue) {
     icon_dib dib;
-    icon_fixture(&dib, red, blue, 255);
-    BYTE directory[] = { 0, 0, 1, 0, 1, 0, ICON_EDGE, ICON_EDGE, 0, 0, 1, 0, 32, 0,
+    icon_fixture(&dib, edge, red, blue, 255);
+    BYTE directory[] = { 0, 0, 1, 0, 1, 0, edge, edge, 0, 0, 1, 0, 32, 0,
                          0, 0, 0, 0, 22, 0, 0, 0 };
-    DWORD size = sizeof(dib);
+    DWORD size = sizeof dib.header + edge * (edge * 4 + 4);
     memcpy(directory + 14, &size, sizeof size);
     HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(f != INVALID_HANDLE_VALUE);
@@ -176,17 +181,17 @@ static void write_ico(const wchar_t *path, BYTE red, BYTE blue) {
     CloseHandle(f);
 }
 
-static void write_legacy_exe(const wchar_t *path) {
+static void write_legacy_exe(const wchar_t *path, BYTE count) {
     wchar_t self[1024];
     CHECK(GetModuleFileNameW(NULL, self, _countof(self)));
     CHECK(CopyFileW(self, path, TRUE));
     icon_dib dib;
-    icon_fixture(&dib, 216, 32, 255);
+    icon_fixture(&dib, ICON_EDGE, 216, 32, 255);
     /* A centered square leaves room to detect a shifted image-list cell. */
     memset(dib.pixels, 0, sizeof dib.pixels);
     for (int y = 4; y < 28; ++y) for (int x = 4; x < 28; ++x)
         memcpy(dib.pixels + 4 * (y * ICON_EDGE + x), "\x20\x26\xd8\xff", 4);
-    BYTE group[] = { 0, 0, 1, 0, 1, 0, ICON_EDGE, ICON_EDGE, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 1, 0 };
+    BYTE group[] = { 0, 0, 1, 0, count, 0, ICON_EDGE, ICON_EDGE, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 1, 0 };
     DWORD size = sizeof dib;
     memcpy(group + 14, &size, sizeof size);
     HANDLE update = BeginUpdateResourceW(path, TRUE);
@@ -196,6 +201,29 @@ static void write_legacy_exe(const wchar_t *path) {
     CHECK(EndUpdateResourceW(update, FALSE));
 }
 
+static void check_malformed_icon_sources(void) {
+    wchar_t pe[1024], ico[1024];
+    wide(SANDBOX "\\malformed.exe", pe);
+    wide(SANDBOX "\\truncated.ico", ico);
+    write_legacy_exe(pe, 2); /* The resource span contains only one of its two declared entries. */
+    const BYTE dir[] = { 0, 0, 1, 0, 2, 0, 48, 48, 0, 0, 1, 0, 32, 0, 1, 0, 0, 0, 38, 0, 0, 0 };
+    HANDLE f = CreateFileW(ico, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    DWORD written;
+    CHECK(WriteFile(f, dir, sizeof dir, &written, NULL) && written == sizeof dir);
+    CloseHandle(f);
+
+    CHECK(thumbs_test_file_icon_edge(pe, L".exe") == 0);
+    CHECK(thumbs_test_file_icon_edge(ico, L".ico") == 0);
+    const wchar_t *paths[] = { pe, ico };
+    for (size_t i = 0; i < _countof(paths); ++i) {
+        f = CreateFileW(paths[i], GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        CHECK(f != INVALID_HANDLE_VALUE); /* No inspection handle or exclusive mapping survives. */
+        CloseHandle(f);
+    }
+    puts("PASS malformed PE group span and truncated ICO directory rejected without leaking file handles");
+}
+
 static const BYTE *pixel(const thumbs_icon_image *im, int x, int y) {
     CHECK(im->rgba && x >= 0 && x < im->width && y >= 0 && y < im->height);
     return im->rgba + 4 * (y * im->width + x);
@@ -203,7 +231,7 @@ static const BYTE *pixel(const thumbs_icon_image *im, int x, int y) {
 
 static void check_icon_alpha(void) {
     icon_dib dib;
-    icon_fixture(&dib, 216, 32, 128);
+    icon_fixture(&dib, ICON_EDGE, 216, 32, 128);
     HICON icon = CreateIconFromResourceEx((BYTE *)&dib, sizeof dib, TRUE, 0x30000, 0, 0, 0);
     CHECK(icon);
     thumbs_icon_image im = thumbs_test_render_icon(icon);
@@ -284,9 +312,31 @@ static void create_link(const wchar_t *link_path, const wchar_t *target, const w
     IPersistFile *file = NULL;
     HR(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link));
     HR(IShellLinkW_SetPath(link, target));
+    if (target[0] == L'%') {
+        /* SetPath alone can save only the expanded UNC path. */
+        IShellLinkDataList *data = NULL;
+        DWORD flags;
+        EXP_SZ_LINK expanded = { sizeof expanded, EXP_SZ_LINK_SIG };
+        CHECK(!wcscpy_s(expanded.swzTarget, _countof(expanded.swzTarget), target));
+        CHECK(WideCharToMultiByte(CP_ACP, 0, target, -1, expanded.szTarget, _countof(expanded.szTarget), NULL, NULL));
+        HR(IShellLinkW_QueryInterface(link, &IID_IShellLinkDataList, (void **)&data));
+        HR(IShellLinkDataList_GetFlags(data, &flags));
+        if (flags & SLDF_HAS_EXP_SZ) HR(IShellLinkDataList_RemoveDataBlock(data, EXP_SZ_LINK_SIG));
+        HR(IShellLinkDataList_AddDataBlock(data, &expanded));
+        HR(IShellLinkDataList_SetFlags(data, flags | SLDF_HAS_EXP_SZ | SLDF_PREFER_ENVIRONMENT_PATH));
+        IShellLinkDataList_Release(data);
+    }
     if (icon_path) HR(IShellLinkW_SetIconLocation(link, icon_path, 0));
     HR(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file));
     HR(IPersistFile_Save(file, link_path, TRUE));
+    if (target[0] == L'%') {
+        wchar_t raw[MAX_PATH], icon[MAX_PATH] = L"";
+        int index;
+        HR(IPersistFile_Load(file, link_path, STGM_READ));
+        CHECK(IShellLinkW_GetPath(link, raw, MAX_PATH, NULL, SLGP_RAWPATH) == S_OK && !wcscmp(raw, target));
+        IShellLinkW_GetIconLocation(link, icon, MAX_PATH, &index);
+        CHECK(!icon[0]);
+    }
     IPersistFile_Release(file);
     IShellLinkW_Release(link);
 }
@@ -361,7 +411,7 @@ static void check_icon_fallbacks(thumbs_cache *c, icon_notifications *n, thumbs_
     CHECK(swprintf_s(long_icon, _countof(long_icon), L"%s\\file.ico", long_dir) > 0);
     CHECK(wcslen(long_icon + 4) >= MAX_PATH);
     CHECK(CreateDirectoryW(long_dir, NULL));
-    write_ico(long_icon, 216, 32);
+    write_ico(long_icon, ICON_EDGE, 216, 32);
     char path[512];
     CHECK(WideCharToMultiByte(CP_UTF8, 0, long_icon + 4, -1, path, sizeof path, NULL, NULL));
     PIDLIST_ABSOLUTE pidl = NULL;
@@ -405,6 +455,7 @@ static void check_icon_fallbacks(thumbs_cache *c, icon_notifications *n, thumbs_
 static void check_icon_cache(void) {
     check_icon_alpha();
     check_path_fit();
+    check_malformed_icon_sources();
     icon_notifications n = { CreateEventW(NULL, FALSE, FALSE, NULL), 0 };
     extract_entered = CreateEventW(NULL, FALSE, FALSE, NULL);
     extract_continue = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -432,12 +483,12 @@ static void check_icon_cache(void) {
     wide(SANDBOX "\\red.ico", red);
     wide(SANDBOX "\\blue.ico", blue);
     wide(SANDBOX "\\missing-target.lnk", link);
-    write_ico(red, 216, 32);
-    write_ico(blue, 32, 216);
+    write_ico(red, ICON_EDGE, 216, 32);
+    write_ico(blue, ICON_EDGE, 32, 216);
     wide(SANDBOX "\\target-does-not-exist.exe", target);
     create_link(link, target, red);
     wide(SANDBOX "\\legacy.exe", legacy);
-    write_legacy_exe(legacy);
+    write_legacy_exe(legacy, 1);
     wide(SANDBOX "\\offline-target.lnk", offline);
     create_link(offline, L"\\\\unreachable.invalid\\share\\target.txt", NULL);
     uint64_t stamp = modified(SANDBOX "\\red.ico");
@@ -468,6 +519,13 @@ static void check_icon_cache(void) {
     CHECK(pixel(&im, im.width / 2, im.height / 4)[3] > 128);
     printf("PASS per-file ICO pixels, copied path, mtime change, Jumbo legacy re-extracted at %d px\n", im.native_px);
 
+    wide(SANDBOX "\\small.ico", target);
+    write_ico(target, 24, 216, 32);
+    key.path = SANDBOX "\\small.ico"; key.stamp = modified(key.path);
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && image_has_color(&im, true));
+    CHECK(im.native_px == 24 && im.low_res == 1);
+    printf("PASS 24 px ICO keeps its source edge at Jumbo (Shell bitmap %d px)\n", im.width);
+
     key = (thumbs_icon_key){ SANDBOX "\\legacy.exe", "exe", 0, THUMBS_ICON_FILE, THUMBS_ICON_EXTRALARGE, 48 };
     for (int tier = THUMBS_ICON_EXTRALARGE; tier <= THUMBS_ICON_JUMBO; ++tier) {
         key.tier = (thumbs_icon_tier)tier;
@@ -490,6 +548,18 @@ static void check_icon_cache(void) {
     CHECK(offline_ms < 1000);
     check_shortcut_overlay(L".txt", &im, true);
     printf("PASS offline .lnk loaded in %llu ms\n", offline_ms);
+
+    CHECK(SetEnvironmentVariableW(L"DFM_TEST_OFFLINE_SHARE", L"\\\\nonexistent-dfm-host\\share"));
+    wide(SANDBOX "\\offline-env-target.lnk", offline);
+    create_link(offline, L"%DFM_TEST_OFFLINE_SHARE%\\tool.exe", NULL);
+    key.path = SANDBOX "\\offline-env-target.lnk";
+    offline_start = GetTickCount64();
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
+    offline_ms = GetTickCount64() - offline_start;
+    CHECK(offline_ms < 1000);
+    check_shortcut_overlay(L".exe", &im, true);
+    CHECK(SetEnvironmentVariableW(L"DFM_TEST_OFFLINE_SHARE", NULL));
+    printf("PASS offline environment-variable .lnk loaded in %llu ms\n", offline_ms);
 
     key = (thumbs_icon_key){ SANDBOX "\\missing-target.lnk", "lnk", 0, THUMBS_ICON_FILE, THUMBS_ICON_SMALL, 16 };
     CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);

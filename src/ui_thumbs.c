@@ -19,7 +19,7 @@ typedef struct art_ent {
 } art_ent;
 
 typedef struct art_table { art_ent *entries; int count, cap; } art_table;
-static art_ent thumb_entries[320], icon_entries[1024];
+static art_ent thumb_entries[1024], icon_entries[1024];
 static art_table thumb_art = { thumb_entries, 0, (int)_countof(thumb_entries) };
 static art_table icon_art = { icon_entries, 0, (int)_countof(icon_entries) };
 static thumbs_cache *cache, *icon_cache;
@@ -139,19 +139,20 @@ static bool thumb_lookup_ex(const char *path, uint64_t mtime, int px, bool settl
         return true;
     }
     if (!settled) { if (saw_none && is_none) *is_none = true; return false; }
+    if (!hit) hit = reserve_art(&thumb_art, SRC_THUMB, path, mtime, px);
+    if (!hit) return false;
     if (!cache) cache = thumbs_create();
     if (!cache) return false;
     thumbs_request(cache, path, px, mtime);
     thumbs_image im = { 0 };
     thumbs_result r = thumbs_get(cache, path, px, mtime, &im);
     if (r == THUMBS_PENDING || r == THUMBS_MISSING) { cui_request_wakeup(A.ui, 0.03f); return false; }
-    if (!hit) hit = reserve_art(&thumb_art, SRC_THUMB, path, mtime, px);
     if (r == THUMBS_NONE || !im.rgba || im.width <= 0 || im.height <= 0) {
-        if (hit) hit->pending = false;
+        hit->pending = false;
         if (is_none) *is_none = true;
         return false;
     }
-    return hit && store_art(hit, im.rgba, im.width, im.height, 0, false, out);
+    return store_art(hit, im.rgba, im.width, im.height, 0, false, out);
 }
 
 /* True when the file has a picture; fills out. Otherwise the caller draws the page icon. */

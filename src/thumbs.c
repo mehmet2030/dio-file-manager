@@ -13,7 +13,7 @@
 
 #pragma comment(lib, "comctl32.lib")
 
-#define ENTRY_CAP 256
+#define ENTRY_CAP 1024
 #define ICON_ENTRY_CAP 1024
 #define PATH_BYTES_LIMIT 131069
 #define ICON_INDEX_MASK 0x00FFFFFFu
@@ -193,10 +193,10 @@ static bool corner_icon(const thumbs_icon_image *im, thumbs_icon_tier tier) {
     if (!im->rgba || tier == THUMBS_ICON_SMALL ||
         im->width < min_edge[tier] || im->height < min_edge[tier]) return false;
     bool near_top = false, near_left = false;
-    const unsigned char *alpha = im->rgba + 3;
+    size_t i = 0;
     for (int y = 0; y < im->height; ++y) {
-        for (int x = 0; x < im->width; ++x, alpha += 4) {
-            if (*alpha <= 8) continue;
+        for (int x = 0; x < im->width; ++x, ++i) {
+            if (im->rgba[i * 4 + 3] <= 8) continue;
             if (x >= max_limit[tier] || y >= max_limit[tier]) return false;
             if (y < min_limit[tier]) near_top = true;
             if (x < min_limit[tier]) near_left = true;
@@ -241,7 +241,7 @@ static BOOL CALLBACK pe_icon_edge(HMODULE module, LPCWSTR type, LPWSTR name, LON
 static int file_icon_edge(const wchar_t *path, const wchar_t *ext) {
     int edge = 0;
     if (!wcscmp(ext, L".exe") || !wcscmp(ext, L".scr")) {
-        HMODULE module = LoadLibraryExW(path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        HMODULE module = LoadLibraryExW(path, NULL, LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
         if (module) {
             EnumResourceNamesW(module, MAKEINTRESOURCEW(14), pe_icon_edge, (LONG_PTR)&edge);
             FreeLibrary(module);
@@ -250,12 +250,22 @@ static int file_icon_edge(const wchar_t *path, const wchar_t *ext) {
         HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (f != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER length;
             BYTE dir[16];
             DWORD got;
-            if (ReadFile(f, dir, 6, &got, NULL) && got == 6 && dir[2] == 1 && !dir[3]) {
+            if (GetFileSizeEx(f, &length) && ReadFile(f, dir, 6, &got, NULL) && got == 6 &&
+                dir[2] == 1 && !dir[3]) {
                 unsigned count = dir[4] | (unsigned)dir[5] << 8;
-                while (count-- && edge <= 32) {
+                DWORD dir_end = 6 + 16 * count;
+                while (dir_end <= length.QuadPart && count-- && edge < 256) {
                     if (!ReadFile(f, dir, sizeof dir, &got, NULL) || got != sizeof dir) { edge = 0; break; }
+                    DWORD bytes, offset;
+                    memcpy(&bytes, dir + 8, sizeof bytes);
+                    memcpy(&offset, dir + 12, sizeof offset);
+                    if (!bytes || offset < dir_end || (uint64_t)offset + bytes > (uint64_t)length.QuadPart) {
+                        edge = 0;
+                        break;
+                    }
                     int px = icon_entry_edge(dir);
                     if (px > edge) edge = px;
                 }
@@ -269,6 +279,7 @@ static int file_icon_edge(const wchar_t *path, const wchar_t *ext) {
 static void shell_icon(const wchar_t *item, UINT flags, thumbs_icon_tier tier,
                        bool link, int unassociated, int file_edge, thumbs_icon_image *image) {
     static const int sizes[] = { SHIL_SMALL, SHIL_LARGE, SHIL_EXTRALARGE, SHIL_JUMBO };
+    static const int edges[] = { 16, 32, 48, 256 };
     SHFILEINFOW sfi = {0};
     /* OVERLAYINDEX requires ICON. Keep the returned HICON for fallback. */
     UINT query = flags | SHGFI_SYSICONINDEX | SHGFI_OVERLAYINDEX | SHGFI_ICON | SHGFI_SHELLICONSIZE |
@@ -297,7 +308,9 @@ static void shell_icon(const wchar_t *item, UINT flags, thumbs_icon_tier tier,
                 }
             }
             if (!image->rgba && sfi.hIcon) icon_pixels(sfi.hIcon, image);
-            image->low_res = image->rgba && (actual != tier || (tier == THUMBS_ICON_JUMBO && image->native_px <= 56));
+            if (file_edge > 0 && file_edge < image->native_px) image->native_px = file_edge;
+            image->low_res = image->rgba && (actual != tier || (file_edge > 0 && file_edge < edges[tier]) ||
+                                             (tier == THUMBS_ICON_JUMBO && image->native_px <= 56));
         }
     }
     if (sfi.hIcon) DestroyIcon(sfi.hIcon);
@@ -319,7 +332,7 @@ static bool remote_path(const wchar_t *path) {
 }
 
 /* Inspect the saved paths without resolving the shortcut or opening its target. */
-static bool remote_shortcut_target(const wchar_t *path, wchar_t target[MAX_PATH]) {
+static bool remote_shortcut_target(const wchar_t *path, wchar_t target[32768]) {
     IShellLinkW *link = NULL;
     IPersistFile *file = NULL;
     wchar_t icon[MAX_PATH] = L"";
@@ -329,8 +342,13 @@ static bool remote_shortcut_target(const wchar_t *path, wchar_t target[MAX_PATH]
         if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file))) {
             if (SUCCEEDED(IPersistFile_Load(file, path, STGM_READ))) {
                 IShellLinkW_GetIconLocation(link, icon, MAX_PATH, &index);
-                offline = (!icon[0] || remote_path(icon)) &&
-                          IShellLinkW_GetPath(link, target, MAX_PATH, NULL, SLGP_RAWPATH) == S_OK && remote_path(target);
+                wchar_t raw[MAX_PATH] = L"";
+                if ((!icon[0] || remote_path(icon)) &&
+                    IShellLinkW_GetPath(link, raw, MAX_PATH, NULL, SLGP_RAWPATH) == S_OK) {
+                    DWORD chars = ExpandEnvironmentStringsW(raw, target, 32768);
+                    if (!chars || chars > 32768) wcscpy_s(target, 32768, raw);
+                    offline = remote_path(target);
+                }
             }
             IPersistFile_Release(file);
         }
@@ -359,7 +377,7 @@ static void extract_icon(thumbs_cache *c, const thumb_entry *e, wchar_t *path, i
                     memcpy(attributes, L"\\\\?\\", 4 * sizeof(*attributes));
                 }
                 if (GetFileAttributesW(attributes) != INVALID_FILE_ATTRIBUTES) {
-                    wchar_t target[MAX_PATH];
+                    wchar_t target[32768];
                     if (link && remote_shortcut_target(attributes, target)) {
                         const wchar_t *name = wcsrchr(target, L'\\');
                         const wchar_t *ext = wcsrchr(name ? name + 1 : target, L'.');
@@ -399,6 +417,7 @@ static void free_cache(thumbs_cache *c) {
 
 #ifdef DFM_TEST_WORK
 void thumbs_test_before_icon_extract(void);
+int thumbs_test_file_icon_edge(const wchar_t *path, const wchar_t *ext) { return file_icon_edge(path, ext); }
 thumbs_icon_image thumbs_test_render_icon(HICON icon) {
     thumbs_icon_image image = {0};
     icon_pixels(icon, &image);

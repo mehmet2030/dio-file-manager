@@ -55,6 +55,7 @@ static BOOL CALLBACK notify_file_icons(HWND hwnd, LPARAM self) {
 void app_toggle_file_icons(void) {
     A.show_app_icons = !A.show_app_icons;
     fv_set_file_icons(A.show_app_icons);
+    fv_flush();
     ui_file_icons_invalidate();
     cui_request_redraw(A.ui);
     if (file_icons_message) EnumWindows(notify_file_icons, (LPARAM)A.hwnd);
