@@ -109,8 +109,12 @@ void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, floa
     cui_draw_rect_gradient(ui, (cui_rect){ x + s * 0.05f, y + s * 0.36f, s * 0.9f, s * 0.5f }, CUI_CORNERS(r), top, accent);
 }
 
-/* A page with a folded corner and a small type label. */
-void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op) {
+/* Page silhouette (body + folded corner + shadow), shared by ui_draw_file and low-res Shell icon framing. */
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
+static void draw_file_frame_ex(cui_ctx *ui, float cx, float cy, float s, int kind, cui_color bg, float op,
+                               cui_color *out_edge, cui_color *out_tone) {
     float w = s * 0.68f, h = s * 0.9f, f = s * 0.24f;
     float x0 = cx - w * 0.5f, y0 = cy - h * 0.5f, x1 = x0 + w, y1 = y0 + h;
     bool small = s < 40, dim = op < 0.999f;
@@ -136,6 +140,20 @@ void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, in
     cui_vec2 fold[3] = { { x1 - f, y0 }, { x1 - f, y0 + f }, { x1, y0 + f } };
     cui_draw_polygon(ui, fold, 3, fold_c);
     cui_draw_polyline(ui, fold, 3, small ? 1.25f : 1.0f, edge, true);
+    if (out_edge) *out_edge = edge;
+    if (out_tone) *out_tone = tone;
+}
+
+void ui_draw_file_frame(cui_ctx *ui, float cx, float cy, float s, int kind, cui_color bg, float op) {
+    draw_file_frame_ex(ui, cx, cy, s, kind, bg, op, NULL, NULL);
+}
+
+/* A page with a folded corner and a small type label. */
+void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op) {
+    cui_color edge, tone;
+    draw_file_frame_ex(ui, cx, cy, s, kind, bg, op, &edge, &tone);
+    float w = s * 0.68f, h = s * 0.9f;
+    float x0 = cx - w * 0.5f, y0 = cy - h * 0.5f;
     /* type label */
     char label[8] = "";
     const char *ext = fs_ext_of(name);

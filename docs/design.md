@@ -129,10 +129,23 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   reflow motion check fail, see NAME_LINES in ui_grid.c), the ellipsis in the middle of the last line, so a longer name
   keeps its start and its end and the extension stays visible; the whole name is in a tooltip under it (wrapped inside its box). Folders are drawn filled in the accent colour (a back flap a step darker), not as
   outline icons. Files are a page with a folded corner, with a small type label ("PDF", "JPG")
-  or a Lucide type icon; image files show a thumbnail (aspect kept, rounded corners, soft shadow) once it
+  or a Lucide type icon; image, video and PDF files show a thumbnail (aspect kept, rounded corners, soft shadow) once it
   is read, only for the cells in view, with the page icon until then. The icon stops use 32, 64,
   96 and 144 px icons (values in between interpolate); Medium (64 px, value 3) is the default. Small puts the name beside the icon.
   Thumbnail requests match the displayed edge, including the display scale.
+- **App file icons (default on):** associated files show the icon of the app Windows uses to open them across
+  Grid, List (16 px) and Details (16 px); folders keep Dio's filled accent folder icon, unassociated or
+  extensionless files keep Dio's built-in page/type icon, and images/videos/PDFs in Grid (Small and above)
+  prefer real thumbnails and fall back to the app icon only when no thumbnail exists. Per-file types
+  (`.exe`, `.lnk`, `.ico`, `.scr`, `.cur`, `.ani`, `.url`) resolve per file (and by Shell id in Trash);
+  ordinary extensions share one cached icon texture across all matching rows, loaded on a background STA
+  worker that notifies the window on completion (zero idle polling). In Grid (`>= 32 px`), high-resolution app
+  icons fit centred with aspect preserved inside 88% of the icon box with sharp corners and no drop shadow;
+  legacy low-resolution (`<= 48 px`) icons at Large/Extra Large sit crisp (at most 1.25x native) centred inside
+  Dio's folded-page silhouette without text or glyph. Hidden (38%) and incoming (50%) items dim via opacity;
+  selection never tints full-color app icons. The main menu's **Show App Icons** toggle (between Show Hidden
+  Files and Match Across Keyboards) switches them off or on globally and saves the optional `file-icons` line
+  in `view.txt`.
 - **Reflow glide:** when the window width or the view size changes the number of columns, every visible
   item moves to its new place in 150 ms (cubic ease-out): quick enough to feel light. An item that stays in its
   row glides, and its width and height glide with it. An item that changes row crossfades: its old copy fades out where it
@@ -160,7 +173,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   without altering the parent; uncustomized folders use the global default). Recent, Starred and Trash keep
   their own overrides (Recent and Trash default to sorting by date descending; Just Made stays in Details;
   Disk Tree stays temporary). Everything is kept under `%APPDATA%\dio-file-manager\` (`view.txt` holds the
-  global default view, last icon stop, sidebar width and optional `sort` line; `folder-views.txt` holds up to
+  global default view, last icon stop, sidebar width and optional `sort` and `file-icons` lines; `folder-views.txt` holds up to
   512 per-folder overrides in LRU order) — no hidden files are written into user folders. One debounced
   background writer flushes changes atomically and finishes pending writes on exit, so dragging the slider
   never waits for disk I/O. In the View Options menu, a quiet footer row appears only when needed: **Set as

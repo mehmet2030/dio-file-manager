@@ -136,6 +136,23 @@ static void list_cell_text(cui_ctx *ui, const char *text, bool right, float alph
 
 float ui_list_row_y(int row) { return DETAILS_ROW_H * (float)row; }
 
+typedef struct { ui_art art; float alpha; } list_icon_paint;
+static void paint_list_icon(cui_ctx *ui, cui_node *n, void *data) {
+    const list_icon_paint *p = data;
+    ui_draw_art_fit(ui, &p->art, n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f, 16.0f, 0, p->alpha);
+}
+/* Non-interactive 16x16 leaf matching cui_icon layout so it never steals hover, clicks or drag from the row. */
+static void draw_list_icon(cui_ctx *ui, const ui_art *art, float alpha) {
+    int i = cui__leaf(ui, 0, CUI_PX(16), CUI_PX(16));
+    cui_node *n = &ui->nodes[i];
+    n->self_align = CUI_ALIGN_CENTER;
+    list_icon_paint *p = cui__frame_alloc(ui, sizeof *p);
+    if (!p) return;
+    *p = (list_icon_paint){ *art, alpha };
+    n->paint = paint_list_icon;
+    n->paint_data = p;
+}
+
 void ui_list_view(void) {
     cui_ctx *ui = A.ui;
     unsigned nav = A.nav_gen;
@@ -170,6 +187,7 @@ void ui_list_view(void) {
         A.first_row = first; A.last_row = last;
         A.hover = -1;   /* this frame's rows set it; a hover left from an earlier frame would send a background drop into that folder */
         ui_band_begin();
+        ui_thumb_begin();
         for (int r = first; r < last; r++) {
             const fs_entry *e = app_item(r);
             if (cui_data_grid_row(ui, r)) {
@@ -197,10 +215,14 @@ void ui_list_view(void) {
             for (int c = 0; c < cs.n; c++) {
                 char buf[FS_PATH_MAX];
                 switch (cs.kind[c]) {
-                case C_NAME:
+                case C_NAME: {
                     cui_data_grid_cell(ui);
                     cui_id name_id = cui_box_begin(ui, &(cui_box){ .id = "name", .dir = CUI_ROW, .width = CUI_FILL, .height = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER });
-                    cui_icon(ui, ui_kind_icon(e->kind), 16, icon_c);
+                    ui_art art;
+                    if (!(e->flags & FS_DIR) && ui_file_art_lookup(r, 16.0f, false, &art) == UI_ART_ICON && art.tex)
+                        draw_list_icon(ui, &art, ia);
+                    else
+                        cui_icon(ui, ui_kind_icon(e->kind), 16, icon_c);
                     {
                         if (!gh) cui_text(ui, name, .nowrap = true, .width = CUI_FILL, .color = name_c, .direction = CUI_DIRECTION_LTR);
                         else {   /* the grey suggestion follows the name; a click on it edits it */
@@ -221,6 +243,7 @@ void ui_list_view(void) {
                         if (row_hot && cui_mouse_clicked(ui, CUI_MOUSE_LEFT) && !star_hot_prev && ui_list_content_at(r, cui_mouse_pos(ui).x)) dnd_press(r);
                     }
                     break;
+                }
                 case C_LOC:
                     if (A.searching) search_location_text(r, buf, sizeof buf); else view_location_text(r, buf, sizeof buf);
                     if (A.loc == LOC_FRESH) fresh_location(ui, r, row_hot, buf);
@@ -257,6 +280,7 @@ void ui_list_view(void) {
                 }
             }
         }
+        ui_thumb_end();
         cui_data_grid_end(ui);
     }
     if (star_click >= 0) app_star_toggle_row(star_click);

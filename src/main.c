@@ -26,11 +26,13 @@
 #include "watch.h"
 #include "fresh.h"
 #include "update.h"
+#include "folderview.h"
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
 static void sizes_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_SIZES, 0, 0); }
 static void watch_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_WATCH, 0, 0); }
+static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_ICON_READY, 0, 0); }
 
 app_t A;
 static cui_app *g_app;
@@ -75,7 +77,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (test_mode && (w == SIZE_MINIMIZED || !LOWORD(l) || !HIWORD(l))) test_minimizations++;
     }
     if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
-    if (m == WM_DFM_SIZES || m == WM_DFM_WATCH || m == WM_DFM_SHELLMENU) { if (A.ui) cui_request_redraw(A.ui); return 0; }
+    if (m == WM_DFM_SIZES || m == WM_DFM_WATCH || m == WM_DFM_SHELLMENU || m == WM_APP_ICON_READY) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
     if (m == WM_DFM_TERMINAL) { act_terminal_failed((void *)l); return 0; }
@@ -1162,6 +1164,7 @@ int main(void) {
     memset(&A, 0, sizeof A);
     A.ui = cui_app_ui(g_app);
     A.hwnd = cui_app_native_window(g_app);
+    ui_file_icons_set_notify(icons_notify, A.hwnd);
     dnd_init(A.hwnd, test_mode);
     fsz_start(sizes_notify);
     if (test_mode) {   /* a check never walks the owner's drives: only the folders it names */
@@ -1178,6 +1181,7 @@ int main(void) {
     chrome_init(hwnd, o.w, o.h, 360, 280);
     if (o.inactive) chrome_set_active(false);
     app_load_view();
+    A.show_app_icons = fv_file_icons_enabled();
     if (o.view >= 0) app_cli_view(o.view);
     if (o.zoomv >= 0) app_cli_zoomv(o.zoomv);
     if (o.tree) app_set_tree(true);
@@ -1243,6 +1247,7 @@ int main(void) {
     dnd_shutdown();
     act_shutdown();
     ui_sidebar_shutdown();
+    ui_file_icons_shutdown();
     app_flush_view();
     cui_app_destroy(g_app);
     return rc;

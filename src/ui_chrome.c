@@ -10,6 +10,7 @@
 #include "dlgtext.h"
 #include "watch.h"
 #include "sidebar.h"
+#include "folderview.h"
 #include "dfm-version.h"
 
 static const char *const PLACE_LABEL[7] = { "Home", "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos" };
@@ -186,6 +187,7 @@ static void main_menu(const header_plan *hp) {
                 if (ROW("Show Hidden Files", .icon = CUI_ICON_EYE, .checked = A.show_hidden, .shortcut = "Ctrl H")) {
                     action = 5;
                 }
+                if (ROW("Show App Icons", .icon = CUI_ICON_IMAGE, .checked = A.show_app_icons)) action = 10;
                 if (ROW("Match Across Keyboards", .icon = CUI_ICON_KEYBOARD, .checked = fsearch_cross())) action = 6;
                 dfm_menu.kb_item = cui_get_rect(ui, cui_make_id(ui, "Match Across Keyboards"));
                 cui_menu_separator(ui);
@@ -212,6 +214,7 @@ static void main_menu(const header_plan *hp) {
     case 7: app_toggle_default_fm(); dfm_menu.on = app_default_fm(); break;
     case 8: ui_update_open(); break;
     case 9: ui_crash_open(); break;
+    case 10: A.show_app_icons = !A.show_app_icons; fv_set_file_icons(A.show_app_icons); ui_file_icons_on_toggle(A.show_app_icons); cui_request_redraw(ui); break;
     }
 }
 
