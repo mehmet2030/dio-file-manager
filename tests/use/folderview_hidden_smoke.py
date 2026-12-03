@@ -577,7 +577,7 @@ def inside():
 
 def main():
     if '--inside' in sys.argv:
-        os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+        base.set_test_temp()
         return inside()
     if WORK.exists():
         shutil.rmtree(WORK, ignore_errors=True)
@@ -586,7 +586,7 @@ def main():
               'fv/Pictures/Vacation', 'fv/Projects/App/src', 'fv/Projects/App/Textures', 'fv/Other',
               'fv/DcParent/DcChild', 'tree_hid/NormalBig'):
         (WORK / d).mkdir(parents=True, exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    base.set_test_temp()
 
     agents_dir = Path.home() / '.agents'
     gaming = str(agents_dir / 'tools' / 'gaming.py')

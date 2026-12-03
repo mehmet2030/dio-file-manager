@@ -89,42 +89,33 @@ long views_fill(fs_list *l) {
     return FS_FAILED;
 }
 
-static volatile LONG count_busy;
-static volatile LONG64 trash_count;
 static HANDLE count_event;
 
-static unsigned __stdcall count_trash(void *unused) {
+static unsigned __stdcall count_trash(void *window) {
     crash_thread_init();
-    (void)unused;
+    LONGLONG previous = 0;
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    /* Keep the shell's per-thread cache: rebuilding it on every poll costs CPU. */
-    while (WaitForSingleObject(count_event, INFINITE) == WAIT_OBJECT_0) {
+    /* Own jobs signal the event. Check external changes every 30 s without waking the window. */
+    do {
         SHQUERYRBINFO q = { sizeof q };
-        if (SUCCEEDED(SHQueryRecycleBinW(NULL, &q))) InterlockedExchange64(&trash_count, q.i64NumItems);
-        InterlockedExchange(&count_busy, 0);
-    }
+        if (SUCCEEDED(SHQueryRecycleBinW(NULL, &q)) && q.i64NumItems != previous &&
+            PostMessageW((HWND)window, WM_DFM_TRASH_COUNT, (WPARAM)q.i64NumItems, 0))
+            previous = q.i64NumItems;
+    } while (WaitForSingleObject(count_event, 30000) != WAIT_FAILED);
     if (SUCCEEDED(init)) CoUninitialize();
     return 0;
 }
 
-long long views_trash_count(void) {
+void views_refresh_trash_count(HWND hwnd) {
     /* This read-only worker and its event live until the process exits. */
     if (!count_event) {
         count_event = CreateEventW(NULL, FALSE, FALSE, NULL);
         if (count_event) {
-            HANDLE th = (HANDLE)_beginthreadex(NULL, 0, count_trash, NULL, 0, NULL);
+            HANDLE th = (HANDLE)_beginthreadex(NULL, 0, count_trash, hwnd, 0, NULL);
             if (th) CloseHandle(th);
             else { CloseHandle(count_event); count_event = NULL; }
         }
-    }
-    if (count_event && InterlockedCompareExchange(&count_busy, 1, 0) == 0)
-        if (!SetEvent(count_event)) InterlockedExchange(&count_busy, 0);
-    return InterlockedCompareExchange64(&trash_count, 0, 0);
-}
-
-bool views_trash_count_poll(int *count) {
-    *count = (int)InterlockedCompareExchange64(&trash_count, 0, 0);
-    return InterlockedCompareExchange(&count_busy, 0, 0) != 0;
+    } else SetEvent(count_event);
 }
 
 /* ---- Recycle Bin tasks: one at a time on a worker ---- */

@@ -84,7 +84,6 @@ typedef struct app_t {
     bool ctx_item;                   /* the last right click was on an item */
     void *hwnd;                      /* the native window, for shell calls */
     int trash_n;                     /* items in the Recycle Bin, for the sidebar */
-    double trash_check_t;
 } app_t;
 
 extern app_t A;

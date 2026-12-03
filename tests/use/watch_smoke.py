@@ -389,7 +389,7 @@ def inside():
 def main():
     for d in ('tmp', 'appdata'):
         (WORK / d).mkdir(parents=True, exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    base.set_test_temp()
     if '--inside' in sys.argv:
         return inside()
     gaming = r'C:\Users\Omid\.agents\tools\gaming.py'

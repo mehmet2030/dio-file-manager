@@ -29,6 +29,7 @@
 #include "fresh.h"
 #include "update.h"
 #include "folderview.h"
+#include "views.h"
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
@@ -94,6 +95,11 @@ static void nav_press(int dir) {
 
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
+    if (m == WM_DFM_TRASH_COUNT) {
+        A.trash_n = (int)w;
+        if (A.ui) cui_request_redraw(A.ui);
+        return 0;
+    }
     if (m == WM_DFM_TEST_ASSOC_CHANGE && test_mode) {
         /* A private test desktop has no Shell broker to relay events between processes. */
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT, NULL, NULL);
@@ -1233,7 +1239,7 @@ int main(void) {
     if (o.zoomv >= 0) app_cli_zoomv(o.zoomv);
     if (o.tree) app_set_tree(true);
     A.cursor = A.anchor = -1; A.hover = -1; A.last_click_idx = -1;
-    A.trash_check_t = -100;
+    views_refresh_trash_count(hwnd);
     starred_load();
     sidebar_load();
     for (int i = 0; i < 7; i++) fs_known(i, A.places[i], sizeof A.places[i]);

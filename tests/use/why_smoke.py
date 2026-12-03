@@ -204,7 +204,7 @@ def inside():
 def main():
     for d in ('tmp', 'appdata', 'final'):
         (WORK / d).mkdir(parents=True, exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    base.set_test_temp()
     if '--inside' in sys.argv:
         r = inside()
         return 0 if all(x['result'] == 'passed' for x in r) else 1

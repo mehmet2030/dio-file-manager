@@ -16,24 +16,15 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 os.environ.setdefault('DFM_USE_WORK', str(ROOT / '.agent-work/use-checks' / Path(__file__).stem))
-from input_smoke import App, ROOT, WORK, SAND, U, K, ENUM, fresh, preserved_clipboard
+from input_smoke import App, ROOT, WORK, SAND, U, K, ENUM, desktop, fresh, preserved_clipboard, set_test_temp
 
 U.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
 U.DestroyWindow.argtypes = [W.HWND]
 U.EnumChildWindows.argtypes = [W.HWND, ENUM, W.LPARAM]
 U.IsWindowVisible.argtypes = [W.HWND]
 U.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
-U.GetThreadDesktop.argtypes = [W.DWORD]
-U.GetThreadDesktop.restype = W.HANDLE
-U.GetUserObjectInformationW.argtypes = [W.HANDLE, C.c_int, C.c_void_p, W.DWORD, C.POINTER(W.DWORD)]
 U.GetClientRect.argtypes = [W.HWND, C.POINTER(W.RECT)]
 U.SetWindowPos.argtypes = [W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.UINT]
-
-
-def desktop(tid):
-    name = C.create_unicode_buffer(256)
-    assert U.GetUserObjectInformationW(U.GetThreadDesktop(tid), 2, name, C.sizeof(name), None)
-    return name.value
 
 
 def windows():
@@ -973,7 +964,7 @@ def inside():
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
     (WORK/'tmp').mkdir(exist_ok=True); (WORK/'appdata').mkdir(exist_ok=True)
-    os.environ.update(TEMP=str(WORK/'tmp'), TMP=str(WORK/'tmp'))
+    set_test_temp()
     if '--standin' in sys.argv:
         return standin()
     if '--inside' in sys.argv:

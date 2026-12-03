@@ -246,7 +246,7 @@ static void job_done(file_job *j) {
         else if ((kind == OPS_COPY || kind == OPS_MOVE) && A.loc == LOC_FOLDER && !A.searching && A.list && fs_list_state(A.list) != FS_FAILED) app_reload_after_job();   /* the open folder stays as it is while it takes the new list */
         else app_reload();
     }
-    A.trash_check_t = -100;
+    views_refresh_trash_count(A.hwnd);
 }
 
 /* ---- commands ---- */
@@ -1026,7 +1026,7 @@ void act_frame(void) {
         InterlockedExchange(&G.undo_state, 0);
         if (FAILED(G.undo_hr)) toast_error("Could not undo", (DWORD)G.undo_hr, NULL);
         if (A.loc != LOC_OTHER) app_reload();
-        A.trash_check_t = -100;
+        views_refresh_trash_count(A.hwnd);
     }
     /* the anchor of the popovers: a hairline just under the row of the selected item */
     float below = 0, ah = 1;
