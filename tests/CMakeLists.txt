@@ -72,25 +72,20 @@ target_link_libraries(dfm-shell-tests PRIVATE user32 shell32 shlwapi ole32 oleau
 add_test(NAME dfm-shell COMMAND dfm-shell-tests)
 set_tests_properties(dfm-shell PROPERTIES ENVIRONMENT "DFM_TEST_OPEN=;DFM_TEST_OPEN_WITH=")
 
-add_executable(dfm-update-tests test_update.c ../src/update.c)
-add_dependencies(dfm-update-tests dfm-version dio-file-manager)
-target_include_directories(dfm-update-tests PRIVATE ../src ${CMAKE_BINARY_DIR})
-target_compile_definitions(dfm-update-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
-target_compile_options(dfm-update-tests PRIVATE /W4 /WX /utf-8)
-target_link_libraries(dfm-update-tests PRIVATE winhttp bcrypt user32 shell32)
-add_test(NAME dfm-update COMMAND dfm-update-tests $<TARGET_FILE:dio-file-manager>)
 find_program(DFM_POWERSHELL powershell)
 if(DFM_POWERSHELL)
   add_test(NAME dfm-install COMMAND "${DFM_POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass
-    -File "${CMAKE_CURRENT_SOURCE_DIR}/test_install.ps1" -NativeProbe $<TARGET_FILE:dfm-update-tests>)
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/test_install.ps1" -NativeProbe $<TARGET_FILE:dfm-defaultfm-tests>)
 endif()
 
-add_executable(dfm-defaultfm-tests test_defaultfm.c ../src/update.c)
+# The install gate moved from the removed updater (src/update.c) to src/install_gate.c; the
+# --swap-gate probe the installer test uses lives in this binary now (see test_defaultfm.c).
+add_executable(dfm-defaultfm-tests test_defaultfm.c ../src/install_gate.c)
 add_dependencies(dfm-defaultfm-tests dfm-version dio-file-manager)
 target_include_directories(dfm-defaultfm-tests PRIVATE ../src ${CMAKE_BINARY_DIR})
 target_compile_definitions(dfm-defaultfm-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 target_compile_options(dfm-defaultfm-tests PRIVATE /utf-8)
-target_link_libraries(dfm-defaultfm-tests PRIVATE winhttp bcrypt user32 shell32 ole32 oleaut32 uuid shlwapi advapi32)
+target_link_libraries(dfm-defaultfm-tests PRIVATE user32 shell32 ole32 oleaut32 uuid shlwapi advapi32)
 add_test(NAME dfm-defaultfm COMMAND dfm-defaultfm-tests $<TARGET_FILE:dio-file-manager>)
 
 add_executable(dfm-folderview-tests test_folderview.c ../src/folderview.c)

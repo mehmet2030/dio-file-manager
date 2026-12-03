@@ -14,7 +14,7 @@
 #include "defaultfm.h"
 #include "defaultfm_int.h"
 #include "resident.h"
-#include "update.h"
+#include "install_gate.h"
 #include "fs.h"
 
 enum { LOC_RECENT_ = 1, LOC_TRASH_ = 3, LOC_OTHER_ = 4 };   /* the values of LOC_* in ui.h */
@@ -442,7 +442,7 @@ static void sweep_retired_launchers(const wchar_t *launcher) {
         const wchar_t *base = wcsrchr(launcher, L'\\') + 1;
         size_t len = wcslen(base);
         do {
-            if (_wcsnicmp(f.cFileName, base, len) || !update_backup_name(f.cFileName + len, true)) continue;
+            if (_wcsnicmp(f.cFileName, base, len) || !install_backup_name(f.cFileName + len, true)) continue;
             _snwprintf_s(old, _countof(old), _TRUNCATE, L"%s\\%s", local_dir, f.cFileName);
             DeleteFileW(old);
         } while (FindNextFileW(files, &f));
@@ -465,7 +465,7 @@ static bool copy_launcher(const wchar_t *self, const wchar_t *launcher, const wc
             stopped = true;
         }
     }
-    update_recover(launcher, true);
+    install_recover(launcher, true);
     for (int attempt = 0; attempt < 16; attempt++) {
         ok = MoveFileExW(part, launcher, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
         if (ok) break;
@@ -533,7 +533,7 @@ bool defaultfm_enable(const wchar_t *extra_args) {
     HANDLE gate = lock_registration(12000);
     if (!gate) return false;
     bool ok = enable(extra_args);
-    update_unlock_install(gate);
+    install_unlock_install(gate);
     return ok;
 }
 
@@ -610,7 +610,7 @@ void defaultfm_bridge_ended(void) {
     HANDLE gate = lock_registration(0);
     if (!gate) return;
     cleanup_launcher(NULL);
-    update_unlock_install(gate);
+    install_unlock_install(gate);
 }
 
 /* Sign-in cleanup, started by RunOnce: delete the launcher when the switch is still off and nothing runs from it. */
@@ -628,7 +628,7 @@ bool defaultfm_cleanup_main(int *rc) {
     if (gate) {
         wchar_t self[MAX_PATH];
         if (!cleanup_launcher(GetModuleFileNameW(NULL, self, MAX_PATH) ? self : NULL)) *rc = 1;
-        update_unlock_install(gate);
+        install_unlock_install(gate);
     }
     return true;
 }
@@ -683,7 +683,7 @@ bool defaultfm_disable(void) {
     HANDLE gate = lock_registration(12000);
     if (!gate) return false;
     bool ok = disable();
-    update_unlock_install(gate);
+    install_unlock_install(gate);
     return ok;
 }
 
@@ -694,12 +694,12 @@ bool dfm_recover_registration(DWORD timeout) {
     DWORD size = sizeof app;
     LONG r = RegGetValueW(HKEY_CURRENT_USER, state_base, L"App", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ |
                           RRF_NOEXPAND, NULL, app, &size);
-    HANDLE swap = !r ? update_lock_install(app, 0) : NULL;
+    HANDLE swap = !r ? install_lock_install(app, 0) : NULL;
     bool gone = dfm_is_missing(r) || (swap && GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES && dfm_is_missing(GetLastError()));
     bool ok = gone && restore_registration();
-    update_unlock_install(swap);
+    install_unlock_install(swap);
     if (ok) ok = finish_disable(NULL);
-    update_unlock_install(gate);
+    install_unlock_install(gate);
     return ok;
 }
 
@@ -708,7 +708,7 @@ int defaultfm_reset_wine(void) {
     if (!gate) return DFM_RESET_FAILED;
     int result = defaultfm_enabled() ? DFM_RESET_ENABLED : resident_running() ? DFM_RESET_RESIDENT :
                  resident_keys_reset_wine() ? DFM_RESET_OK : DFM_RESET_FAILED;
-    update_unlock_install(gate);
+    install_unlock_install(gate);
     return result;
 }
 
@@ -749,11 +749,11 @@ static DWORD WINAPI refresh_launcher(void *unused) {
     wchar_t self[MAX_PATH], launcher[MAX_PATH], args[520] = L"";
     if (sync_paths(self, launcher) && !restore_pending()) {
         dfm_get_string(HKEY_CURRENT_USER, state_base, L"Args", args, _countof(args));
-        if (!copy_launcher(self, launcher, args, true)) { update_unlock_install(gate); return 0; }
+        if (!copy_launcher(self, launcher, args, true)) { install_unlock_install(gate); return 0; }
         register_missing(launcher, args);
         if (resident_keys_set(launcher, args)) resident_start(launcher, args);
     }
-    update_unlock_install(gate);
+    install_unlock_install(gate);
     return 0;
 }
 
@@ -1120,7 +1120,7 @@ int defaultfm_launcher_main(void) {
     }
     paths();
     if (dfm_get_string(HKEY_CURRENT_USER, state_base, L"App", app, MAX_PATH)) {
-        HANDLE gate = update_lock_install(app, 12000); if (!gate) { free(args); LocalFree(argv); return 0; }
+        HANDLE gate = install_lock_install(app, 12000); if (!gate) { free(args); LocalFree(argv); return 0; }
         bool launched = false;
         if (GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES) {
             _snwprintf_s(cmd, 32768, _TRUNCATE, L"\"%s\" %s", app, tail);
@@ -1128,7 +1128,7 @@ int defaultfm_launcher_main(void) {
             launched = CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) != 0;
             if (launched) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
         }
-        update_unlock_install(gate);
+        install_unlock_install(gate);
         if (launched) { free(args); LocalFree(argv); return 0; }
     }
     if (dfm_recover_registration(12000)) log_line(L"restored", NULL, NULL);

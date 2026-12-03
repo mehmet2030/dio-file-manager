@@ -41,25 +41,24 @@ The window follows the Windows light or dark setting.
 
 ## Install and start
 
-For Windows (x64), tested on Windows 11 and not yet on Windows 10. There are four ways.
+For Windows (x64), tested on Windows 11 and not yet on Windows 10. There are three ways.
 
 **With your coding agent.** Paste this into Claude Code, Codex or another coding agent. It takes under a minute:
 
 ```text
-Install and open Dio File Manager on this Windows PC. In PowerShell, run:
-
-irm https://github.com/omid3098/dio-file-manager/releases/latest/download/install.ps1 | iex
+Install and open Dio File Manager on this Windows PC. Download install.ps1 from the latest release
+(https://github.com/mehmet2030/dio-file-manager/releases/latest/download/install.ps1) and run the local copy in PowerShell.
 ```
 
-**Yourself, in PowerShell.** Run the same line. It installs or updates the app for your user, adds it to the Start menu and opens it. Updates keep your current default file manager setting. [install.ps1](install.ps1) is the script it runs.
+**Yourself, in PowerShell.** Download `install.ps1` from the [latest release](https://github.com/mehmet2030/dio-file-manager/releases/latest), then run the local copy. It installs or updates the app for your user, adds it to the Start menu and opens it. Updates keep your current default file manager setting. [install.ps1](install.ps1) is the script it runs. It verifies the downloaded executable against the release's `SHA256SUMS.txt` before installing it, and it never runs itself from the internet.
 
-**By hand.** Download `dio-file-manager.exe` from the [latest release](https://github.com/omid3098/dio-file-manager/releases/latest), put it in a folder of your own and run it. Windows may warn you the first time you open an unsigned release.
+**By hand.** Download `dio-file-manager.exe` from the [latest release](https://github.com/mehmet2030/dio-file-manager/releases/latest), put it in a folder of your own and run it. Windows may warn you the first time you open an unsigned release.
 
 **From source.** You need:
 
 - Visual Studio 2022 or its Build Tools, with the "Desktop development with C++" workload (the MSVC compiler)
 - CMake 3.14 or newer
-- Git, and an internet connection for the first build: it downloads the UI library the app is built on, [CUI](https://github.com/yappologistic/CUI) (MIT licence), at a fixed commit
+- Git. The UI library the app is built on, [CUI](https://github.com/yappologistic/CUI) (MIT licence), is vendored in `third_party/cui` at a fixed commit, so the build downloads nothing
 
 Build, from a PowerShell window in the repository folder:
 
@@ -124,7 +123,7 @@ The code is in `src/`. The window is built with CUI; the file work (copying, tra
 
 `tests/` holds console tests, which build with the app and run with CTest (`ctest --test-dir build -C MinSizeRel`), and real-input checks that drive the window with Win32 mouse and keyboard messages on a hidden desktop. Those checks use helper tools that are not in this repository, so for now they only run on the author's machine. They keep their files under `.agent-work/`, which git ignores.
 
-Releases are automatic. A push to `main` that changes `src/`, `CMakeLists.txt`, `cmake/` or `install.ps1` builds the app, runs the console tests, and, when they pass, publishes the next patch version (`v0.1.3` after `v0.1.2`) as a GitHub release with `dio-file-manager.exe` and `install.ps1` attached. The install line above always takes the newest release. A push that only touches docs, the README, the film source, tests or `.github/` releases nothing. The workflow is `.github/workflows/release.yml`; it can also rebuild an existing tag by hand.
+Releases are automatic. A push to `main` that changes `src/`, `CMakeLists.txt`, `cmake/`, `third_party/cui/` or `install.ps1` builds the app, runs the console tests, and, when they pass, publishes the next patch version (`v0.1.3` after `v0.1.2`) as a GitHub release with `dio-file-manager.exe`, `dio-file-manager.pdb`, `install.ps1` and `SHA256SUMS.txt` attached. install.ps1 always takes the newest release. A push that only touches docs, the README, the film source, tests or `.github/` releases nothing. The workflow is `.github/workflows/release.yml`; it can also rebuild an existing tag by hand.
 
 ## Code signing policy
 
@@ -132,7 +131,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 Omid Saadat (@omid3098) is the committer, reviewer and approver. GitHub Actions builds official release binaries from this repository using the [release workflow](.github/workflows/release.yml). Omid approves each build before signing.
 
-Dio File Manager does not collect telemetry, analytics or personal data. It connects to GitHub Releases to check for updates and to download updates you choose to install. If you explicitly invoke an optional local AI assistant, that assistant may connect to its provider under its own privacy terms. See the data policies for [Claude Code](https://code.claude.com/docs/en/data-usage), [Codex](https://openai.com/policies/privacy-policy/), [Gemini CLI](https://geminicli.com/docs/resources/tos-privacy/) and [Ollama](https://ollama.com/privacy).
+Dio File Manager does not collect telemetry, analytics or personal data. The app itself never connects to the network. Only install.ps1 downloads the executable and `SHA256SUMS.txt` from GitHub Releases when you run it. If you explicitly invoke an optional local AI assistant, that assistant may connect to its provider under its own privacy terms. See the data policies for [Claude Code](https://code.claude.com/docs/en/data-usage), [Codex](https://openai.com/policies/privacy-policy/), [Gemini CLI](https://geminicli.com/docs/resources/tos-privacy/) and [Ollama](https://ollama.com/privacy).
 
 ## License
 

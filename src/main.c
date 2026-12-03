@@ -25,7 +25,6 @@
 #include "resident.h"
 #include "watch.h"
 #include "fresh.h"
-#include "update.h"
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
@@ -74,7 +73,6 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
         if (test_mode && (w == SIZE_MINIMIZED || !LOWORD(l) || !HIWORD(l))) test_minimizations++;
     }
-    if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DFM_SIZES || m == WM_DFM_WATCH || m == WM_DFM_SHELLMENU) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
@@ -265,10 +263,14 @@ void app_rebuild_view(void) {
     if (A.list && fs_list_state(A.list) == FS_DONE) {
         if (A.list->count > A.vis_cap) {
             int nc = A.list->count + 64;
-            A.vis = realloc(A.vis, (size_t)nc * sizeof *A.vis);
-            A.sel = realloc(A.sel, (size_t)nc * sizeof *A.sel);
-            A.vis_cap = nc;
+            int *nv = realloc(A.vis, (size_t)nc * sizeof *nv);
+            bool *ns = realloc(A.sel, (size_t)nc * sizeof *ns);
+            if (!nv || !ns) {   /* out of memory: keep the old arrays and show only what fits */
+                if (nv && nv != A.vis) free(nv);
+                if (ns && ns != A.sel) free(ns);
+            } else { A.vis = nv; A.sel = ns; A.vis_cap = nc; }
         }
+        int show = A.list->count < A.vis_cap ? A.list->count : A.vis_cap;   /* a failed grow truncates the view, it rebuilds next time */
         keymatch km;
         int alt_n = 0;
         bool filter = A.search[0] && A.loc != LOC_FOLDER;
@@ -277,7 +279,7 @@ void app_rebuild_view(void) {
             if (!fs_u8_to_w(A.search, q, KM_CAP)) q[0] = 0;
             km_init(&km, q, fsearch_reading_on());
         }
-        for (int i = 0; i < A.list->count; i++) {
+        for (int i = 0; i < show; i++) {
             const fs_entry *e = &A.list->items[i];
             if ((e->flags & FS_HIDDEN) && !A.show_hidden) continue;
             if (filter) {
@@ -582,7 +584,7 @@ static void mouse_nav(void) {
 static void global_keys(void) {
     path_key = false;
     cui_ctx *ui = A.ui;
-    if (act_modal_open() || update_installing()) { nav_n = 0; ui_zoom_keys(); return; }
+    if (act_modal_open()) { nav_n = 0; ui_zoom_keys(); return; }
     mouse_nav();
     if (ui_popup_open_any(ui) || ui_growth_open()) { ui_zoom_keys(); return; }   /* menus own navigation, activation and typing */
     int mods = cui_key_mods(ui);
@@ -819,7 +821,6 @@ static void frame(void) {
         }
     }
     ui_crash_frame();
-    ui_update_frame();
     typed_letters();
     ui_tree_after_frame();
     dnd_frame_end();
@@ -832,7 +833,6 @@ static void frame(void) {
 typedef struct options {
     char shot[FS_PATH_MAX], path[FS_PATH_MAX], select[260], search[256];
     char test_state[FS_PATH_MAX];
-    wchar_t update_ready[128];
     wchar_t *req[8];               /* what Explorer would get: a path, a shell: place, /select,file ... */
     int req_n;
     char default_fm[16];           /* --default-fm on|off|status|reset-wine */
@@ -857,7 +857,6 @@ static void parse_args(options *o) {
         const wchar_t *a = argv[i];
         bool more = i + 1 < argc;
         if (!wcscmp(a, L"--shot") && more) arg_u8(argv[++i], o->shot, sizeof o->shot);
-        else if (!wcscmp(a, L"--update-ready") && more) wcsncpy_s(o->update_ready, 128, argv[++i], _TRUNCATE);
         else if (!wcscmp(a, L"--test-state") && more) arg_u8(argv[++i], o->test_state, sizeof o->test_state);
         else if (!wcscmp(a, L"--path") && more) arg_u8(argv[++i], o->path, sizeof o->path);
         else if (!wcscmp(a, L"--loc") && more) { ++i; o->loc = !wcscmp(argv[i], L"recent") ? LOC_RECENT : !wcscmp(argv[i], L"starred") ? LOC_STARRED : !wcscmp(argv[i], L"trash") ? LOC_TRASH : !wcscmp(argv[i], L"other") ? LOC_OTHER : !wcscmp(argv[i], L"fresh") ? LOC_FRESH : 0; }
@@ -874,7 +873,7 @@ static void parse_args(options *o) {
             if (more && wcsncmp(argv[i + 1], L"--", 2)) arg_u8(argv[++i], o->default_fm, sizeof o->default_fm);
         }
         else if (!wcscmp(a, L"--take-window") && more) o->take_window = wcstoull(argv[++i], NULL, 16);
-        else if (wcsncmp(a, L"--", 2) && o->req_n < 8) o->req[o->req_n++] = _wcsdup(a);
+        else if (wcsncmp(a, L"--", 2) && o->req_n < 8) { wchar_t *r = _wcsdup(a); if (r) o->req[o->req_n++] = r; }
     }
 }
 
@@ -978,7 +977,6 @@ static void test_snapshot(const char *base) {
             A.content_w, A.cell_h, A.probe_idx, ui_band_dragging(), A.zv, app_icon_size(), (int)(A.zv + 0.5f), A.last_icon, A.column_rows,
             A.sort_key, A.sort_desc ? 1 : 0, A.view_own ? 1 : 0, A.view_diff_default ? 1 : 0,
             A.zoom_rect.x, A.zoom_rect.y, A.zoom_rect.w, A.zoom_rect.h); json_text(f, A.search);
-    ui_update_snapshot(f);
     ui_crash_snapshot(f);
     ui_toast_snapshot(f);
     fsearch_chip_snapshot(f);
@@ -1098,7 +1096,6 @@ int main(void) {
     test_base_u8 = o.test_state;
     if (o.test_state[0]) fs_u8_to_w(o.test_state, test_base, FS_PATH_MAX);
     defaultfm_test_mode(test_base);
-    if (o.test_state[0] && o.update_ready[0] && getenv("DFM_TEST_UPDATE_CRASH")) return 5;
     if (o.default_fm_cli) {
         if (!strcmp(o.default_fm, "on")) {
             wchar_t extra[FS_PATH_MAX + 32] = L"";
@@ -1136,9 +1133,7 @@ int main(void) {
         if (rq.kind == REQ_PLACE) o.loc = rq.loc;
         defaultfm_arrival(&rq);
     } else if (!o.path[0] && test_base[0]) { memset(&rq, 0, sizeof rq); rq.kind = REQ_HOME; defaultfm_arrival(&rq); }
-    if (!update_enter(o.update_ready)) return 4;
-    crash_init(o.update_ready[0] ? CRASH_MODE_UPDATE_SUCCESSOR : o.shot[0] ? CRASH_MODE_SHOT : CRASH_MODE_GUI, test_base);
-    if (o.update_ready[0]) crash_test_trigger("startup");
+    crash_init(o.shot[0] ? CRASH_MODE_SHOT : CRASH_MODE_GUI, test_base);
     OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
     bool shot = o.shot[0] != 0;
     g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
@@ -1146,6 +1141,7 @@ int main(void) {
     if (!g_app) return 1;
     test_mode = o.test_state[0] != 0;
     shellmenu_test_mode(test_mode);
+#ifdef DFM_TEST_HOOKS   /* test builds only: the DFM_TEST_* doubles stay out of release builds */
     if (test_mode) {   /* checks never start another app on the owner's desktop; they read what would open */
         static char opened[FS_PATH_MAX + 16];
         snprintf(opened, sizeof opened, "%s.opened", o.test_state);
@@ -1157,6 +1153,7 @@ int main(void) {
         fs_test_drives(getenv("DFM_TEST_DRIVES"), getenv("DFM_TEST_EJECT_LOG"));
         if (getenv("DFM_TEST_LIST_DELAY_MS")) fs_test_list_delay((unsigned)atoi(getenv("DFM_TEST_LIST_DELAY_MS")));
     }
+#endif
     HWND hwnd = (HWND)cui_app_native_window(g_app);
     test_window_proc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)test_input_proc);
     memset(&A, 0, sizeof A);
@@ -1164,16 +1161,20 @@ int main(void) {
     A.hwnd = cui_app_native_window(g_app);
     dnd_init(A.hwnd, test_mode);
     fsz_start(sizes_notify);
+#ifdef DFM_TEST_HOOKS
     if (test_mode) {   /* a check never walks the owner's drives: only the folders it names */
         const char *gr = getenv("DFM_TEST_GROWTH_ROOTS");
         if (gr || !getenv("DFM_TEST_GROWTH_REAL_DRIVES")) growth_test_roots(gr ? gr : "");
         ui_growth_test_log(getenv("DFM_TEST_GROWTH_PAINT_LOG"));
         if (getenv("DFM_TEST_GROWTH_DELAY_MS")) growth_test_delay((unsigned)atoi(getenv("DFM_TEST_GROWTH_DELAY_MS")));
     }
+#endif
     growth_start(sizes_notify, fs_drives);
     watch_init(A.hwnd, watch_notify);
     fresh_start(A.hwnd, watch_notify);
+#ifdef DFM_TEST_HOOKS
     if (test_mode && getenv("DFM_TEST_FSZ_DELAY_MS")) fsz_test_delay((unsigned)atoi(getenv("DFM_TEST_FSZ_DELAY_MS")));
+#endif
     ui_text_clipboard(A.ui);
     chrome_init(hwnd, o.w, o.h, 360, 280);
     if (o.inactive) chrome_set_active(false);
@@ -1192,9 +1193,8 @@ int main(void) {
     const char *start = o.path[0] ? o.path : A.places[0];
     if (!start[0] || !fs_is_dir(start)) start = A.drive_n ? A.drives[0].root : "C:\\";
     if (rq.kind == REQ_FOLDER && rq.select[0]) act_reselect(rq.select);   /* "show in folder": open the folder, select the file */
-    if (!o.update_ready[0]) defaultfm_sync();
-    update_start(hwnd, shot, test_mode, o.update_ready);
-    if (!shot && !o.update_ready[0]) ui_crash_arm();
+    defaultfm_sync();
+    if (!shot) ui_crash_arm();
     app_navigate(start);
     if (o.loc) { char e[3] = { '@', (char)('0' + o.loc), 0 }; app_navigate(e); }
     if (o.view >= 0 || o.zoomv >= 0) app_apply_cli_view();
@@ -1214,7 +1214,6 @@ int main(void) {
         window_frame(A.ui, o.test_state);
         frames++;
         if (frames == 4) { crash_test_trigger("ui"); crash_test_trigger("worker"); }
-        if (frames >= 3 && (A.list_seen || A.loc == LOC_OTHER)) update_first_frame();
         if (shot && frames > 45 && sizes_settled() && ((A.list && fs_list_state(A.list) != FS_LOADING && A.list_seen) || A.loc == LOC_OTHER)) {
             if (o.select[0] && A.sel_n == 0)
                 for (int i = 0; i < A.vis_n; i++)
@@ -1236,7 +1235,6 @@ int main(void) {
         }
         if (shot && frames > 600) { rc = 3; break; }
     }
-    update_stop();
     defaultfm_quiesce();
     growth_stop();
     fsz_stop();

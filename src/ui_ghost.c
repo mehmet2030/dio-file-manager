@@ -7,7 +7,6 @@
 #include <string.h>
 #include "ui.h"
 #include "agent.h"
-#include "update.h"
 #include "ops.h"
 
 enum { GH_MAX = 50, W_NONE = 0, W_OFFER, W_RUN, W_ANSWER, W_PAUSE_MS = 4000 };
@@ -532,7 +531,7 @@ static void trash_asked(void) {   /* the answer was about one item: if another f
     stamp now;
     bool same = stamp_of(G.w_dir, G.w_name, &now) && now.written == G.w_st.written && now.size == G.w_st.size && now.id == G.w_st.id && now.volume == G.w_st.volume;
     why_close(); G.w_gone = true;
-    if (same) act_trash_selection();
+    if (same) act_trash_path(G.w_dir, G.w_name);   /* the verified file itself, not whatever the selection holds now */
     else toast_info("The item changed", "Nothing was moved. Ask again.");
 }
 
@@ -577,7 +576,7 @@ void ui_ghost_frame(void) {
     poll_jobs();
     worker_poll();
     why_watch();
-    G.tab_ok = !act_modal_open() && !update_installing() && G.n && !G.job && !ui_popup_open_any(ui) && !cui_wants_keyboard(ui);   /* what a Tab press may take (see ui_ghost_grab_tab) */
+    G.tab_ok = !act_modal_open() && G.n && !G.job && !ui_popup_open_any(ui) && !cui_wants_keyboard(ui);   /* what a Tab press may take (see ui_ghost_grab_tab) */
     if (G.tab_hit == 1 && G.tab_ok) { G.tab_hit = 0; accept_all(); }
     if (G.tab_hit && ++G.tab_age > 2) G.tab_hit = 0;
     G.f2_vis = G.f2_vis_next; G.f2_vis_next = false;

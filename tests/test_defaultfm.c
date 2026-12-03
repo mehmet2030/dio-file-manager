@@ -14,8 +14,8 @@ static wchar_t launcher[MAX_PATH], work[MAX_PATH], root[200];
 static const wchar_t *probe_app;
 
 static DWORD WINAPI probe_swap(LPVOID path) {
-    HANDLE gate = update_lock_install(path, 0);
-    update_unlock_install(gate);
+    HANDLE gate = install_lock_install(path, 0);
+    install_unlock_install(gate);
     return gate != NULL;
 }
 
@@ -103,7 +103,7 @@ static void registration_race(const wchar_t *app) {
     /* A different app registers while the stale launcher waits. */
     set_string(state_base, L"App", app);
     check(write_commands(launcher, L""));
-    update_unlock_install(gate);
+    install_unlock_install(gate);
     DWORD code;
     check(WaitForSingleObject(worker, 6000) == WAIT_OBJECT_0 && GetExitCodeThread(worker, &code) && !code);
     CloseHandle(ready); CloseHandle(worker);
@@ -256,6 +256,13 @@ static void bridge_cleanup(const wchar_t *app, const wchar_t *installed) {
 
 int wmain(int argc, wchar_t **argv) {
     SetErrorMode(SEM_NOGPFAULTERRORBOX);
+    /* The installer test's native probe: 0 when the install gate for this app is free, 1 when held.
+       (Moved here from the removed dfm-update-tests.) */
+    if (argc == 3 && !wcscmp(argv[1], L"--swap-gate")) {
+        HANDLE gate = install_lock_install(argv[2], 0);
+        install_unlock_install(gate);
+        return gate ? 0 : 1;
+    }
     check(argc == 2);
     DWORD pid = GetCurrentProcessId();
     ULONGLONG tick = GetTickCount64();

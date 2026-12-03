@@ -1,6 +1,7 @@
 # Installs and opens Dio File Manager for the current Windows user. Run it again to update.
-#   irm https://github.com/omid3098/dio-file-manager/releases/latest/download/install.ps1 | iex
-# Use -Default when running the script directly, or set DFM_INSTALL_DEFAULT=1 before the line above to opt in.
+# This script never runs itself from the internet: download install.ps1 from a release and run the local copy.
+#   https://github.com/mehmet2030/dio-file-manager/releases/latest/download/install.ps1
+# Use -Default when running the script directly, or set DFM_INSTALL_DEFAULT=1 before running it to opt in.
 # To give folders and Win+E back to Explorer:
 #   & "$env:LOCALAPPDATA\Programs\Dio File Manager\dio-file-manager.exe" --default-fm off
 
@@ -11,7 +12,8 @@
     $ProgressPreference = 'SilentlyContinue'   # the progress bar slows the download in Windows PowerShell 5.1
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $url = 'https://github.com/omid3098/dio-file-manager/releases/latest/download/dio-file-manager.exe'
+    $url = 'https://github.com/mehmet2030/dio-file-manager/releases/latest/download/dio-file-manager.exe'
+    $sumsUrl = 'https://github.com/mehmet2030/dio-file-manager/releases/latest/download/SHA256SUMS.txt'
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\Dio File Manager'
     $exe = [IO.Path]::GetFullPath((Join-Path $dir 'dio-file-manager.exe'))
     $id = [Guid]::NewGuid().ToString('N')
@@ -97,10 +99,23 @@
     try {
         $downloadError = $null
         $newHash = $null
+        $sums = $null
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
             Assert-DfmExecutable $new
             $newHash = Get-DfmHash $new
+            # The release publishes SHA256SUMS.txt beside the exe: the exe is installed only when its
+            # hash matches the published line. A missing or mismatched checksum fails closed, like a bad download.
+            $sums = "$new.sha256"
+            Invoke-WebRequest -UseBasicParsing -Uri $sumsUrl -OutFile $sums
+            $expected = $null
+            foreach ($line in [IO.File]::ReadAllLines($sums)) {
+                $parts = $line -split '\s+'
+                if ($parts.Count -ge 2 -and $parts[1] -eq 'dio-file-manager.exe') { $expected = $parts[0]; break }
+            }
+            if (-not $expected -or ($newHash -replace '-', '').ToLower() -ne $expected.ToLower()) {
+                throw 'The downloaded executable does not match the SHA-256 checksum published in SHA256SUMS.txt.'
+            }
         } catch { $downloadError = $_ }
 
         # Match the shipped C-locale hash over UTF-16 code units.
@@ -201,6 +216,7 @@
         }
     } finally {
         Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+        if ($sums) { Remove-Item -LiteralPath $sums -Force -ErrorAction SilentlyContinue }
     }
 
     $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Dio File Manager.lnk'

@@ -195,13 +195,11 @@ static void main_menu(const header_plan *hp) {
                 }
                 cui_menu_separator(ui);
                 if (ui_crash_available() && ROW("Crash Report\xE2\x80\xA6", .icon = CUI_ICON_FILE_TEXT)) action = 9;
-                if (ROW(ui_update_label(), .icon = CUI_ICON_DOWNLOAD)) action = 8;
                 dfm_menu.item = cui_get_rect(ui, cui_make_id(ui, "Use as Default File Manager"));   /* a menu item does not set the last rect */
             }
             cui_menu_end(ui);
         }
         dfm_menu.was_open = menu_open;
-        ui_update_dot();
         chrome_veil();
     }
     switch (action) {
@@ -210,7 +208,6 @@ static void main_menu(const header_plan *hp) {
     case 5: A.show_hidden = !A.show_hidden; app_rebuild_view(); break;
     case 6: fsearch_set_cross(!fsearch_cross()); break;
     case 7: app_toggle_default_fm(); dfm_menu.on = app_default_fm(); break;
-    case 8: ui_update_open(); break;
     case 9: ui_crash_open(); break;
     }
 }
@@ -453,7 +450,10 @@ void ui_sidebar_places(void) {
         row_rclick(cui_last_rect(ui), "", false);
     }
     version_rect = cui_get_rect(ui, cui_make_id(ui, "version-footer"));
-    ui_update_footer();
+    /* The footer shows the version only: there is no updater any more, so nothing to offer here. */
+    cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER, .gap = 8) {
+        cui_text(ui, DFM_VERSION, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
+    }
     if (!sbm.hit && sidebar_any_hidden() && sb_right_click(in_rect(pane, cui_mouse_pos(ui)))) { sbm.hit = sbm.open_here = true; sbm.key[0] = 0; }   /* empty space in the pane */
     row_menu();
 }

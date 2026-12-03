@@ -28,21 +28,26 @@ def run(argv, **kwargs):
                           creationflags=subprocess.CREATE_NO_WINDOW, **kwargs)
 
 
-def cui_source(main_root, pin=ROOT / 'cmake/cui-pin.cmake'):
-    """The read-only CUI tree for the commit the candidate's cmake/cui-pin.cmake pins."""
+def cui_source(root, pin=None):
+    """The vendored CUI tree the candidate builds from, checked against the commit its cmake/cui-pin.cmake pins."""
+    pin = pin or root / 'cmake' / 'cui-pin.cmake'
     found = re.search(r'set\(DFM_CUI_COMMIT\s+"([^"]+)"\)', pin.read_text(encoding='utf-8'))
     if not found:
         raise ValueError(f'No DFM_CUI_COMMIT in {pin}')
-    return main_root / '.agent-work' / f'cui-src-{found.group(1)[:7]}'
+    vendored = root / 'third_party' / 'cui'
+    commit_file = vendored / 'COMMIT'
+    if not commit_file.is_file() or commit_file.read_text(encoding='utf-8').strip() != found.group(1):
+        raise ValueError(f'The vendored CUI at {vendored} is not the commit {pin} pins ({found.group(1)}): '
+                         'run tools/update_cui.py to refresh it')
+    return vendored
 
 
 def build_candidate(build, cui, console):
     if not (cui / 'CMakeLists.txt').is_file():
-        raise FileNotFoundError(f'Local CUI source required for the commit in cmake/cui-pin.cmake, '
-                                f'a read-only copy of that commit at {cui} (made by tools/update_cui.py); the queue never downloads it')
+        raise FileNotFoundError(f'Vendored CUI missing at {cui}: run tools/update_cui.py to refresh third_party/cui; '
+                                'the queue never downloads it')
     run(['cmake', '-S', ROOT, '-B', build, '-G', 'Visual Studio 17 2022', '-A', 'x64',
-         '-DCMAKE_BUILD_TYPE=MinSizeRel', f'-DFETCHCONTENT_SOURCE_DIR_CUI={cui}',
-         '-DFETCHCONTENT_FULLY_DISCONNECTED=ON', f'-DDFM_TEST_WORK={console}'])
+         '-DCMAKE_BUILD_TYPE=MinSizeRel', '-DDFM_TEST_HOOKS=ON', f'-DDFM_TEST_WORK={console}'])
     # Reused MSBuild nodes can recreate MSBuildTemp after the run folder is removed.
     run(['cmake', '--build', build, '--config', 'MinSizeRel', '--parallel', '2', '--', '/nodeReuse:false'])
 
@@ -87,7 +92,7 @@ def check_candidate(args, main_root, work):
     (work / 'tmp').mkdir()
     os.environ.update(TEMP=str(work / 'tmp'), TMP=str(work / 'tmp'), TMPDIR=str(work / 'tmp'))
     build = work / 'build'
-    build_candidate(build, cui_source(main_root), work / 'console')
+    build_candidate(build, cui_source(ROOT), work / 'console')
     if args.mode == 'typecheck':
         return
     test_exe = build / 'MinSizeRel/dfm-test.exe'

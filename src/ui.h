@@ -172,12 +172,7 @@ void ui_delete_prompt_discard_input(cui_ctx *ui);
 void ui_delete_prompt_started(cui_ctx *ui);
 bool ui_delete_prompt(cui_ctx *ui, const char *title, bool *open, bool focus_delete, cui_rect buttons[2]);
 const char *ui_delete_prompt_title(cui_ctx *ui);
-bool act_safe_to_restart(void);
 bool ui_ghost_renaming(void);
-void ui_update_open(void);
-bool ui_update_is_open(void);
-void ui_update_frame(void);
-void ui_update_close(void);
 void ui_crash_arm(void);
 void ui_crash_open(void);
 void ui_crash_close(void);
@@ -187,10 +182,6 @@ bool ui_crash_is_open(void);
 bool ui_crash_notice(void);
 void ui_crash_snapshot(FILE *f);
 void ui_crash_note(enum crash_ev ev, uint16_t a, uint16_t b);
-void ui_update_footer(void);
-void ui_update_dot(void);
-const char *ui_update_label(void);
-void ui_update_snapshot(FILE *f);
 const char *app_test_base(void);
 void act_shutdown(void);
 void ui_sidebar_snapshot(FILE *f);
@@ -222,6 +213,7 @@ bool ui_ghost_f2_tab(void);                 /* the F2 box: a Tab took the sugges
 bool ui_ghost_grab_tab(void);               /* the window procedure asks on each Tab press: true = Ghost names takes it (CUI would turn it into a focus move) */
 void ui_ghost_snapshot(FILE *f);
 void act_trash_selection(void);            /* ui_actions.c: Move to Trash for the selection, as the Delete key does */
+void act_trash_path(const char *dir, const char *name);   /* ui_actions.c: Move to Trash for one named file, whatever the selection is */
 void ui_ghost_shutdown(void);
 void ui_what_start(void);
 void ui_what_frame(void);

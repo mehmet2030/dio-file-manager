@@ -36,9 +36,15 @@ static int find_rec(const char *path) {
     return -1;
 }
 
-static void push_pend(uint32_t i) {
-    if (pend_n == pend_cap) { pend_cap = pend_cap ? pend_cap * 2 : 1024; pend = realloc(pend, pend_cap * sizeof *pend); }
+static bool push_pend(uint32_t i) {
+    if (pend_n == pend_cap) {
+        uint32_t nc = pend_cap ? pend_cap * 2 : 1024;
+        uint32_t *np = realloc(pend, nc * sizeof *np);
+        if (!np) return false;
+        pend = np; pend_cap = nc;
+    }
     pend[pend_n++] = i;
+    return true;
 }
 
 /* lock held. A file arrived (or came back): a new record, pending until its stat. */
@@ -48,11 +54,11 @@ static void rec_add(const char *path, uint64_t t, uint64_t size, bool pending) {
         rec *r = &R[f];
         if (r->flags & RF_DEAD) { r->flags = pending ? RF_NEW : 0; Rdead--; Rlive++; }
         r->t = t; r->size = size;
-        if (pending && !(r->flags & RF_PENDING)) { r->flags |= RF_PENDING; push_pend((uint32_t)f); }
+        if (pending && !(r->flags & RF_PENDING)) { if (push_pend((uint32_t)f)) r->flags |= RF_PENDING; else InterlockedExchange(&g_missed, 1); }
         return;
     }
     if (Rlive >= MAX_REC) { InterlockedExchange(&g_missed, 1); return; }
-    if (Rn == Rcap) { Rcap = Rcap ? Rcap * 2 : 4096; R = realloc(R, Rcap * sizeof *R); }
+    if (Rn == Rcap) { uint32_t nc = Rcap ? Rcap * 2 : 4096; rec *np = realloc(R, nc * sizeof *np); if (!np) { InterlockedExchange(&g_missed, 1); return; } R = np; Rcap = nc; }
     char *p = _strdup(path);
     if (!p) return;
     rec *r = &R[Rn];
@@ -436,7 +442,7 @@ static bool attach(const wchar_t *dir, bool recursive, bool top, bool dirs_only)
     size_t l = wcslen(w->root);
     while (l > 3 && w->root[l - 1] == L'\\') w->root[--l] = 0;
     if (!w->buf || !CreateIoCompletionPort(h, iocp, (ULONG_PTR)w, 0)) { CloseHandle(h); free(w); return false; }
-    if (Wn == Wcap) { Wcap = Wcap ? Wcap * 2 : 64; W = realloc(W, (size_t)Wcap * sizeof *W); }
+    if (Wn == Wcap) { int nc = Wcap ? Wcap * 2 : 64; watch **nw = realloc(W, (size_t)nc * sizeof *nw); if (!nw) { _aligned_free(w->buf); free(w); CloseHandle(h); return false; } W = nw; Wcap = nc; }
     int slot = 0;
     while (slot < Wn && W[slot]->h) slot++;
     if (slot < Wn) { free(W[slot]); W[slot] = w; }
@@ -1025,8 +1031,9 @@ int fresh_group_files(const char *folder, uint64_t start, char ***paths) {
         stat_one(cand[k], &fi);
         if (fi.ok && fi.size == want[k].size && fi.id == want[k].id) {
             EnterCriticalSection(&lk);
-            if (armed_n == armed_cap) { armed_cap = armed_cap ? armed_cap * 2 : 256; armed = realloc(armed, armed_cap * sizeof *armed); }
-            if (armed && (armed[armed_n].path = _strdup(cand[k]))) { armed[armed_n].size = want[k].size; armed[armed_n].id = want[k].id; armed_n++; armed_sorted = false; }
+            bool room = armed_n < armed_cap;
+            if (!room) { size_t nc = armed_cap ? armed_cap * 2 : 256; armed_m *np = realloc(armed, nc * sizeof *np); if (np) { armed = np; armed_cap = nc; room = true; } }
+            if (room && (armed[armed_n].path = _strdup(cand[k]))) { armed[armed_n].size = want[k].size; armed[armed_n].id = want[k].id; armed_n++; armed_sorted = false; }
             LeaveCriticalSection(&lk);
             cand[n++] = cand[k];
         } else free(cand[k]);

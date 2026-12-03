@@ -235,6 +235,8 @@ void ctxmenu_shell_start(const char *folder, const char *const *paths, size_t co
 static cui_texture shell_texture(shell_level *l, unsigned index) {
     sm_row *r = l->result->rows + index;
     if (!l->textures[index] && r->icon_w && r->icon_h) {
+        /* The shell icon comes from another process: never copy more than the stack buffer holds. */
+        if (r->icon_w > SM_ICON || r->icon_h > SM_ICON) return NULL;
         unsigned char pixels[SM_ICON * SM_ICON * 4]; unsigned count = r->icon_w * r->icon_h;
         memcpy(pixels, r->rgba, count * 4);
         bool mono = true;

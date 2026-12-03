@@ -306,7 +306,7 @@ class App:
             self.proc.wait()
 
     def adopt_process(self, hwnd, proc):
-        """After an updater restart, keep this driver attached to its own successor window."""
+        """After a restart, keep this driver attached to its own successor window."""
         U.AttachThreadInput(self.our_tid, self.tid, False)
         self.hwnd, self.proc = hwnd, proc
         self.tid = U.GetWindowThreadProcessId(hwnd, None)

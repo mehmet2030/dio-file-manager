@@ -1,6 +1,5 @@
 """Menu lifetime and crash recovery regressions, entirely on a private desktop."""
 import ctypes as C
-import json
 import os
 import re
 from pathlib import Path
@@ -202,46 +201,6 @@ def recovery_claim(path, saved, folder):
     finally: a.close()
     print('PASS two-window claim isolation and arrival Report action',flush=True)
 
-def update_deferral(path, saved, folder):
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    import threading
-    tag = 'v99.0.0'
-    class Feed(BaseHTTPRequestHandler):
-        def log_message(self, *_): pass
-        def do_GET(self):
-            data = json.dumps({'tag_name':tag,'draft':False,'prerelease':False,
-                'html_url':'https://github.com/omid3098/dio-file-manager/releases/tag/'+tag,
-                'assets':[{'name':'dio-file-manager.exe','size':base.EXE.stat().st_size,
-                'digest':'sha256:'+'0'*64,'browser_download_url':origin+'/asset'}]}).encode()
-            self.send_response(200); self.send_header('Content-Length',str(len(data)))
-            self.end_headers(); self.wfile.write(data)
-    server = ThreadingHTTPServer(('127.0.0.1',0),Feed)
-    origin = f'http://127.0.0.1:{server.server_port}'
-    thread = threading.Thread(target=server.serve_forever,daemon=True); thread.start()
-    os.environ['DFM_TEST_UPDATE_FEED'] = origin+'/releases/latest'
-    path.write_bytes(saved)
-    a = None
-    state = path.with_name('update.txt')
-    try:
-        a = base.App('update-deferral',folder)
-        a.until('Crash notice missing',lambda: a.snap()['crash']['toast'])
-        a.until('Update did not arrive behind crash notice',lambda: a.snap()['update']['state'] == 2,12)
-        def deferred():
-            s = a.snap()
-            assert s['update_notice'] and s['update_offered'] == '' and not s['update_toast'], s
-            assert not state.exists() or f'notified {tag}' not in state.read_text()
-        assert a.snap()['crash']['toast']
-        deferred(); toast_report(a); deferred()
-        a.key(27)
-        a.until('Deferred update toast was consumed',lambda: a.snap()['update_toast'])
-        assert a.snap()['update_offered'] == tag
-        a.until('Update notice was not persisted after delivery',lambda: state.exists() and f'notified {tag}' in state.read_text())
-    finally:
-        if a: a.close()
-        os.environ.pop('DFM_TEST_UPDATE_FEED',None)
-        server.shutdown(); server.server_close(); thread.join()
-    print('PASS update toast deferral preserves offered/notified until crash notice closes',flush=True)
-
 def recovery():
     import shutil
     profile = WORK/'appdata'
@@ -267,7 +226,6 @@ def recovery():
         assert result.returncode == 0 and re.search(r'fault_ip: .* test_crash_av \(.*[\\/]crash\.c:'+str(fault_line)+r'\)',result.stdout), result.stdout+result.stderr
     saved = reports[-1].read_bytes()
     recovery_claim(path,saved,canary)
-    update_deferral(path,saved,canary)
     shots = Path(os.environ.get('DFM_CRASH_SHOTS',WORK/'shots')); shots.mkdir(parents=True,exist_ok=True)
     for theme in ('light','dark'):
         for size in ('1280x800','360x280'):

@@ -280,7 +280,7 @@ void shellmenu_shutdown(void) {
     sm_result *r; while ((r = shellmenu_take()) != NULL) free(r);
 }
 
-/* Everything below runs before GUI startup, updater leases and crash reporting. */
+/* Everything below runs before GUI startup, install-gate leases and crash reporting. */
 typedef struct process_ref { IUnknown iface; LONG refs; HWND hwnd; } process_ref;
 static HRESULT STDMETHODCALLTYPE ref_query(IUnknown *self, REFIID iid, void **out) {
     *out = NULL;

@@ -64,8 +64,8 @@ class QueueBuildTest(unittest.TestCase):
             with patch.object(queue_check, 'run') as run:
                 queue_check.build_candidate(root / 'build', root, root / 'console')
             configure, build = [call.args[0] for call in run.call_args_list]
-            self.assertIn(f'-DFETCHCONTENT_SOURCE_DIR_CUI={root}', configure)
-            self.assertIn('-DFETCHCONTENT_FULLY_DISCONNECTED=ON', configure)
+            self.assertIn('-DDFM_TEST_HOOKS=ON', configure)  # the use checks need the test hooks
+            self.assertNotIn('FETCHCONTENT', ' '.join(map(str, configure)))  # CUI is vendored, never downloaded
             self.assertIn(f'-DDFM_TEST_WORK={root / "console"}', configure)
             self.assertEqual(build[build.index('--config') + 1], 'MinSizeRel')
             self.assertIn('/nodeReuse:false', build)
@@ -77,7 +77,13 @@ class QueueBuildTest(unittest.TestCase):
             pin = root / 'cui-pin.cmake'
             pin.write_text('# written by tools/update_cui.py\nset(DFM_CUI_REPOSITORY "https://example.test/CUI.git")\n'
                            'set(DFM_CUI_COMMIT "76a5f1f48fa7934288f71d91f0014c09209d083f")\n', encoding='utf-8')
-            self.assertEqual(queue_check.cui_source(root, pin), root / '.agent-work/cui-src-76a5f1f')
+            vendored = root / 'third_party' / 'cui'
+            vendored.mkdir(parents=True)
+            (vendored / 'COMMIT').write_text('76a5f1f48fa7934288f71d91f0014c09209d083f\n', encoding='utf-8')
+            self.assertEqual(queue_check.cui_source(root, pin), vendored)
+            (vendored / 'COMMIT').write_text('0000000000000000000000000000000000000000\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'not the commit'):
+                queue_check.cui_source(root, pin)
             pin.write_text('project(none)\n', encoding='utf-8')
             with self.assertRaises(ValueError):
                 queue_check.cui_source(root, pin)
@@ -85,8 +91,8 @@ class QueueBuildTest(unittest.TestCase):
     def test_missing_cache_names_the_folder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with self.assertRaisesRegex(FileNotFoundError, 'cui-src-76a5f1f'):
-                queue_check.build_candidate(root / 'build', root / 'cui-src-76a5f1f', root / 'console')
+            with self.assertRaisesRegex(FileNotFoundError, 'third_party/cui'):
+                queue_check.build_candidate(root / 'build', root / 'third_party' / 'cui', root / 'console')
 
     def test_missing_cache_refuses_download(self):
         with tempfile.TemporaryDirectory() as directory:

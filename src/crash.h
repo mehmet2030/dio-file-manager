@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-enum { CRASH_MODE_GUI, CRASH_MODE_SHOT, CRASH_MODE_UPDATE_SUCCESSOR };
+enum { CRASH_MODE_GUI, CRASH_MODE_SHOT };
 enum crash_ev { CR_APP_START = 1, CR_NAV, CR_LIST_DONE, CR_VIEW_CFG, CR_SEARCH, CR_CTX_OPEN,
     CR_CTX_PICK, CR_KEY_ACT, CR_POPUP, CR_DIALOG, CR_JOB_START, CR_JOB_DONE, CR_DND, CR_AGENT, CR_UPDATE, CR_RESIZE };
 typedef struct { uint32_t dt_ms; uint8_t ev, flags; uint16_t a, b; } crash_crumb;

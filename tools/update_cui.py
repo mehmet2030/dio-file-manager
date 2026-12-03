@@ -11,7 +11,7 @@ text boxes join and edit Persian right to left. Pointing the build at plain upst
 3. stops when the rebased tree lacks `cui__paint_edit_shaped` (src/cui_textedit.c);
 4. pushes the branch to the fork with --force-with-lease;
 5. writes cmake/cui-pin.cmake;
-6. refreshes the read-only tree <main checkout>/.agent-work/cui-src-<7 characters> that the merge queue builds from.
+6. refreshes the vendored copy in third_party/cui (the build's CUI; the merge queue builds from it, never from a download).
 
 Exit codes: 0 done, 2 no network, 3 rebase conflict, 4 marker missing, 5 nothing left to carry, 1 other failure.
 """
@@ -65,12 +65,19 @@ def main_checkout(repo):
     return Path(common).parent
 
 
+# The vendored copy holds only what the build needs: the top-level CMakeLists, the licence files, cmake/, include/,
+# src/ and third_party/. Docs, examples, tests, web and assets stay upstream; the fonts are already embedded in
+# src/cui_font_data.c. third_party/cui/COMMIT names the vendored commit.
+VENDORED_PATHS = ('CMakeLists.txt', 'LICENSE', 'THIRD_PARTY.md', 'cmake', 'include', 'src', 'third_party')
+
+
 def pin_text(repository, commit):
     return (
         '# WRITTEN BY tools/update_cui.py. Do not edit by hand.\n'
         '# This pins CUI to omid3098\'s fork, branch dfm-rtl-input: upstream plus yappologistic/CUI pull request #12, the right-to-left\n'
         '# text box editing. A hand edit that points this at upstream drops the Persian text box fix: Persian typed into a text box\n'
         '# draws unjoined and left to right, and CMakeLists.txt stops the configure.\n'
+        '# The build uses the vendored copy in third_party/cui (see third_party/cui/COMMIT for its commit); it never downloads CUI.\n'
         '# To move CUI to a newer upstream commit, run:   python tools/update_cui.py <upstream-commit>\n'
         f'set(DFM_CUI_REPOSITORY "{repository}")\n'
         f'set(DFM_CUI_COMMIT "{commit}")\n')
@@ -82,18 +89,26 @@ def read_pin(pin_file):
 
 
 def export_tree(clone, commit, target):
-    """A plain copy of the commit's files (no .git) at target, made through a temp folder and renamed into place."""
+    """A plain copy of the commit's vendored files (no .git) at target, made through a temp folder and renamed into place.
+    An existing vendored copy is replaced, so the tree always matches the pin."""
     target = Path(target)
     part = target.with_name(target.name + '.part')
     if part.exists():
         shutil.rmtree(part)
     part.mkdir(parents=True)
     archive = part.with_suffix('.zip')
-    git(['archive', '--format=zip', f'--output={archive}', commit], cwd=clone)
+    present = set(git(['ls-tree', '--name-only', commit], cwd=clone).stdout.split())
+    wanted = [path for path in VENDORED_PATHS if path in present]
+    if not wanted:
+        raise Stop(1, f'None of {", ".join(VENDORED_PATHS)} is in {commit}: the commit is not a CUI tree.')
+    git(['archive', '--format=zip', f'--output={archive}', commit, '--', *wanted], cwd=clone)
     with zipfile.ZipFile(archive) as bundle:
         bundle.extractall(part)
     archive.unlink()
+    if target.exists():
+        remove_tree(target)
     part.rename(target)
+    (target / 'COMMIT').write_text(commit + '\n', encoding='utf-8', newline='\n')
 
 
 def update(commit_arg, repo=REPO, fork=FORK, upstream=UPSTREAM, work=None, main_root=None, log=print):
@@ -162,15 +177,12 @@ def update(commit_arg, repo=REPO, fork=FORK, upstream=UPSTREAM, work=None, main_
                       f'{(pushed.stderr or pushed.stdout).strip()}. No file changed.')
     pin_file.write_text(pin_text(fork, head), encoding='utf-8', newline='\n')
 
-    # 6. The read-only tree the merge queue builds from.
-    tree = main_root / '.agent-work' / f'cui-src-{head[:7]}'
-    if tree.exists():
-        log(f'{tree} already exists; left as it is.')
-    else:
-        export_tree(work, head, tree)
+    # 6. The vendored copy the build and the merge queue use.
+    tree = repo / 'third_party' / 'cui'
+    export_tree(work, head, tree)
     remove_tree(work)
-    log(f'CUI is now {fork} at {head}.\nPin: {pin_file}\nQueue tree: {tree}\n'
-        'Next: build, run tests/use/persian_input_smoke.py, commit cmake/cui-pin.cmake and the docs that name the commit.')
+    log(f'CUI is now {fork} at {head}.\nPin: {pin_file}\nVendored: {tree}\n'
+        'Next: build, run tests/use/persian_input_smoke.py, commit cmake/cui-pin.cmake, third_party/cui and the docs that name the commit.')
     return head
 
 

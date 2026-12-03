@@ -216,7 +216,9 @@ static bool load_locked(const char *file) {
             if (*e != ' ') continue;
             int at = (int)(e + 1 - (line + 2));
             if (cur.n == cap) { cap = cap ? cap * 2 : 64; gfolder *nf = realloc(cur.f, (size_t)cap * sizeof *nf); if (!nf) break; cur.f = nf; }
-            cur.f[cur.n].path = _strdup(line + 2 + at); cur.f[cur.n].size = sz; cur.f[cur.n].fresh = fr; cur.n++;
+            char *pp = _strdup(line + 2 + at);
+            if (!pp) continue;
+            cur.f[cur.n].path = pp; cur.f[cur.n].size = sz; cur.f[cur.n].fresh = fr; cur.n++;
         }
     }
     if (have) finish_snap(&cur);
@@ -418,7 +420,7 @@ void growth_test_reset(void) { test_init(); while (G.n) drop_at(0); memset(G.par
 bool growth_test_add(char letter, int64_t time, uint64_t used, uint64_t total, int n, const char *const *paths, const uint64_t *sizes, const uint64_t *fresh) {
     test_init();
     gsnap s = { letter, time, used, total, n, calloc((size_t)(n ? n : 1), sizeof(gfolder)) };
-    for (int i = 0; i < n; i++) { s.f[i].path = _strdup(paths[i]); s.f[i].size = sizes[i]; s.f[i].fresh = fresh ? fresh[i] : 0; }
+    for (int i = 0; i < n; i++) { s.f[i].path = _strdup(paths[i]); if (!s.f[i].path) { for (int j = 0; j < i; j++) free(s.f[j].path); free(s.f); return false; } s.f[i].size = sizes[i]; s.f[i].fresh = fresh ? fresh[i] : 0; }
     qsort(s.f, (size_t)n, sizeof *s.f, pcmp);
     EnterCriticalSection(&G.cs); add_snap(&s); LeaveCriticalSection(&G.cs);
     return true;

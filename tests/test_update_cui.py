@@ -132,15 +132,16 @@ class UpdateCuiTest(unittest.TestCase):
         # The pin is the new commit, in the file format the build and the queue read.
         self.assertEqual(update_cui.read_pin(self.pin), {'REPOSITORY': str(self.fork), 'COMMIT': head})
         self.assertTrue(self.pin.read_text(encoding='utf-8').startswith('# WRITTEN BY tools/update_cui.py'))
-        # The queue's tree: files of the commit, no .git, folder named by the first 7 characters.
-        tree = self.main_root / '.agent-work' / f'cui-src-{head[:7]}'
+        # The vendored copy: the commit's vendored files, no .git, with a COMMIT file naming the commit.
+        tree = self.repo / 'third_party' / 'cui'
         self.assertEqual((tree / 'src/other.c').read_text(encoding='utf-8'), 'int other;\n')
         self.assertIn(update_cui.MARKER, (tree / 'src/cui_textedit.c').read_text(encoding='utf-8'))
+        self.assertEqual((tree / 'COMMIT').read_text(encoding='utf-8'), head + '\n')
         self.assertFalse((tree / '.git').exists())
         self.assertFalse((self.tmp / 'clone').exists())
         sys.path.insert(0, str(ROOT / 'tests'))
         import queue_check
-        self.assertEqual(queue_check.cui_source(self.main_root, self.pin), tree)
+        self.assertEqual(queue_check.cui_source(self.repo, self.pin), tree)
 
     def test_the_committed_pin_is_the_fork_in_the_script_format(self):
         pin = update_cui.read_pin(ROOT / 'cmake' / 'cui-pin.cmake')
@@ -148,6 +149,8 @@ class UpdateCuiTest(unittest.TestCase):
         self.assertRegex(pin['COMMIT'], r'^[0-9a-f]{40}$')
         self.assertEqual((ROOT / 'cmake' / 'cui-pin.cmake').read_text(encoding='utf-8'),
                          update_cui.pin_text(pin['REPOSITORY'], pin['COMMIT']))
+        # The vendored copy in the repo is the commit the pin names.
+        self.assertEqual((ROOT / 'third_party' / 'cui' / 'COMMIT').read_text(encoding='utf-8').strip(), pin['COMMIT'])
 
 
 if __name__ == '__main__':

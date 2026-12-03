@@ -3,48 +3,28 @@
 ## Menus and offline crash reports
 
 `dfm-crash` checks report privacy/schema bounds, numeric breadcrumbs, malformed reports,
-claim/dismiss isolation and executable RSDS hygiene. `dfm-update` also checks PDB-bearing PE fixtures.
-CTest runs 14 checks; `dfm-foldersize` retains its 25 ms responsiveness gate.
+claim/dismiss isolation and executable RSDS hygiene.
+CTest runs 13 checks; `dfm-foldersize` retains its 25 ms responsiveness gate.
 
 `tests/use/crash_smoke.py` requires DFM_EXE, DFM_USE_WORK and optionally DFM_CRASH_SHOTS.
 It uses the private desktop and preserves the clipboard. It exercises folder Open in Grid/List/Disk Tree,
 Recent/Search Open Item Location, Starred Unstar, Fresh Open Folder, Trash Restore and Empty-confirmation Escape
 (never confirms Empty Trash), sidebar Remove, path submenu and queued Ctrl+A/Ctrl+C.
 UI/worker AV captures must omit private canaries and resolve with the matching PDB through `tools/symbolize.py`
-to the exact numeric fault line. Recovery checks click the arrival “Report…” action, isolate two live window claims,
-preserve an update's offered/notified state while the crash notice/dialog is active, then deliver that update.
+to the exact numeric fault line. Recovery checks click the arrival “Report…” action and isolate two live window claims.
 Copy retry, Open File, Dismiss and quiet relaunch are covered. Twelve full-window arrival/menu/dialog captures
 cover light/dark at 1280x800 and 360x280. All profiles, reports and screenshots stay in the task sandbox.
 `persian_input_smoke.py` checks joined Persian text with runtime Windows fonts; inspect its frames and the crash
 frames for text and embedded Lucide icons after font/build changes.
 
-## Automatic updates
+## No automatic updates
 
-`dfm-update` compiles update.c with /W4 /WX. Its console cases cover strict versions and local suffixes,
-structural JSON (spoofed body, escapes, nested unknown fields, duplicates, malformed values, draft/prerelease,
-asset binding and missing/malformed digests), production/loopback URL policy, BCrypt hash and PE checks,
-atomic profile writes and two-process field merging, Windows argument quoting, successful swap/restore,
-missing staging and a locked executable, dead/live owner interrupted recovery and executable/DLL distinction.
-Each malformed PE fixture has its own correct SHA-256 so the header check is exercised independently.
-All fixtures live under DFM_TEST_WORK.
-
-The explicit `dfm-update-tests.exe --live` check makes a read-only request to GitHub's real latest-release API,
-downloads its actual executable through WinHTTP's restricted redirect path, and verifies its digest and x64 GUI headers.
-It is separate from CTest so ordinary runs do not depend on network availability or GitHub's rate limit.
-
-`tests/use/update_smoke.py` requires DFM_EXE (local build A), DFM_UPDATE_TARGET (production v0.1.14 build B),
-DFM_USE_WORK and optionally DFM_UPDATE_SHOTS. It runs through correct/hidden.py, serves a loopback fixture on
-127.0.0.1 port zero, and isolates app copies, profile, launcher and registry. `--budgets` adds the shared five-window
-CPU checks (<0.1% of one core) separately for idle, offered and ready states; slow-download message response is limited to 50 ms.
-A mid-body stall checks Cancel and shutdown under 200 ms, then Check and Retry. Other Locations, a drive root
-and a spaced path survive a real A-to-B restart. Modal Delete/Enter, skip-to-manual-check and mutex-held
-launcher/resident launches are checked. Clipboard copy/paste is wrapped in preserved_clipboard.
-Rollback covers both the test-only return-5 failure and a real startup SEH AV in the update successor,
-including identical restored bytes, a usable original window, an intact launcher and a saved crash report.
-Whole-window light/dark captures include the footer/toast and dialog at 1280x800, plus the narrow
-indicator, Main Menu, sidebar sheet and dialog at 360x280. metrics.json and cpu-*.log record measurements.
-The state snapshot has an `update` object with state, open, attention, tag, version, error, done and control rectangles.
-The test uses the same click/keyboard driver as existing use tests and adopts the successor process after restart.
+The app never contacts the network, so there is no update test: `dfm-update` and
+`tests/use/update_smoke.py` were removed with the updater. Updates come only from re-running
+`install.ps1`, which downloads the executable and `SHA256SUMS.txt` from the GitHub release and
+verifies the executable's SHA-256 before installing it; see `tests/test_install.ps1`, which
+covers the checksum check (including a bad-checksum case) with a mocked download.
+The state snapshot has no `update` object.
 
 Before every window run, use gaming.py check. Exit 3 defers the run. Build/log/fixture/TEMP/TMP paths must remain
 inside the task sandbox; never install a test executable over LOCALAPPDATA/Programs/Dio File Manager.
@@ -92,9 +72,10 @@ All use checks pass `--test-state`, so default file opens only write `.opened`
 instead of starting a real app. The action checks use
 explicit stand-ins for file opens, Open With and Terminal; their hidden desktop
 job closes the complete process tree after the run, including on failure.
-The read-only CUI tree for the commit in the candidate's `cmake/cui-pin.cmake` is required in the main checkout's
-`.agent-work/cui-src-<first 7 characters of the commit>`; `tools/update_cui.py` makes it (the only way to move CUI,
-see `docs/architecture.md`). A missing folder stops the check with its path, and the queue never downloads it.
+The vendored CUI copy in the candidate's `third_party/cui/` is the build's CUI; `tools/update_cui.py`
+refreshes it (the only way to move CUI, see `docs/architecture.md`), and the check refuses to run when
+its `COMMIT` file does not match the candidate's `cmake/cui-pin.cmake`. The queue never downloads CUI.
+Use checks need a build configured with `-DDFM_TEST_HOOKS=ON`; release builds leave the test hooks off.
 `python -m unittest discover -s tests -p test_update_cui.py` tests that script offline (local repositories, no network). Build products and use-check artifacts
 use a unique folder under the main checkout's `.agent-work/merge-queue-checks/`.
 Each helper run removes its own folder on success or failure and copies the

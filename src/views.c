@@ -164,7 +164,11 @@ static unsigned __stdcall task_proc(void *unused) {
 bool views_task_start(int kind, char *const *ids, size_t n) {
     if (T.state != 0) return false;
     T.ids = calloc(n + 1, sizeof *T.ids);
-    for (size_t i = 0; T.ids && i < n; i++) T.ids[i] = _strdup(ids[i]);
+    if (!T.ids) return false;
+    for (size_t i = 0; i < n; i++) {
+        T.ids[i] = _strdup(ids[i]);
+        if (!T.ids[i]) { for (size_t j = 0; j < i; j++) free(T.ids[j]); free(T.ids); T.ids = NULL; return false; }
+    }
     T.n = n; T.kind = kind; T.hr = S_OK;
     InterlockedExchange(&T.state, 1);
     T.th = (HANDLE)_beginthreadex(NULL, 0, task_proc, NULL, 0, NULL);

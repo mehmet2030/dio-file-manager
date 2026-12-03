@@ -531,7 +531,9 @@ void fsz_want(const char *path) {
         if (!ns) { LeaveCriticalSection(&G.cs); return; }
         G.shown = ns; G.shown_cap = nc;
     }
-    G.shown[G.shown_n++] = _wcsdup(w);
+    wchar_t *ws = _wcsdup(w);
+    if (!ws) { LeaveCriticalSection(&G.cs); return; }
+    G.shown[G.shown_n++] = ws;
     bool covered = false;   /* inside a walk that is still running */
     for (const walk *x = G.walks; x; x = x->next) if (!x->cancel && under(x->root, x->len, w, n)) { covered = true; break; }
     entry *e = find(w, n, h);

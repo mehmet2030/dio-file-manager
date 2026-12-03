@@ -3,6 +3,9 @@ param([switch]$PipeChild, [string]$NativeProbe)
 
 $ErrorActionPreference = 'Stop'
 $installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
+$exeUrl = 'https://github.com/mehmet2030/dio-file-manager/releases/latest/download/dio-file-manager.exe'
+$sumsUrl = 'https://github.com/mehmet2030/dio-file-manager/releases/latest/download/SHA256SUMS.txt'
+$script:expectedHash = $null   # SHA-256 of the bytes the mocked exe download served, for the sums file
 $work = Join-Path ([IO.Path]::GetTempPath()) ('dfm-install-test-' + [Guid]::NewGuid().ToString('N'))
 $downloadPaths = [Collections.Generic.List[string]]::new()
 $bytes = [byte[]]::new(256)
@@ -25,9 +28,23 @@ function Assert($condition, $message) {
     if (-not $condition) { throw $message }
 }
 
+function Get-Sha256Hex($path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($path)
+    try { ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLower() }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
+
 function Invoke-WebRequest {
     param([switch]$UseBasicParsing, $Uri, $OutFile)
-    Assert ($Uri -eq 'https://github.com/omid3098/dio-file-manager/releases/latest/download/dio-file-manager.exe') "Unexpected download $Uri"
+    if ($Uri -eq $sumsUrl) {
+        # The installer downloads the checksum after the executable: serve the hash of what was served.
+        $hash = if ($case -eq 'bad-checksum') { '0' * 64 } else { $script:expectedHash }
+        Assert ($hash) 'The checksum file was requested before the executable'
+        [IO.File]::WriteAllText($OutFile, "$hash  dio-file-manager.exe`n")
+        return
+    }
+    Assert ($Uri -eq $exeUrl) "Unexpected download $Uri"
     if ($PipeChild) {
         if ($env:DFM_OVERLAP_WAIT_FILE) {
             for ($w = 0; $w -lt 200 -and -not [IO.File]::Exists($env:DFM_OVERLAP_WAIT_FILE); $w++) {
@@ -35,17 +52,20 @@ function Invoke-WebRequest {
             }
         }
         [IO.File]::Copy($env:DFM_PIPE_FIXTURE, $OutFile)
+        $script:expectedHash = Get-Sha256Hex $env:DFM_PIPE_FIXTURE
         return
     }
     Assert ($OutFile.StartsWith($work + [IO.Path]::DirectorySeparatorChar)) "Unexpected destination $OutFile"
     $downloadPaths.Add($OutFile)
     if ($case -in 'invalid-download', 'interrupted-invalid') {
         [IO.File]::WriteAllText($OutFile, 'not an executable')
+        $script:expectedHash = Get-Sha256Hex $OutFile
         return
     }
     if ($case -eq 'truncated-download') { [IO.File]::WriteAllBytes($OutFile, $bytes) }
     elseif ($case -eq 'startup-error') { [IO.File]::Copy($crashFixture, $OutFile) }
     else { [IO.File]::Copy($fixture, $OutFile) }
+    $script:expectedHash = Get-Sha256Hex $OutFile
     if ($case -eq 'download-error') { throw 'injected download failure' }
 }
 
@@ -241,6 +261,9 @@ function Check-Install($case, $expected, [switch]$Existing) {
     } elseif ($case -eq 'download-error') {
         Assert ("$failure" -like '*injected download failure*') "$case returned $failure"
         Assert (-not [IO.File]::Exists($exe)) 'The partial download was installed'
+    } elseif ($case -eq 'bad-checksum') {
+        Assert ("$failure" -like '*does not match the SHA-256 checksum*') "$case returned $failure"
+        Assert (-not [IO.File]::Exists($exe)) 'The checksum-rejected download was installed'
     } elseif ($case -eq 'invalid-download') {
         Assert ("$failure" -like '*not a Windows executable*') "$case returned $failure"
         Assert (-not [IO.File]::Exists($exe)) 'The invalid download was installed'
@@ -468,6 +491,7 @@ try {
     Check-Install switch-opt-in 'open,--default-fm on'
     Check-Install env-opt-in 'open,--default-fm on'
     Check-Install download-error ''
+    Check-Install bad-checksum ''
     Check-Install invalid-download ''
     Check-Install truncated-download '' -Existing
     Check-Install move-error '' -Existing

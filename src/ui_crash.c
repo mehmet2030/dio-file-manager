@@ -25,7 +25,7 @@ void ui_crash_close(void) { open = false; }
 void ui_crash_open(void) {
     if (!available) return;
     ui_crash_note(CR_DIALOG, 1, 0);
-    ui_update_close(); A.sidebar_open = false; ui_popups_close_all(A.ui); open = true; pending = false;
+    A.sidebar_open = false; ui_popups_close_all(A.ui); open = true; pending = false;
 }
 static void dismiss(void) { crash_dismiss(&report); available = pending = open = false; }
 static bool copy_report(void) {

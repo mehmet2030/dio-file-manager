@@ -95,7 +95,7 @@ static void extract(sub *s) {
             if ((e->flags & FS_HIDDEN) && !A.show_hidden) continue;
             if (e->flags & FS_LINK) { s->rest_n++; continue; }
             if (e->flags & FS_DIR) {
-                if (nd < KEEP_DIRS) { top[KEEP_FILES + nd].name = _strdup(fs_name(l, i)); top[KEEP_FILES + nd].dir = true; top[KEEP_FILES + nd].kind = FS_KIND_FOLDER; top[KEEP_FILES + nd].hidden = (e->flags & FS_HIDDEN) != 0; nd++; }
+                if (nd < KEEP_DIRS) { char *nm = _strdup(fs_name(l, i)); if (!nm) { s->rest_n++; continue; } top[KEEP_FILES + nd].name = nm; top[KEEP_FILES + nd].dir = true; top[KEEP_FILES + nd].kind = FS_KIND_FOLDER; top[KEEP_FILES + nd].hidden = (e->flags & FS_HIDDEN) != 0; nd++; }
                 else s->rest_n++;
                 continue;
             }
@@ -105,7 +105,9 @@ static void extract(sub *s) {
                 s->rest += top[nf - 1].size; s->rest_n++; free(top[nf - 1].name); nf--; at = nf;
             }
             while (at > 0 && top[at - 1].size < e->size) { top[at] = top[at - 1]; at--; }
-            top[at] = (tnode){ _strdup(fs_name(l, i)), e->size, e->kind, false, (e->flags & FS_HIDDEN) != 0 };
+            char *nm = _strdup(fs_name(l, i));
+            if (!nm) { s->rest += e->size; s->rest_n++; continue; }
+            top[at] = (tnode){ nm, e->size, e->kind, false, (e->flags & FS_HIDDEN) != 0 };
             nf++;
         }
         s->nodes = calloc((size_t)(nf + nd) + 1, sizeof *s->nodes);

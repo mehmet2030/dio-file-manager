@@ -1,24 +1,12 @@
 # Design
 
-## Automatic updates
+## No automatic updates
 
-Updates use the existing version footer and Main Menu. Idle chrome has no banner or spinner.
-The footer keeps its 32 px height and muted 12 px version; clicking it opens the update dialog.
-An available release replaces the long local-build identity with “Update” and an accent version badge.
-A 6 px accent dot on the existing Main Menu button carries this signal when the sidebar is hidden.
-The last menu row reads Check for Updates, Update to vX.Y.Z, or Restart to Update. Check always
-fetches again, including after Skip Version. The footer and dot remain visible for a staged ready update.
-One eight-second toast offers Update for each unskipped release.
-
-The 280 px dialog puts Download Update beside Later, then Skip Version beside Release Notes.
-Opening the dialog, menu or sidebar dismisses the arrival toast so it cannot cover their controls.
-One 8 px gap column keeps the dialog within the minimum 360x280 window. Download shows its
-percentage above progress, with Cancel and Later together. Dialog input never acts on files behind it. Only verified bytes expose Restart to Update.
-Restart refuses active file work and other windows of this installation. A failed successor leaves the old window usable
-and reports Update rolled back. Downloads and restarts each require the user's click.
-Restart preserves the current place, safely quoted drive roots or spaced paths, and the System theme preference.
-Local bootstrap builds label this surface Local update preview and use a separate update-local.txt profile.
-The v0.1.14 target is a shipping build with only the GitHub feed.
+The app never checks for updates and shows no update surface: the footer is version-only
+(32 px, muted 12 px version text, not clickable), there is no update row in Main Menu,
+no accent dot, no toast and no dialog. Idle chrome has no banner or spinner.
+Updates come only from re-running `install.ps1`, which verifies the downloaded executable
+against the release's `SHA256SUMS.txt` before installing it.
 
 The 819,200-byte executable cap remains unchanged. MinSizeRel uses whole-program optimization across the app and CUI.
 Text uses runtime Windows fonts (Segoe UI and Vazirmatn, falling back to Segoe UI). CUI_DEFAULT_FONTS is OFF;
@@ -31,12 +19,11 @@ Navigation, Unstar and sidebar removal therefore cannot invalidate the menu bein
 Trash uses the item/background choice from the current right-click, and selection changes take effect immediately.
 
 After an unexpected close, the next ordinary window offers one neutral ten-second “Closed unexpectedly” toast
-with “Report…” and a session-only Crash Report row above the update row in Main Menu.
+with “Report…” and a session-only Crash Report row in Main Menu.
 The 304 px dialog explains that the report stays on this PC and contains no file names or paths.
 Copy Report copies the exact saved report and dismisses it only after a successful copy; Open File keeps it available;
 Dismiss removes it. Escape closes the dialog while leaving the menu entry available for this session.
-Menus, dialogs and the sidebar sheet dismiss the toast. Update arrival toasts wait until the crash notice/dialog closes,
-without marking the update as delivered. A second window cannot claim or remove the first window's report.
+Menus, dialogs and the sidebar sheet dismiss the toast. A second window cannot claim or remove the first window's report.
 Healthy launches show no crash controls. There is no upload, telemetry, screenshot or memory dump.
 
 Dio File Manager works and looks like GNOME Files (Nautilus 46/47, libadwaita),

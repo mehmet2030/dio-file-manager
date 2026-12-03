@@ -16,7 +16,6 @@
 #include "views.h"
 #include "recent.h"
 #include "shortcut.h"
-#include "update.h"
 
 enum { POP_NONE = 0, POP_RENAME, POP_NEWDIR };
 
@@ -286,7 +285,7 @@ bool act_drop_files(char **paths, size_t n, const char *dest, bool move) {
     return ok;
 }
 
-bool act_drop_allowed(void) { update_status u; update_get(&u); return u.state != UP_APPLYING && !act_modal_open() && !views_modal_open(); }
+bool act_drop_allowed(void) { return !act_modal_open() && !views_modal_open(); }
 
 static DWORD WINAPI remove_recent_proc(LPVOID unused) {
     crash_thread_init();
@@ -320,7 +319,12 @@ void act_trash_groups(void) {
         if (!A.sel[i]) continue;
         char **p; int n = fresh_group_files(fs_extra(A.list, app_item(i)->path_off), app_item(i)->mtime, &p);
         for (int k = 0; k < n; k++) {
-            if (total == cap) { cap = cap ? cap * 2 : 256; all = realloc(all, cap * sizeof *all); }
+            if (total == cap) {
+                cap = cap ? cap * 2 : 256;
+                char **np = realloc(all, cap * sizeof *np);
+                if (!np) { for (; k < n; k++) free(p[k]); free(p); free_paths(all, total); return; }   /* out of memory: trash nothing */
+                all = np;
+            }
             all[total++] = p[k];   /* the strings move to `all`; only the array is freed */
         }
         free(p);
@@ -340,6 +344,20 @@ static void do_trash(bool keyboard) {
 }
 
 void act_trash_selection(void) { do_trash(false); }
+
+/* Move to Trash for one named file, whatever the selection holds now. The
+ * caller verified this exact file (Ghost's Why card); the selection may have
+ * moved on since. */
+void act_trash_path(const char *dir, const char *name) {
+    if (!dir || !name || !name[0] || A.loc == LOC_TRASH || A.loc == LOC_RECENT) return;
+    size_t len = strlen(dir) + strlen(name) + 2;
+    char *full = malloc(len);
+    if (!full) return;
+    snprintf(full, len, "%s\\%s", dir, name);
+    char *paths[1] = { full };
+    start_job(OPS_TRASH, paths, 1, NULL, NULL, "Moving to Trash");
+    free(full);   /* start_job copies the paths: the job owns its own copies */
+}
 
 static void ask_delete_forever(void) {
     if (A.loc == LOC_TRASH) { views_ask_delete(true); return; }
@@ -567,13 +585,12 @@ void act_open_terminal(void) {
 /* ---- keys and menus ---- */
 
 bool act_modal_open(void) {
-    return ui_crash_is_open() || ui_update_is_open() || G.pop != POP_NONE || G.want_pop != POP_NONE || G.delete_open || G.conflict_open || views_modal_open();
+    return ui_crash_is_open() || G.pop != POP_NONE || G.want_pop != POP_NONE || G.delete_open || G.conflict_open || views_modal_open();
 }
 
 bool act_delete_prompt_open(void) { return G.delete_open || views_delete_prompt_open(); }
 
 void act_keys(int delete_mods) {
-    update_status u; update_get(&u); if (u.state == UP_APPLYING) return;
     cui_ctx *ui = A.ui;
     if (act_modal_open()) return;
     if (cui_key_pressed(ui, CUI_KEY_DELETE) || cui_key_pressed(ui, CUI_KEY_F2) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_C) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_X) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_V)) ui_crash_note(CR_KEY_ACT, 0, 0);
@@ -669,7 +686,7 @@ static void context_menu(void) {
     cui_vec2 m = cui_mouse_pos(ui), vp = cui_viewport_size(ui);
     float x0 = A.sidebar_px, y0 = 46.0f + fsearch_strip_h();   /* below the header and the pill strip */
     bool in_header = A.view == VIEW_LIST && !ui_tree_shown() && A.vis_n > 0 && m.y < y0 + 40.0f;
-    bool open_here = !act_modal_open() && !update_installing() && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT) && A.loc != LOC_OTHER && !G.delete_open && !G.conflict_open &&
+    bool open_here = !act_modal_open() && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT) && A.loc != LOC_OTHER && !G.delete_open && !G.conflict_open &&
                      !A.sidebar_open && m.x >= x0 && m.x < vp.x && m.y >= y0 && m.y < vp.y && !in_header;
     if (open_here) {
         ui_crash_note(CR_CTX_OPEN, 0, 0); G.ctx_item = A.ctx_item; G.shell_gen = A.nav_gen;
@@ -881,7 +898,6 @@ static float job_progress(const ops_state *s) {
 }
 
 /* The header summarizes all active jobs; each row owns its cancel action. */
-bool act_safe_to_restart(void) { return !ui_crash_is_open() && !G.jobs && !G.undo_thread && !G.recent_thread && !G.conflict_open && !G.delete_open && !views_modal_open() && !dnd_active() && !ui_ghost_renaming(); }
 
 bool act_jobs_active(void) { return G.jobs != NULL || G.job_mark != CUI_STATUS_IDLE; }
 
