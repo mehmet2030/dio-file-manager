@@ -279,7 +279,7 @@ void act_reselect(const char *name);
 /* ui_ctxmenu.c */
 void ui_anchor_passthrough(cui_ctx *ui);
 void ui_window_callback(cui_app *app, void (*frame)(cui_ctx *, void *), void *user);
-bool ui_window_screenshot(cui_app *app, const char *path);
+bool ui_window_screenshot(cui_app *app, const char *path, bool raw);
 cui_rect ctxmenu_row_rect(cui_ctx *ui);
 bool ctxmenu_row_hovered(cui_ctx *ui);       /* call immediately after cui_data_grid_row */
 bool ctxmenu_begin(cui_ctx *ui, const char *id, bool open_here);

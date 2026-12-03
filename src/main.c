@@ -980,7 +980,7 @@ static void test_snapshot(const char *base) {
     snprintf(request, sizeof request, "%s.request", base);
     if (GetFileAttributesA(request) != INVALID_FILE_ATTRIBUTES) {
         snprintf(output, sizeof output, "%s.png", base);
-        ui_window_screenshot(g_app, output);
+        ui_window_screenshot(g_app, output, false);
     } else {
         snprintf(request, sizeof request, "%s.state", base);
         if (GetFileAttributesA(request) == INVALID_FILE_ATTRIBUTES) return;
@@ -1111,8 +1111,9 @@ static void window_frame(cui_ctx *ui, void *user) {
             char file[FS_PATH_MAX + 32];
             snprintf(file, sizeof file, "%s\\arm", dir);   /* pictures start once the test creates this file */
             if (GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES && skipped++ % (step < 1 ? 1 : step) == 0) {
-                snprintf(file, sizeof file, "%s\\strip-%02d.png", dir, strip_n);
-                if (ui_window_screenshot(g_app, file)) {
+                bool raw = GetEnvironmentVariableA("DFM_TEST_STRIP_RAW", NULL, 0) != 0;
+                snprintf(file, sizeof file, "%s\\strip-%02d.%s", dir, strip_n, raw ? "rgba" : "png");
+                if (ui_window_screenshot(g_app, file, raw)) {
                     fprintf(A.frame_log, "P %u %d\n", A.frame_no, strip_n++);
                     fflush(A.frame_log);
                 }
@@ -1318,7 +1319,7 @@ int main(void) {
                 if (!ready) ready = frames;
                 int k = frames - ready;
                 shot_action(&o, k);
-                if (k >= (o.act ? 40 : 3)) { rc = ui_window_screenshot(g_app, o.shot) ? 0 : 2; break; }
+                if (k >= (o.act ? 40 : 3)) { rc = ui_window_screenshot(g_app, o.shot, false) ? 0 : 2; break; }
             }
         }
         if (shot && frames > 600) { rc = 3; break; }

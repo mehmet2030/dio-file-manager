@@ -536,13 +536,23 @@ void ui_scroll_by(const char *id, float dx, float dy) {
     st->tx = clampf(st->tx + dx, 0, CUI_MAX(0, st->content_w - st->view_w));
 }
 
-bool ui_window_screenshot(cui_app *app, const char *path) {
+bool ui_window_screenshot(cui_app *app, const char *path, bool raw) {
     /* Finish layout before sizing the buffer: a resize changes the draw size. */
     cui__app_render(app);
     const cui_draw_data *dd = cui_get_draw_data(app->ui);
     int w = dd->width_px, h = dd->height_px;
     unsigned char *px = malloc((size_t)w * (size_t)h * 4);
-    bool ok = px && cui_app_screenshot(app, px, w, h) && cui_write_png(path, px, w, h, w * 4);
+    bool ok = px && cui_app_screenshot(app, px, w, h);
+    if (ok && raw) {
+        /* Strip capture encodes PNGs after the animation so compression cannot delay frames. */
+        FILE *f = fopen(path, "wb");
+        int size[] = {w, h};
+        size_t bytes = (size_t)w * h * 4;
+        ok = f && fwrite(size, sizeof size, 1, f) == 1 && fwrite(px, 1, bytes, f) == bytes;
+        if (f && fclose(f)) ok = false;
+    } else if (ok) {
+        ok = cui_write_png(path, px, w, h, w * 4);
+    }
     free(px);
     return ok;
 }

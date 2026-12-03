@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import time
@@ -282,11 +283,13 @@ def capture_strips(folder, output):
     def capture(tag, group, theme, size, prepare, close=None, reduced=False, sample_ms=(40, 80), **env):
         directory = output / tag
         directory.mkdir(parents=True)
-        with app(tag, folder, theme, size, DFM_TEST_STRIP=directory,
+        raw_dir = base.WORK / f'{tag}-frames'
+        raw_dir.mkdir()
+        with app(tag, folder, theme, size, DFM_TEST_STRIP=raw_dir, DFM_TEST_STRIP_RAW='1',
                  DFM_TEST_ANIMATIONS='off' if reduced else '', **env) as a:
             with preserved_clipboard(a.hwnd) if tag == 'file-operations' else nullcontext():
                 action, ready = prepare(a)
-                (directory / 'arm').touch()
+                (raw_dir / 'arm').touch()
                 first = opening(a, action)
                 # Run each entrance at production speed. Compare reduced motion at 160 ms.
                 time.sleep(.16)
@@ -295,7 +298,7 @@ def capture_strips(folder, output):
                 settled_path = directory / 'settled.png'
                 settled.save(settled_path)
                 settled_frame = a.frame_log()[-1]
-                raw = captures(a, directory)
+                raw = captures(a, raw_dir, directory)
                 assert len(raw) >= (1 if reduced else 3), (tag, len(raw))
                 first_path, first_frame = raw[0]
                 assert first_frame == first[0], (tag, 'capture missed first presented frame')
@@ -313,7 +316,7 @@ def capture_strips(folder, output):
                 selected.append((settled_path, settled_frame[0], '160 ms' if reduced else 'Settled'))
                 if close:
                     finish = close(a, s)
-                    cleared, frame = collect(lambda: captures(a, directory)[len(raw):],
+                    cleared, frame = collect(lambda: captures(a, raw_dir, directory)[len(raw):],
                                              f'{tag}: close frame missing')[0]
                     finish(cleared)
                     selected.append((cleared, frame, 'Close + 1 frame'))
@@ -328,16 +331,29 @@ def capture_strips(folder, output):
 
                 images = [frame_info(*frame) for frame in selected]
                 used = {p for p, _, _ in selected}
-                extra = [frame_info(p, n, 'Captured') for p, n in captures(a, directory) if p not in used]
+                extra = [frame_info(p, n, 'Captured') for p, n in captures(a, raw_dir, directory) if p not in used]
                 group.append(dict(scene=tag, theme=theme, frames=images, extra_captures=extra))
                 stamp = s['build_version'].split()[-1]
                 assert stamp == '+' + commit[:7], (tag, stamp, commit)
                 print(f'{tag}: {[frame["elapsed_ms"] for frame in images]} ms', flush=True)
 
-    def captures(a, directory):
-        return [(directory / f'strip-{int(parts[2]):02d}.png', int(parts[1]))
-                for line in a.base.with_suffix('.frames').read_text().splitlines()
-                if (parts := line.split()) and parts[0] == 'P' and len(parts) == 3]
+    def captures(a, raw_dir, directory):
+        found = []
+        for line in a.base.with_suffix('.frames').read_text().splitlines():
+            parts = line.split()
+            if len(parts) != 3 or parts[0] != 'P':
+                continue
+            name = f'strip-{int(parts[2]):02d}'
+            raw, png = raw_dir / f'{name}.rgba', directory / f'{name}.png'
+            if not png.exists():
+                data = raw.read_bytes()
+                w, h = struct.unpack_from('<ii', data)
+                assert w > 0 and h > 0 and len(data) == 8 + w * h * 4, raw
+                Image.frombytes('RGBA', (w, h), data[8:]).save(png)
+                captured = raw.stat().st_mtime_ns
+                os.utime(png, ns=(captured, captured))
+            found.append((png, int(parts[1])))
+        return found
 
     def menu(a):
         s, image = a.picture()
