@@ -42,6 +42,7 @@ static WNDPROC test_window_proc;
  * would overwrite the driver's real mouse messages before the frame runs. */
 static bool test_mode;
 static unsigned test_minimizations;
+static unsigned test_icon_wakes;
 static wchar_t typed[16];       /* letters typed while no field has the keyboard; they open the search */
 static int typed_n;
 static float zoom_wheel;
@@ -77,6 +78,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (test_mode && (w == SIZE_MINIMIZED || !LOWORD(l) || !HIWORD(l))) test_minimizations++;
     }
     if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
+    if (m == WM_APP_ICON_READY && test_mode) test_icon_wakes++;
     if (m == WM_DFM_SIZES || m == WM_DFM_WATCH || m == WM_DFM_SHELLMENU || m == WM_APP_ICON_READY) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
@@ -953,7 +955,7 @@ static void test_snapshot(const char *base) {
     }
     fprintf(f, "],\"names\":[");
     for (int i = 0; i < A.vis_n && i < 300; i++) { if (i) fputc(',', f); json_text(f, app_item_name(i)); }
-    fprintf(f, "],\"details_rows\":[");
+    fprintf(f, "],\"file_icons\":%d,\"icon_wakes\":%u,\"details_rows\":[", A.show_app_icons, test_icon_wakes);
     if (A.view == VIEW_LIST) for (int i = A.first_row; i < A.last_row && i < A.vis_n; i++) {
         if (i != A.first_row) fputc(',', f);
         fprintf(f, "%.2f", ui_list_row_y(i + 1) - ui_list_row_y(i));
