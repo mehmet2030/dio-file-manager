@@ -77,6 +77,13 @@
         } finally { $pe.Dispose() }
     }
 
+    function Get-DfmHash($path) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $stream = [IO.File]::OpenRead($path)
+        try { [BitConverter]::ToString($sha.ComputeHash($stream)) }
+        finally { $stream.Dispose(); $sha.Dispose() }
+    }
+
     function Get-DfmBackups {
         Get-ChildItem -LiteralPath $dir -Filter 'dio-file-manager.exe.old*' -File -Force -ErrorAction SilentlyContinue |
             Where-Object {
@@ -93,7 +100,7 @@
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
             Assert-DfmExecutable $new
-            $newHash = (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash
+            $newHash = Get-DfmHash $new
         } catch { $downloadError = $_ }
 
         # Match the shipped C-locale hash over UTF-16 code units.
@@ -167,7 +174,7 @@
                         if (-not $locked) { throw 'Could not re-acquire the update lock for rollback.' }
                     }
                     $ownsInstalled = $installed -and (Test-Path -LiteralPath $exe -PathType Leaf) -and
-                        ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $newHash)
+                        ((Get-DfmHash $exe) -eq $newHash)
                     if ($ownsInstalled -and (-not $update -or (Test-Path -LiteralPath $old -PathType Leaf))) {
                         Move-Item -LiteralPath $exe -Destination $new
                         if ($update) { Move-Item -LiteralPath $old -Destination $exe }
