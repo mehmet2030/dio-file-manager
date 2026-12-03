@@ -216,11 +216,11 @@ def jobs_and_dialogs(folder):
         index = a.snap()['names'].index('copy.txt')
         a.cell(index)
         a.key(46, (16,))
-        cancel = midpoint(wait_state(a, lambda s: s['act'] & 8 and s['action_rects'][0][3],
-                                     'Permanent Delete dialog missing')['action_rects'][0])
+        cancel = midpoint(wait_state(a, lambda s: s['act'] & 4 and s['action_rects'][5][3],
+                                     'Permanent Delete dialog missing')['action_rects'][5])
         a.key(27)
         a.keys((16,))
-        click_first(a, lambda: a.tap(46), cancel, lambda s: not (s['act'] & 8))
+        click_first(a, lambda: a.tap(46), cancel, lambda s: not (s['act'] & 4))
         a.keys(())
         assert (folder / 'copy.txt').is_file(), 'Cancel deleted the fixture'
         a.key(ord('C'), (17,))
@@ -440,10 +440,10 @@ def capture_strips(folder, output):
     capture('file-operations', groups[3], light, wide, job, DFM_TEST_COPY_DELAY_MS=500)
 
     def delete(a):
-        return key(a, 46, lambda s: s['act'] & 8, True, (16,))
+        return key(a, 46, lambda s: s['act'] & 4, True, (16,))
 
     capture('delete', groups[3], dark, wide, delete,
-            lambda a, s: close_with(a, s['action_rects'][0], lambda s: not (s['act'] & 8)))
+            lambda a, s: close_with(a, s['action_rects'][5], lambda s: not (s['act'] & 4)))
     capture('f2-rename', groups[4], dark, wide, lambda a: key(a, 0x71, lambda s: s['act'] & 1, True))
     capture('ctrl-f-search', groups[4], dark, wide, lambda a: key(a, ord('F'), lambda s: s['search'], mods=(17,)))
     ghost_smoke.set_mode('why-safe')
@@ -485,6 +485,7 @@ def inside(args):
     base.init_idle_text_services()
     folder = base.WORK / 'fixture'
     folder.mkdir(exist_ok=True)
+    os.environ.setdefault('DFM_TEST_FRESH_ONLY', str(folder))
     (folder / 'Projects').mkdir(exist_ok=True)
     (folder / 'copy.txt').write_text('Copy and conflict fixture', encoding='utf-8')
     if args.strips:
