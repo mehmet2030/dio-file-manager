@@ -571,8 +571,8 @@ def inside():
             time.sleep(.6)
             # Show Hidden Files follows the three theme rows. The wide menu also puts Search first.
             hidden_row = 3 + (cw >= 683)
-            for n in range(hidden_row + 1):
-                step(0x28, f'Down {n + 1} on a freshly opened menu')
+            for n in range(5):  # Wrap from the bottom, including Show App Icons.
+                step(0x26, f'Up {n + 1} on a freshly opened menu')
             assert a.snap()['menu_index'] == hidden_row
             a.key(13)
             a.until(f'{cw} px: Enter did not pick Show Hidden Files', lambda: a.snap()['hidden'] != before)
@@ -794,7 +794,8 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     (WORK / 'tmp').mkdir(exist_ok=True)
     (WORK / 'appdata').mkdir(exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'), DFM_TEST_COPY_DELAY_MS='300')
+    base.set_test_temp()
+    os.environ['DFM_TEST_COPY_DELAY_MS'] = '300'
     if '--inside' in sys.argv:
         return inside()
     gaming = Path(r'C:\Users\Omid\.agents\tools\gaming.py')

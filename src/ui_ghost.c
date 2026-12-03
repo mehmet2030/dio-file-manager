@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <cui_internal.h>
 #include "ui.h"
 #include "ui_motion.h"
 #include "agent.h"
@@ -47,7 +48,8 @@ static struct {
     double t_run;
     int runs;                        /* test state */
     const char *last_result;         /* test state: "ok", "broken", "timeout", "cancelled", "failed", "none" */
-    cui_rect r_chip, r_accept, r_drop, r_cancel, r_bar, r_pick[16];
+    cui_rect r_chip, r_accept, r_drop, r_cancel, r_pick[16];
+    cui_id bar;
     int pick_n;
     int pop_open;
     bool tab_ok, f2_vis, f2_vis_next;   /* what a Tab press may take, as of the last frame */
@@ -80,7 +82,8 @@ const char *ui_ghost_for(const char *name) {
 }
 
 bool ui_ghost_bar_at(float x, float y) {   /* the bar floats over the file view: a press on it is the bar's, never a selection box */
-    return G.r_bar.w > 0 && x >= G.r_bar.x && x < G.r_bar.x + G.r_bar.w && y >= G.r_bar.y && y < G.r_bar.y + G.r_bar.h;
+    cui_rect r = G.bar ? cui_get_rect(A.ui, G.bar) : (cui_rect){0};
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 
 bool ui_ghost_hit(const char *name, cui_rect r) {   /* a paint routine tells where it drew a grey name */
@@ -501,6 +504,7 @@ static void picker(void) {
     agent_choice(&ca, &cm);
     if (ui_motion_popover_begin(ui, "agentpick", &(cui_popover_opts){ .placement = CUI_PLACE_TOP, .width = 260, .pad = 10, .gap = 8 },
                                 UI_MOTION_CTX_S, UI_MOTION_POP_DY)) {
+        bool picked = false;
         G.pop_open = 1; G.pick_n = 0;
         cui_column(ui, .width = CUI_FILL, .gap = 2) {
             cui_text(ui, "Agent and model", .font = CUI_FONT_MEDIUM, .size = 15);
@@ -517,9 +521,7 @@ static void picker(void) {
                     if (G.pick_n < 16) G.r_pick[G.pick_n++] = cui_last_rect(ui);
                     if (hit) {
                         agent_choice_set(a, m);
-                        cui_popover_close(ui, "agentpick");
-                        if (G.after_pick) { void (*fn)(void) = G.after_fn; G.after_pick = false; G.picking = false; G.after_fn = NULL; if (fn) fn(); else ui_ghost_suggest(); }
-                        else G.picking = false;
+                        picked = true;
                     }
                 }
             }
@@ -529,8 +531,15 @@ static void picker(void) {
             }
         }
         cui_popover_end(ui);
-        G.pick_frames++;
-        if (G.pick_frames <= 1) cui_request_wakeup(ui, 0.0f);
+        if (picked) {
+            cui_popover_close(ui, "agentpick");
+            void (*fn)(void) = G.after_fn;
+            bool after = G.after_pick;
+            G.after_fn = NULL;
+            G.after_pick = G.picking = false;
+            G.pop_open = G.pick_frames = 0;
+            if (after) { if (fn) fn(); else ui_ghost_suggest(); }
+        } else if (++G.pick_frames == 1) cui_request_wakeup(ui, 0.0f);
     } else G.pop_open = 0;
     if (!cui_popover_is_open(ui, "agentpick") && G.pick_frames > 1) { G.picking = false; G.after_pick = false; G.after_fn = NULL; G.pick_frames = 0; }
 }
@@ -543,6 +552,13 @@ static void trash_asked(void) {   /* the answer was about one item: if another f
     else toast_info("The item changed", "Nothing was moved. Ask again.");
 }
 
+static void finish_bar(cui_ctx *ui, int focus_start, bool keep) {
+    if (keep) {
+        G.bar = ui->nodes[cui__current(ui)].id;
+        ui_motion_inline_begin(ui, &G.card_motion, G.card_gen, UI_MOTION_CARD_S, UI_MOTION_PANEL_A0, 0, UI_MOTION_DIALOG_DY);
+    } else ui_motion_discard_only_child(ui, focus_start);
+}
+
 static void why_card(void) {   /* the answer: the verdict first, then who made it and whether it is used; the app does any Trash move, on a click */
     cui_ctx *ui = A.ui;
     static const char *word[] = { "Safe to trash", "Check first", "Keep it" };
@@ -553,7 +569,7 @@ static void why_card(void) {   /* the answer: the verdict first, then who made i
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_START, .justify = CUI_JUSTIFY_END, .pad = 16) {
         cui_column(ui, .id = "ghostbar", .width = CUI_PX(420), .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                    .elevation = CUI_ELEVATION_FLOATING, .pad = 16, .gap = 12) {
-            ui_motion_inline_begin(ui, &G.card_motion, G.card_gen, UI_MOTION_CARD_S, UI_MOTION_PANEL_A0, 0.0f, UI_MOTION_DIALOG_DY);
+            int focus_start = ui->focus_count;
             cui_column(ui, .gap = 4) {
                 cui_text(ui, word[v], .font = CUI_FONT_MEDIUM, .size = 24, .color = v == 0 ? CUI_COLOR_SUCCESS : v == 1 ? CUI_COLOR_WARNING : CUI_COLOR_DANGER);
                 cui_text(ui, nm, .color = CUI_COLOR_TEXT_MUTED, .size = 12, .nowrap = true);
@@ -571,8 +587,8 @@ static void why_card(void) {   /* the answer: the verdict first, then who made i
                 G.r_chip = cui_last_rect(ui);
                 if (G.want_pick) { G.want_pick = false; G.pick_frames = 0; cui_popover_open(ui, "agentpick"); }
             }
+            finish_bar(ui, focus_start, G.why == W_ANSWER);
         }
-        G.r_bar = cui_get_rect(ui, cui_make_id(ui, "ghostbar"));
     }
 }
 
@@ -596,7 +612,8 @@ void ui_ghost_frame(void) {
         G.click[0] = 0;
         if (nm[0]) act_rename_edit(nm, sg);
     }
-    memset(&G.r_bar, 0, sizeof G.r_bar); memset(&G.r_chip, 0, sizeof G.r_chip);
+    G.bar = 0;
+    memset(&G.r_chip, 0, sizeof G.r_chip);
     memset(&G.r_accept, 0, sizeof G.r_accept); memset(&G.r_drop, 0, sizeof G.r_drop); memset(&G.r_cancel, 0, sizeof G.r_cancel);
     G.r_why = G.r_off = G.r_done = G.r_trash = (cui_rect){ 0 };
     if (!G.picking) G.pop_open = 0;
@@ -619,7 +636,8 @@ void ui_ghost_frame(void) {
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_START, .justify = CUI_JUSTIFY_END, .pad = 16) {
         cui_row(ui, .id = "ghostbar", .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                 .elevation = CUI_ELEVATION_FLOATING, .pad_x = 12, .pad_y = 7, .gap = 8, .align = CUI_ALIGN_CENTER) {
-            ui_motion_inline_begin(ui, &G.card_motion, G.card_gen, UI_MOTION_CARD_S, UI_MOTION_PANEL_A0, 0.0f, UI_MOTION_DIALOG_DY);
+            int focus_start = ui->focus_count;
+            bool dropped = false;
             cui_icon(ui, CUI_ICON_SPARKLES, 16, cui_color_of(ui, CUI_COLOR_ACCENT));
             if (G.why == W_OFFER && !G.picking && !running && !G.n) {
                 if (cui_button(ui, "Why is this here?", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY)) ui_ghost_why();
@@ -642,12 +660,12 @@ void ui_ghost_frame(void) {
                 if (cui_button(ui, "Accept all", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY)) accept_all();
                 G.r_accept = cui_last_rect(ui);
                 cui_text(ui, "Tab", .color = CUI_COLOR_TEXT_MUTED, .size = 12);
-                if (cui_button(ui, "Drop", .size = CUI_SIZE_SM)) { clear_ghosts(); G.last_result = "dropped"; }
+                if (cui_button(ui, "Drop", .size = CUI_SIZE_SM)) { clear_ghosts(); G.last_result = "dropped"; dropped = true; }
                 G.r_drop = cui_last_rect(ui);
                 cui_text(ui, "Esc", .color = CUI_COLOR_TEXT_MUTED, .size = 12);
             }
+            finish_bar(ui, focus_start, !dropped);
         }
-        G.r_bar = cui_get_rect(ui, cui_make_id(ui, "ghostbar"));   /* the row, not its last button */
     }
 }
 
@@ -672,7 +690,8 @@ void ui_ghost_snapshot(FILE *f) {
     jt(f, G.f2_ready ? G.f2_sug : "");
     fprintf(f, "},\"batch\":%d,\"undo\":%d,\"pairs\":[", G.wstate != 0, G.undo_toast != 0);
     for (int i = 0; i < G.n; i++) { fprintf(f, "%s[", i ? "," : ""); jt(f, G.g[i].old_name); fputc(',', f); jt(f, G.g[i].new_name); fputc(']', f); }
-    cui_rect r[] = { G.r_chip, G.r_accept, G.r_drop, G.r_cancel, G.r_pick[0], G.r_pick[1], G.r_pick[2], G.r_pick[3], G.r_bar };
+    cui_rect r[] = { G.r_chip, G.r_accept, G.r_drop, G.r_cancel, G.r_pick[0], G.r_pick[1], G.r_pick[2], G.r_pick[3],
+                     G.bar ? cui_get_rect(A.ui, G.bar) : (cui_rect){0} };
     fprintf(f, "],\"rects\":[");
     for (int i = 0; i < 9; i++) fprintf(f, "%s[%.1f,%.1f,%.1f,%.1f]", i ? "," : "", r[i].x, r[i].y, r[i].w, r[i].h);
     fprintf(f, "],\"why\":{\"state\":%d,\"runs\":%d,\"verdict\":%d,\"offer\":%d,\"made\":", G.why, G.wruns, G.w_verdict, !agent_settings_loaded() || agent_why_offer());

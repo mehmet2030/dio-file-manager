@@ -1097,7 +1097,7 @@ static void window_frame(cui_ctx *ui, void *user) {
             fprintf((FILE *)A.frame_log, "I %u\n", A.frame_no);
             test_first_click = 0;
         }
-        if (overlay_motion) fprintf((FILE *)A.frame_log, "M %u\n", A.frame_no);
+        if (overlay_motion) ui_motion_frame_log(ui, A.frame_log, A.frame_no);
         fprintf((FILE *)A.frame_log, "%.4f %u %.4f %.2f %d %d %d %.2f %.2f %.3f\n", cui_time(A.ui), A.frame_no, A.zv, app_icon_size(), A.cols, app_zoom_busy() || ui_grid_gliding() || (!A.sidebar_docked && !A.sidebar_gone),
                 A.probe_idx, A.probe_x, A.probe_y, (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)hz.QuadPart);
         fflush((FILE *)A.frame_log);

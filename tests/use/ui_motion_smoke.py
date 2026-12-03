@@ -49,6 +49,10 @@ class App(base.App):
         motion = {int(p[1]) for p in lines if len(p) == 2 and p[0] == 'M'}
         return [(int(p[1]), float(p[0]), int(p[1]) in motion) for p in lines if len(p) == 10 and p[0] != 'D']
 
+    def entrances(self, frame):
+        return [tuple(map(float, p[2:])) for line in self.base.with_suffix('.frames').read_text().splitlines()
+                if (p := line.split())[:2] == ['E', str(frame)]]
+
     def press(self, point, right=False):
         p = self.point(*point)
         self.msg(0x204 if right else 0x201, 2 if right else 1, p)
@@ -90,16 +94,16 @@ def wait_state(a, predicate, message, timeout=4):
     return collect(check, message, timeout)
 
 
-def opening(a, action):
+def opening(a, action, timeout=4):
     mark = a.frame_log()[-1][0]
     action()
     return collect(lambda: next((row for row in a.frame_log() if row[0] > mark and row[2]), None),
-                   f'{a.name}: entrance was not recorded')
+                   f'{a.name}: motion frame was not recorded', timeout)
 
 
-def click_first(a, trigger, point, verify):
+def click_first(a, trigger, point, verify, timeout=4):
     a.msg(0x801B, 0, a.point(*point))  # WM_DFM_TEST_FIRST_CLICK
-    first = opening(a, trigger)
+    first = opening(a, trigger, timeout)
     assert f'I {first[0]}' in a.base.with_suffix('.frames').read_text().splitlines(), (
         f'{a.name}: click missed first presented layout')
     acted = wait_state(a, verify, f'{a.name}: click at settled point {point} did not act')
@@ -264,6 +268,204 @@ def jobs_and_dialogs(folder):
         click_first(a, paste, skip, lambda s: not (s['act'] & 8) and not s['jobs'])
         a.keys(())
         collect(lambda: not a.snap()['jobs'], 'Repeated conflict did not resolve during entry')
+
+
+def close_edges(folder):
+    def replay(a, prepare, shown, duration):
+        first = opening(a, prepare())
+        wait_state(a, shown, 'Overlay did not open')
+        (panel,) = [e for e in a.entrances(first[0]) if e[0] == duration]
+        x, y, w, _ = panel[5:]
+        # CUI places Close in the panel's 24 pt padding and then shifts it (+6, -4).
+        edge = x + w - 19, y + 21
+        a.key(27)
+        wait_state(a, lambda s: not shown(s), 'Esc did not close the overlay')
+        first, _ = click_first(a, prepare(), edge, lambda s: not shown(s))
+        assert any(e[0] == duration for e in a.entrances(first[0])), 'Click was armed before the modal entrance'
+        print(f'R1-1 {a.name}: Close accepted right and top edge on frame 1 at {edge}', flush=True)
+
+    with app('sheet-close', folder, size='390x700') as a:
+        sidebar = min(r for r in a.snap()['chrome']['nodrag'] if r[1] < 46)
+        replay(a, lambda: lambda: a.press(midpoint(sidebar)), lambda s: s['overlay'], 150)
+
+    def menu_action(a, up):
+        a.click(*midpoint(a.snap()['menu_button']))
+        wait_state(a, lambda s: s['popups'], 'Main Menu did not open')
+        for _ in range(up):
+            a.key(38)
+        return lambda: a.tap(13)
+
+    with app('update-close', folder, size='520x700') as a:
+        replay(a, lambda: menu_action(a, 1), lambda s: s['update']['open'], 135)
+
+    crash = subprocess.run([str(base.EXE), '--path', str(folder), '--test-state', str(base.WORK / 'crash-fixture')],
+                           env=dict(os.environ, APPDATA=str(base.WORK / 'appdata'), DFM_TEST_CRASH='startup'),
+                           creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
+    assert crash.returncode != 0, 'Crash fixture did not produce a report'
+    with app('crash-close', folder, size='520x700') as a:
+        assert a.snap()['crash']['available'], 'Crash fixture report was not loaded'
+        replay(a, lambda: menu_action(a, 2), lambda s: s['crash']['open'], 135)
+
+
+def strip_image(a, directory, frame):
+    from PIL import Image
+
+    def capture():
+        return next((int(p[2]) for line in a.base.with_suffix('.frames').read_text().splitlines()
+                     if (p := line.split())[:2] == ['P', str(frame)]), None)
+
+    number = collect(lambda: (n + 1) if (n := capture()) is not None else None,
+                     f'{a.name}: no pixels captured on frame {frame}') - 1
+    data = (directory / f'strip-{number:02d}.rgba').read_bytes()
+    w, h = struct.unpack_from('<ii', data)
+    image = Image.frombytes('RGBA', (w, h), data[8:]).convert('RGB')
+    image.save(directory / f'frame-{frame}.png')
+    return image
+
+
+def ghost_replays(folder):
+    import ghost_smoke
+    from PIL import ImageChops
+
+    sparse = folder / 'sparse'
+    sparse.mkdir(exist_ok=True)
+    (sparse / 'cache-x').mkdir(exist_ok=True)
+    name = 'IMG_4821.jpg'
+    (sparse / name).write_bytes(b'ghost test')
+    ghost_smoke.choose()
+    ghost_smoke.set_mode('why-safe')
+    captures = base.WORK / 'ghost-dismissals'
+    captures.mkdir(exist_ok=True)
+    arm = captures / 'arm'
+
+    with app('ghost-replays', sparse, DFM_TEST_AGENT=f'python -I "{ghost_smoke.STUB}"',
+             DFM_TEST_NO_AGENTS='1', DFM_STUB_MODE=ghost_smoke.MODE, DFM_STUB_PID=ghost_smoke.PID,
+             DFM_TEST_STRIP=captures, DFM_TEST_STRIP_RAW='1') as a:
+        def select(item):
+            a.cell(a.snap()['names'].index(item))
+
+        def why(s):
+            return s['ghost']['why']
+
+        def dismiss(s, rect, backdrop):
+            x, y, _, _ = s['ghost']['rects'][8]
+            scale = s['chrome']['scale']
+            crop = tuple(round(v * scale) for v in (x + 20, y + 10, x + 28, y + 16))
+            _, shown = a.picture()
+            original = backdrop.crop(crop)
+            assert ImageChops.difference(original, shown.crop(crop)).getbbox(), 'Probe misses the visible card'
+            point = midpoint(rect)
+            arm.touch()
+            try:
+                first, _ = click_first(a, lambda: a.press(point), point, lambda s: not s['selection'])
+                cleared = strip_image(a, captures, first[0]).crop(crop)
+            finally:
+                arm.unlink(missing_ok=True)
+            assert not ImageChops.difference(original, cleared).getbbox(), 'Card pixels remain on the dismissal frame'
+
+        select(name)
+        a.key(0x71)  # Explicit Rename loads the saved choice before passive offers.
+        a.key(27)
+        select('cache-x')
+        s = wait_state(a, lambda s: why(s)['state'] == 1 and why(s)['rects'][0][3],
+                       'Why offer did not appear', timeout=8)
+        point = midpoint(why(s)['rects'][0])
+        assert s['count'] <= s['cols'] and point[1] > s['row'][1] + s['row'][3], (
+            'Why offer must overlap empty grid space', s['row'], point)
+        a.click(s['vw'] - 65, s['vh'] / 2)
+        assert not a.snap()['selection']
+        _, backdrop = a.picture()
+        item = a.cell_xy(s['names'].index('cache-x'))
+        _, answer = click_first(a, lambda: a.press(item), point, lambda s: why(s)['state'] == 3, timeout=8)
+        assert answer['selection'] == ['cache-x'] and why(answer)['runs'] == 1
+        print('R1-2 first-frame Why offer kept cache-x selected and received one answer', flush=True)
+
+        s = wait_state(a, lambda s: why(s)['rects'][2][3], 'Why Done button did not lay out')
+        time.sleep(.15)
+        dismiss(s, why(s)['rects'][2], backdrop)
+
+        def suggest():
+            select(name)
+            a.key(ord('R'), (17, 16))
+            return wait_state(a, lambda s: s['ghost']['pairs'] and s['ghost']['rects'][2][3],
+                              'Ghost suggestions did not appear')
+
+        _, backdrop = a.picture()
+        s = suggest()
+        time.sleep(.15)
+        dismiss(s, s['ghost']['rects'][2], backdrop)
+        assert a.snap()['ghost']['result'] == 'dropped'
+        print('R1-5 Why Done and Ghost Drop removed pixels and hits on the dismissal frame', flush=True)
+
+        s = suggest()
+        a.click(*midpoint(s['ghost']['rects'][0]))
+        pick = wait_state(a, lambda s: s['popups'] == 1 and s['ghost']['rects'][4][3],
+                          'Ghost agent picker did not open')
+        a.press(midpoint(pick['ghost']['rects'][4]))
+        s = a.snap()
+        assert not s['popups'] and not s['ghost']['picking'], 'Model choice left the real popup open'
+        modified_key(a, ord('F'), (17,))
+        wait_state(a, lambda s: s['search'], 'Ctrl+F did not open Search after picking a model')
+        a.keys(())
+        print('R1-3 choosing a model closed the picker and Ctrl+F opened Search', flush=True)
+
+
+def job_ring_toggle(folder):
+    files = folder / 'ring-fixture'
+    target = files / 'target'
+    target.mkdir(parents=True, exist_ok=True)
+    with (files / 'slow-copy.bin').open('wb') as f:
+        f.truncate(32 * 1024 * 1024)
+    with app('ring-toggle', files, DFM_TEST_COPY_DELAY_MS=400) as a, preserved_clipboard(a.hwnd):
+        a.cell(a.snap()['names'].index('slow-copy.bin'))
+        a.key(ord('C'), (17,))
+        a.path(target)
+        a.key(ord('V'), (17,))
+        s = wait_state(a, lambda s: s['jobs'] and s['job_button'][3], 'File Operations ring did not appear')
+        point = midpoint(s['job_button'])
+        opening(a, lambda: a.press(point))
+        s = a.snap()
+        assert s['job_pop'] and s['popups'] == 1 and s['jobs'], 'First ring click did not open its popup'
+        opening(a, lambda: a.press(point))
+        s = a.snap()
+        assert not s['job_pop'] and not s['popups'] and s['jobs'], 'Second ring click left a popup open'
+        wait_state(a, lambda s: not s['jobs'], 'Slow copy did not finish', timeout=20)
+        print('R1-4 second ring click closed the real popup while the copy kept running', flush=True)
+
+
+def breadcrumb_overflow(folder):
+    from PIL import ImageChops
+
+    deep = folder / 'breadcrumb first long ancestor' / 'breadcrumb second long ancestor' / 'breadcrumb long current folder'
+    deep.mkdir(parents=True, exist_ok=True)
+    captures = base.WORK / 'breadcrumb-frames'
+    captures.mkdir(exist_ok=True)
+    arm = captures / 'arm'
+    with app('breadcrumb-overflow', deep, size='520x700', DFM_TEST_STRIP=captures, DFM_TEST_STRIP_RAW='1') as a:
+        s, backdrop = a.picture()
+        x, y, w, h = max((r for r in s['chrome']['nodrag'] if r[1] < 46), key=lambda r: r[2])
+        assert w > 30, 'Breadcrumb overflow fixture has no room for its button'
+        trigger = x + 18, y + h / 2
+        first = opening(a, lambda: a.press(trigger))
+        (entry,) = a.entrances(first[0])
+        assert entry[:5] == (115, 1, .72, 0, -4), entry
+        assert a.snap()['popups'] == 1
+        quiet(a)
+        _, shown = a.picture()
+        scale = s['chrome']['scale']
+        x, y, w, h = entry[5:]
+        crop = tuple(round(v * scale) for v in (x + 8, y + 8, x + w - 8, y + h - 8))
+        assert ImageChops.difference(backdrop.crop(crop), shown.crop(crop)).getbbox(), 'Probe misses the overflow menu'
+        arm.touch()
+        try:
+            closed = opening(a, lambda: a.tap(27))
+            cleared = strip_image(a, captures, closed[0]).crop(crop)
+        finally:
+            arm.unlink(missing_ok=True)
+        assert not a.entrances(closed[0]) and not a.snap()['popups']
+        assert not ImageChops.difference(backdrop.crop(crop), cleared).getbbox(), 'Esc left overflow pixels on the close frame'
+        quiet(a)
+        print('R1-6 breadcrumb overflow: 115 ms, scale 1, alpha 0.72, Y -4 pt, 0-frame Esc close', flush=True)
 
 
 def capture_strips(folder, output):
@@ -525,6 +727,11 @@ def inside(args):
             (folder / f'Folder {n + 1:02}').mkdir(exist_ok=True)
         capture_strips(folder, args.strips)
         return 0
+    if not args.slice_a:
+        close_edges(folder)
+        ghost_replays(folder)
+        job_ring_toggle(folder)
+        breadcrumb_overflow(folder)
     context_and_view(folder)
     main_menu(folder)
     with app('sibling-cascade', folder, DFM_TEST_SHELL_MENU='sibling-return') as a:
@@ -554,7 +761,7 @@ def main():
         process = popen([sys.executable, '-B', str(Path(__file__).resolve()), '--inside', *sys.argv[1:]],
                         base.ROOT, dict(os.environ), b'', out, err)
         try:
-            return process.wait(timeout=180)
+            return process.wait(timeout=240)
         finally:
             process.close()
 

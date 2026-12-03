@@ -67,32 +67,27 @@ static float pause_stock(cui_ctx *ui) {
     return previous;
 }
 
-static bool popup_built(cui_ctx *ui, bool built, double duration, float dx, float dy, float a0) {
-    if (built) {
-        int i = cui__current(ui);
-        cui_id id = ui->nodes[i].id;
-        cui_popup *p = cui__popup_get(ui, id, false);
-        ui_motion *clock = cui_state(ui, id ^ 0x4D4F544Eu, sizeof *clock);
-        entrance *e = &entrances[count++];
-        e->root = e->panel = i;
-        e->layer = id;
-        e->popup = p;
-        e->clock = clock;
-        e->modal_frame = NULL;
-        e->dx = dx;
-        e->dy = dy;
-        e->a0 = a0;
-        e->duration = duration;
-        e->marked = false;
-    }
-    return built;
+static void popup_built(cui_ctx *ui, int i, double duration, float dx, float dy, float a0) {
+    cui_id id = ui->nodes[i].id;
+    entrance *e = &entrances[count++];
+    e->root = e->panel = i;
+    e->layer = id;
+    e->popup = cui__popup_get(ui, id, false);
+    e->clock = cui_state(ui, id ^ 0x4D4F544Eu, sizeof *e->clock);
+    e->modal_frame = NULL;
+    e->dx = dx;
+    e->dy = dy;
+    e->a0 = a0;
+    e->duration = duration;
+    e->marked = false;
 }
 
 bool ui_motion_menu_begin(cui_ctx *ui, const char *label, const cui_menu_opts *opts) {
     float motion = pause_stock(ui);
     bool built = cui_menu_begin(ui, label, opts);
     ui->theme.motion = motion;
-    return popup_built(ui, built, UI_MOTION_MENU_S, 0, UI_MOTION_PANEL_DY, UI_MOTION_PANEL_A0);
+    if (built) popup_built(ui, cui__current(ui), UI_MOTION_MENU_S, 0, UI_MOTION_PANEL_DY, UI_MOTION_PANEL_A0);
+    return built;
 }
 
 bool ui_motion_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *opts,
@@ -100,7 +95,8 @@ bool ui_motion_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts
     float motion = pause_stock(ui);
     bool built = cui_popover_begin(ui, id, opts);
     ui->theme.motion = motion;
-    return popup_built(ui, built, duration, 0, dy, UI_MOTION_PANEL_A0);
+    if (built) popup_built(ui, cui__current(ui), duration, 0, dy, UI_MOTION_PANEL_A0);
+    return built;
 }
 
 bool ui_motion_popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement,
@@ -109,7 +105,27 @@ bool ui_motion_popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement,
     float motion = pause_stock(ui);
     bool built = cui__popup_begin(ui, id, anchor, placement, width, pad, gap, menu);
     ui->theme.motion = motion;
-    return popup_built(ui, built, duration, dx, dy, a0);
+    if (built) popup_built(ui, cui__current(ui), duration, dx, dy, a0);
+    return built;
+}
+
+cui_path_bar_result ui_motion_path_bar(cui_ctx *ui, const char *id, const char *const *segments, int n,
+                                       const cui_path_bar_opts *opts) {
+    /* The pinned CUI path bar owns the overflow popup and its keyboard navigation. */
+    cui_id popup = cui_make_id(ui, id) ^ 0x3011Eu;
+    cui_popup *p = cui__popup_get(ui, popup, false);
+    float motion = ui->theme.motion;
+    if ((p && p->open) || ui->mreleased[CUI_MOUSE_LEFT] ||
+        cui_key_pressed(ui, CUI_KEY_ENTER) || cui_key_pressed(ui, CUI_KEY_SPACE))
+        ui->theme.motion = 0;
+    int before = ui->float_count;
+    cui_path_bar_result result = cui_path_bar_ex(ui, id, segments, n, opts);
+    ui->theme.motion = motion;
+    if (ui->float_count > before) {
+        int i = ui->float_roots[ui->float_count - 1];
+        if (ui->nodes[i].id == popup) popup_built(ui, i, UI_MOTION_CTX_S, 0, UI_MOTION_POP_DY, UI_MOTION_PANEL_A0);
+    }
+    return result;
 }
 
 typedef struct { ui_motion clock; uint64_t frame; } modal_clock;
@@ -228,6 +244,20 @@ ui_motion_sample ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t open
     return s;
 }
 
+void ui_motion_discard_only_child(cui_ctx *ui, int focus_start) {
+    cui_node *child = &ui->nodes[cui__current(ui)];
+    cui_node *parent = &ui->nodes[child->parent];
+    parent->first = parent->last = -1;
+    parent->child_count = 0;
+    for (int i = focus_start; i < ui->focus_count; i++) {
+        cui_id id = ui->focus_order[i];
+        if (ui->focus == id) { ui->focus = 0; ui->edit = NULL; }
+        if (ui->active == id) ui->active = 0;
+    }
+    ui->focus_count = focus_start;
+    strip = true;
+}
+
 /* The actual flip/clamp is known after layout and before the floats paint. */
 static void orient_popups(cui_ctx *ui, cui_node *root, void *data) {
     (void)root; (void)data;
@@ -328,25 +358,30 @@ bool ui_motion_finish_frame(cui_ctx *ui) {
     return strip;
 }
 
-static void settled_hits(cui_ctx *ui, int i, cui_rect clip, float dx, float dy) {
+static void settled_hits(cui_ctx *ui, int i, cui_rect clip) {
     cui_node *n = &ui->nodes[i];
     cui_rect r = n->rect;
-    r.x += dx; r.y += dy;
-    cui_rect visible = cui__rect_intersect(r, clip);
+    cui_rect visible = cui__rect_intersect(cui__xform_rect(ui, r), clip);
     if (!(n->flags & CUI_NF_FLOATING) && (visible.w <= 0 || visible.h <= 0) && r.w && r.h) return;
+    bool transformed = n->tx || n->ty || n->scale != 1;
+    if (transformed) {
+        cui__push_xform(ui, n->scale, r.x + r.w * .5f, r.y + r.h * .5f, 1, n->tx, n->ty);
+        visible = cui__rect_intersect(cui__xform_rect(ui, r), clip);
+    }
     if (n->flags & HIT)
-        cui__paint_add_hit(ui, n->id, n->flags & CUI_NF_BLOCKER ? n->rect : visible, n->flags);
+        cui__paint_add_hit(ui, n->id, n->flags & CUI_NF_BLOCKER ? r : visible, n->flags);
     cui_rect inner = n->flags & CLIP ? visible : clip;
     for (int pass = 0; pass < 4; pass++) {
         bool absolute = pass == 0 || pass == 3;
         unsigned late = absolute ? CUI_NF_OVERLAY : CUI_NF_ON_TOP;
         for (int c = absolute ? n->abs_first : n->first; c >= 0; c = ui->nodes[c].next)
-            if (!!(ui->nodes[c].flags & late) == (pass >= 2)) settled_hits(ui, c, inner, dx, dy);
+            if (!!(ui->nodes[c].flags & late) == (pass >= 2)) settled_hits(ui, c, inner);
     }
     if ((n->flags & SCROLL) && n->content_h > r.h + .5f) {
         cui_rect bar = {r.x + r.w - 12, r.y, 12, r.h};
-        cui__paint_add_hit(ui, n->id ^ 0x5C5C5C5Cu, cui__rect_intersect(bar, clip), CUI_NF_INTERACTIVE);
+        cui__paint_add_hit(ui, n->id ^ 0x5C5C5C5Cu, cui__rect_intersect(cui__xform_rect(ui, bar), clip), CUI_NF_INTERACTIVE);
     }
+    if (transformed) cui__pop_xform(ui);
 }
 
 void ui_motion_post_frame(cui_ctx *ui) {
@@ -370,12 +405,30 @@ void ui_motion_post_frame(cui_ctx *ui) {
         }
         ui->current_layer = e->layer;
         ui->hit_count = e->first;
-        settled_hits(ui, e->panel, clip, e->base_x, e->base_y);
+        cui_node *panel = &ui->nodes[e->panel];
+        float tx = panel->tx, ty = panel->ty;
+        panel->tx = e->base_x;
+        panel->ty = e->base_y;
+        settled_hits(ui, e->panel, clip);
+        panel->tx = tx;
+        panel->ty = ty;
         CUI__GROW(ui, ui->hits, ui->hit_count, ui->hit_cap, tail);
         memcpy(ui->hits + ui->hit_count, saved, bytes);
         for (int i = 0; i < tail; i++) ui->hits[ui->hit_count + i].order = ui->hit_count + i + 1;
         ui->hit_count += tail;
         ui->current_layer = 0;
         e->marked = false;
+    }
+}
+
+void ui_motion_frame_log(cui_ctx *ui, FILE *log, unsigned frame) {
+    fprintf(log, "M %u\n", frame);
+    for (int i = 0; i < count; i++) {
+        entrance *e = &entrances[i];
+        if (e->root < 0 || ui->nodes[e->root].z == INT_MIN) continue;
+        cui_node *n = &ui->nodes[e->panel];
+        cui_rect r = n->rect;
+        fprintf(log, "E %u %.0f %.3f %.3f %.2f %.2f %.2f %.2f %.2f %.2f\n", frame, e->duration * 1000,
+                n->scale, n->opacity, n->tx, n->ty, r.x, r.y, r.w, r.h);
     }
 }

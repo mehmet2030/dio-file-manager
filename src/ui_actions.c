@@ -921,8 +921,7 @@ void act_job_button(void) {
         clicked |= ring.clicked;
         cui_tooltip(ui, "File Operations");
     }
-    if (clicked) G.job_pop_open = !G.job_pop_open;
-    if (G.job_pop_open) cui_popover_open(ui, "jobpop");
+    if (clicked) cui_popover_toggle(ui, "jobpop");
     if (ui_motion_popover_begin(ui, "jobpop", &(cui_popover_opts){ .placement = CUI_PLACE_BOTTOM_END, .width = 340, .pad = 16 },
                                 UI_MOTION_MENU_S, UI_MOTION_PANEL_DY)) {
         cui_column(ui, .width = CUI_FILL, .height = count > 4 ? CUI_PX(400) : CUI_FIT, .gap = 16, .scroll_y = true) {
@@ -944,10 +943,10 @@ void act_job_button(void) {
         }
         cui_popover_end(ui);
     }
-    if (!cui_popover_is_open(ui, "jobpop")) G.job_pop_open = false;
+    G.job_pop_open = cui_popover_is_open(ui, "jobpop");
 }
 
-/* A side-button press closes every popup, the operations popover too: its flag reopens it every frame, so the flag goes with it. */
+/* Also clear the ring's selected state on a side-button press. */
 void act_dismiss_popups(void) {
     G.job_pop_open = false;
     cui_popover_close(A.ui, "jobpop");

@@ -8,6 +8,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <cui/cui.h>
 
 /* Per-surface motion timing constants (seconds, strictly < 0.300 s) */
@@ -65,6 +66,8 @@ bool ui_motion_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts
 bool ui_motion_popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement,
                            float width, float pad, float gap, bool menu,
                            double duration, float dx, float dy, float a0);
+cui_path_bar_result ui_motion_path_bar(cui_ctx *ui, const char *id, const char *const *segments, int n,
+                                       const cui_path_bar_opts *opts);
 bool ui_motion_dialog_begin(cui_ctx *ui, const char *title, bool *open,
                             const cui_dialog_opts *opts);
 void ui_motion_dialog_end(cui_ctx *ui, bool open);
@@ -78,6 +81,8 @@ void ui_motion_sheet_end(cui_ctx *ui, bool open);
  * the node's hit layer if needed. */
 ui_motion_sample ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t opening,
                                         double duration, float a0, float dx, float dy);
+/* Discard a completed inline subtree that is the only child of its wrapper. */
+void ui_motion_discard_only_child(cui_ctx *ui, int focus_start);
 
 /* Frame lifecycle hooks called by main.c:
  * - ui_motion_finish_frame: call after app UI build, BEFORE cui_end_frame.
@@ -86,12 +91,13 @@ ui_motion_sample ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t open
  *   requests redraw ONLY if any surviving entrance is active, and returns true when
  *   a strip-worthy active or final-settling frame occurred.
  * - ui_motion_post_frame: call immediately AFTER cui_end_frame.
- *   For each translated entering subtree, rebuilds its hits in ui->prev_hits in
- *   normal CUI hit order directly from settled layout rects (n->r) and settled
+ *   For each translated entering subtree, rebuilds the hits for the next input pass in
+ *   normal CUI hit order directly from settled layout rects and settled
  *   ancestor clips (even when translated paint shortened/culled an edge row),
  *   preserving every blocker hit's original settled rect untouched.
  */
 bool ui_motion_finish_frame(cui_ctx *ui);
 void ui_motion_post_frame(cui_ctx *ui);
+void ui_motion_frame_log(cui_ctx *ui, FILE *log, unsigned frame);
 
 #endif /* DFM_UI_MOTION_H */

@@ -13,7 +13,7 @@ sys.stdout.reconfigure(encoding='utf-8',errors='backslashreplace')
 sys.stderr.reconfigure(encoding='utf-8',errors='backslashreplace')
 
 os.environ.setdefault('DFM_USE_WORK', str(Path(__file__).resolve().parents[2]/'.agent-work/shellmenu'))
-from input_smoke import App, ROOT, WORK, U, K
+from input_smoke import App, ROOT, WORK, U, K, set_test_temp
 from actions_smoke import Probe, windows, desktop, close_native, native_window
 
 SHOTS = Path(os.environ.get('DFM_SHELL_SHOTS', WORK/'shots'))
@@ -455,7 +455,7 @@ def inside():
 def main():
     for name in ('tmp','sandbox/a-folder','sandbox/b-folder','appdata'):(WORK/name).mkdir(parents=True,exist_ok=True)
     for name in ('a-folder','b-folder'):(WORK/'sandbox'/name/'inside.txt').write_text('archive evidence',encoding='utf-8')
-    os.environ.update(TEMP=str(WORK/'tmp'),TMP=str(WORK/'tmp'))
+    set_test_temp()
     if '--inside' in sys.argv:return inside()
     subprocess.run([sys.executable,r'C:\Users\Omid\.agents\tools\gaming.py','check'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
     sys.path.insert(0,r'C:\Users\Omid\.agents\source\correct')
