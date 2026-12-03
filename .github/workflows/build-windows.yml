@@ -1,0 +1,29 @@
+name: Build Windows
+
+on:
+  push:
+    paths:
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release -j 4
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: dio-file-manager-windows
+          path: build/Release/dio-file-manager.exe
+          if-no-files-found: error
