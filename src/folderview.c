@@ -499,9 +499,10 @@ static void read_view_file(fv_state *st, int *sb, bool *icons) {
             st->sort_desc = sd != 0;
         }
     }
-    if (fgets(line, sizeof line, f))
-        *icons = strcmp(line, "file-icons 0\n") && strcmp(line, "file-icons 0\r\n") &&
-                 (strcmp(line, "file-icons 0") || !feof(f));
+    size_t n = fread(line, 1, 14, f);
+    if (n >= 12 && !memcmp(line, "file-icons 0", 12))
+        *icons = !((n == 12 && feof(f)) || (n >= 13 && line[12] == '\n') ||
+                   (n == 14 && line[12] == '\r' && line[13] == '\n'));
     fclose(f);
 }
 
@@ -825,11 +826,10 @@ bool fv_file_icons_enabled(void) {
 
 void fv_set_file_icons(bool enabled) {
     lock_enter();
-    if (enabled != g_file_icons) {
-        g_file_icons = enabled;
-        g_writer.dirty_view |= DIRTY_ICONS;
-        wake_writer_locked();
-    }
+    /* A peer window may have saved a different value since this process loaded. */
+    g_file_icons = enabled;
+    g_writer.dirty_view |= DIRTY_ICONS;
+    wake_writer_locked();
     lock_leave();
 }
 

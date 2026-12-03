@@ -14,6 +14,7 @@
 #pragma comment(lib, "comctl32.lib")
 
 #define ENTRY_CAP 256
+#define ICON_ENTRY_CAP 1024
 #define PATH_BYTES_LIMIT 131069
 #define ICON_INDEX_MASK 0x00FFFFFFu
 enum { EMPTY, QUEUED, RUNNING, NONE, READY };
@@ -39,7 +40,8 @@ struct thumbs_cache {
     unsigned queued, generation;
     uint64_t clock, frame;
     size_t bytes;
-    thumb_entry entries[ENTRY_CAP];
+    int entry_cap;
+    thumb_entry *entries;
 };
 
 static void discard(thumbs_cache *c, thumb_entry *e) {
@@ -53,7 +55,7 @@ static void discard(thumbs_cache *c, thumb_entry *e) {
 static thumb_entry *find(thumbs_cache *c, const char *path, int size, uint64_t mtime,
                          thumbs_icon_source source, thumbs_icon_tier tier, const wchar_t *ext) {
     int i;
-    for (i = 0; i < ENTRY_CAP; ++i) {
+    for (i = 0; i < c->entry_cap; ++i) {
         thumb_entry *e = &c->entries[i];
         if (e->state && e->size == size && e->mtime == mtime && e->generation == c->generation &&
             e->source == source && e->tier == tier && !strcmp(e->path, path) &&
@@ -66,7 +68,7 @@ static thumb_entry *find(thumbs_cache *c, const char *path, int size, uint64_t m
 static thumb_entry *oldest(thumbs_cache *c, int queued_only) {
     thumb_entry *best = NULL;
     int i;
-    for (i = 0; i < ENTRY_CAP; ++i) {
+    for (i = 0; i < c->entry_cap; ++i) {
         thumb_entry *e = &c->entries[i];
         if (!e->state || e->state == RUNNING || (queued_only && e->state != QUEUED)) continue;
         if (!best || e->used < best->used) best = e;
@@ -158,9 +160,17 @@ static void icon_pixels(HICON icon, thumbs_icon_image *image) {
     for (size_t i = 0; i < bytes; i += 4) {
         const unsigned char *black = bits[0] + i, *white = bits[1] + i;
         int diff = 0;
+        bool invert = false;
         for (int ch = 0; ch < 3; ++ch) {
-            int d = abs(white[ch] - black[ch]);
+            int d = white[ch] - black[ch];
+            if (d < 0) invert = true;
             if (d > diff) diff = d;
+        }
+        if (invert) {
+            /* Straight RGBA cannot invert its destination. Keep the XOR shape visible. */
+            rgba[i] = rgba[i + 1] = rgba[i + 2] = 128;
+            rgba[i + 3] = 255;
+            continue;
         }
         int a = 255 - diff;
         for (int ch = 0; ch < 3; ++ch) {
@@ -176,18 +186,23 @@ done:
     for (int i = 0; i < 2; ++i) if (dib[i]) DeleteObject(dib[i]);
 }
 
-static bool corner_icon(const thumbs_icon_image *im) {
-    if (im->width < 128 || im->height < 128) return false;
-    bool visible = false;
+static bool corner_icon(const thumbs_icon_image *im, thumbs_icon_tier tier) {
+    static const int min_edge[] = { 0, 28, 40, 128 };
+    static const int min_limit[] = { 0, 6, 8, 64 };
+    static const int max_limit[] = { 0, 20, 36, 64 };
+    if (!im->rgba || tier == THUMBS_ICON_SMALL ||
+        im->width < min_edge[tier] || im->height < min_edge[tier]) return false;
+    bool near_top = false, near_left = false;
     const unsigned char *alpha = im->rgba + 3;
     for (int y = 0; y < im->height; ++y) {
         for (int x = 0; x < im->width; ++x, alpha += 4) {
             if (*alpha <= 8) continue;
-            if (x >= 64 || y >= 64) return false;
-            visible = true;
+            if (x >= max_limit[tier] || y >= max_limit[tier]) return false;
+            if (y < min_limit[tier]) near_top = true;
+            if (x < min_limit[tier]) near_left = true;
         }
     }
-    return visible;
+    return near_top && near_left;
 }
 
 static void list_icon(int shil, int index, UINT overlay, thumbs_icon_image *image) {
@@ -202,8 +217,57 @@ static void list_icon(int shil, int index, UINT overlay, thumbs_icon_image *imag
     }
 }
 
+static int icon_entry_edge(const BYTE *entry) {
+    if (!entry[0] || !entry[1]) return 256;
+    return entry[0] > entry[1] ? entry[0] : entry[1];
+}
+
+static BOOL CALLBACK pe_icon_edge(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR ctx) {
+    HRSRC res = FindResourceW(module, name, type);
+    DWORD size = res ? SizeofResource(module, res) : 0;
+    HGLOBAL data = size >= 6 ? LoadResource(module, res) : NULL;
+    const BYTE *dir = data ? LockResource(data) : NULL;
+    if (dir && dir[2] == 1 && !dir[3]) {
+        unsigned count = dir[4] | (unsigned)dir[5] << 8;
+        int *edge = (int *)ctx;
+        if (count <= (size - 6) / 14) for (unsigned i = 0; i < count; ++i) {
+            int px = icon_entry_edge(dir + 6 + 14 * i);
+            if (px > *edge) *edge = px;
+        }
+    }
+    return FALSE; /* The default executable icon is the first group. */
+}
+
+static int file_icon_edge(const wchar_t *path, const wchar_t *ext) {
+    int edge = 0;
+    if (!wcscmp(ext, L".exe") || !wcscmp(ext, L".scr")) {
+        HMODULE module = LoadLibraryExW(path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        if (module) {
+            EnumResourceNamesW(module, MAKEINTRESOURCEW(14), pe_icon_edge, (LONG_PTR)&edge);
+            FreeLibrary(module);
+        }
+    } else if (!wcscmp(ext, L".ico")) {
+        HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            BYTE dir[16];
+            DWORD got;
+            if (ReadFile(f, dir, 6, &got, NULL) && got == 6 && dir[2] == 1 && !dir[3]) {
+                unsigned count = dir[4] | (unsigned)dir[5] << 8;
+                while (count-- && edge <= 32) {
+                    if (!ReadFile(f, dir, sizeof dir, &got, NULL) || got != sizeof dir) { edge = 0; break; }
+                    int px = icon_entry_edge(dir);
+                    if (px > edge) edge = px;
+                }
+            }
+            CloseHandle(f);
+        }
+    }
+    return edge;
+}
+
 static void shell_icon(const wchar_t *item, UINT flags, thumbs_icon_tier tier,
-                       bool link, int unassociated, thumbs_icon_image *image) {
+                       bool link, int unassociated, int file_edge, thumbs_icon_image *image) {
     static const int sizes[] = { SHIL_SMALL, SHIL_LARGE, SHIL_EXTRALARGE, SHIL_JUMBO };
     SHFILEINFOW sfi = {0};
     /* OVERLAYINDEX requires ICON. Keep the returned HICON for fallback. */
@@ -213,17 +277,27 @@ static void shell_icon(const wchar_t *item, UINT flags, thumbs_icon_tier tier,
         int index = (int)((UINT)sfi.iIcon & ICON_INDEX_MASK);
         UINT overlay = (UINT)sfi.iIcon >> 24;
         if (flags != SHGFI_USEFILEATTRIBUTES || index != unassociated) {
-            bool jumbo = tier == THUMBS_ICON_JUMBO;
             /* A shortcut overlay may extend beyond the corner occupied by its base icon. */
-            if (!link || overlay) list_icon(sizes[tier], index, jumbo ? 0 : overlay, image);
-            bool tucked = jumbo && corner_icon(image);
-            if (tucked || (jumbo && overlay && image->rgba)) {
-                free((void *)image->rgba);
-                *image = (thumbs_icon_image){0};
-                list_icon(tucked ? SHIL_EXTRALARGE : SHIL_JUMBO, index, overlay, image);
+            thumbs_icon_tier actual = tier;
+            /* Some Shell image lists center and upscale a small source instead of corner-tucking it. */
+            if (file_edge > 0 && file_edge <= 32 && actual >= THUMBS_ICON_EXTRALARGE)
+                actual = file_edge <= 16 ? THUMBS_ICON_SMALL : THUMBS_ICON_LARGE;
+            if (!link || overlay) {
+                for (;;) {
+                    list_icon(sizes[actual], index, actual == THUMBS_ICON_SMALL ? overlay : 0, image);
+                    if (!corner_icon(image, actual)) break;
+                    free((void *)image->rgba);
+                    *image = (thumbs_icon_image){0};
+                    --actual;
+                }
+                if (overlay && image->rgba && actual != THUMBS_ICON_SMALL) {
+                    free((void *)image->rgba);
+                    *image = (thumbs_icon_image){0};
+                    list_icon(sizes[actual], index, overlay, image);
+                }
             }
             if (!image->rgba && sfi.hIcon) icon_pixels(sfi.hIcon, image);
-            image->low_res = image->rgba && jumbo && (tucked || image->native_px <= 56);
+            image->low_res = image->rgba && (actual != tier || (tier == THUMBS_ICON_JUMBO && image->native_px <= 56));
         }
     }
     if (sfi.hIcon) DestroyIcon(sfi.hIcon);
@@ -236,11 +310,41 @@ static bool per_file_icon(const wchar_t *ext) {
     return false;
 }
 
+static bool remote_path(const wchar_t *path) {
+    if (!_wcsnicmp(path, L"\\\\?\\UNC\\", 8)) return true;
+    if (!wcsncmp(path, L"\\\\?\\", 4)) path += 4;
+    if (path[0] == L'\\' && path[1] == L'\\') return true;
+    wchar_t root[] = { path[0], L':', L'\\', 0 };
+    return path[0] && path[1] == L':' && GetDriveTypeW(root) == DRIVE_REMOTE;
+}
+
+/* Inspect the saved paths without resolving the shortcut or opening its target. */
+static bool remote_shortcut_target(const wchar_t *path, wchar_t target[MAX_PATH]) {
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    wchar_t icon[MAX_PATH] = L"";
+    int index;
+    bool offline = false;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link))) {
+        if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file))) {
+            if (SUCCEEDED(IPersistFile_Load(file, path, STGM_READ))) {
+                IShellLinkW_GetIconLocation(link, icon, MAX_PATH, &index);
+                offline = (!icon[0] || remote_path(icon)) &&
+                          IShellLinkW_GetPath(link, target, MAX_PATH, NULL, SLGP_RAWPATH) == S_OK && remote_path(target);
+            }
+            IPersistFile_Release(file);
+        }
+        IShellLinkW_Release(link);
+    }
+    return offline;
+}
+
 static void extract_icon(thumbs_cache *c, const thumb_entry *e, wchar_t *path, int len, thumbs_icon_image *image) {
     bool link = !wcscmp(e->ext, L".lnk");
     if (len > 4 && !wcsncmp(path, L"\\\\?\\", 4)) { path += 4; len -= 4; }
     if (len > 1 && e->source != THUMBS_ICON_ASSOC && per_file_icon(e->ext)) {
         UINT flags = 0;
+        int edge = 0;
         const wchar_t *item = NULL;
         PIDLIST_ABSOLUTE pidl = NULL;
         bool parse = e->source == THUMBS_ICON_TRASH;
@@ -255,6 +359,14 @@ static void extract_icon(thumbs_cache *c, const thumb_entry *e, wchar_t *path, i
                     memcpy(attributes, L"\\\\?\\", 4 * sizeof(*attributes));
                 }
                 if (GetFileAttributesW(attributes) != INVALID_FILE_ATTRIBUTES) {
+                    wchar_t target[MAX_PATH];
+                    if (link && remote_shortcut_target(attributes, target)) {
+                        const wchar_t *name = wcsrchr(target, L'\\');
+                        const wchar_t *ext = wcsrchr(name ? name + 1 : target, L'.');
+                        shell_icon(ext && ext[1] ? ext : e->ext, SHGFI_USEFILEATTRIBUTES, e->tier, true, -1, 0, image);
+                        return;
+                    }
+                    if (e->tier >= THUMBS_ICON_EXTRALARGE) edge = file_icon_edge(attributes, e->ext);
                     if (long_path) parse = true;
                     else item = path;
                 }
@@ -264,7 +376,7 @@ static void extract_icon(thumbs_cache *c, const thumb_entry *e, wchar_t *path, i
             item = (const wchar_t *)pidl;
             flags = SHGFI_PIDL;
         }
-        if (item) shell_icon(item, flags, e->tier, link, -1, image);
+        if (item) shell_icon(item, flags, e->tier, link, -1, edge, image);
         CoTaskMemFree(pidl);
         if (image->rgba) return;
     }
@@ -274,13 +386,13 @@ static void extract_icon(thumbs_cache *c, const thumb_entry *e, wchar_t *path, i
                                         SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES)
                           ? (int)((UINT)sfi.iIcon & ICON_INDEX_MASK) : -1;
     }
-    if (*e->ext) shell_icon(e->ext, SHGFI_USEFILEATTRIBUTES, e->tier, link, c->unassociated, image);
+    if (*e->ext) shell_icon(e->ext, SHGFI_USEFILEATTRIBUTES, e->tier, link, c->unassociated, 0, image);
 }
 
 static void free_cache(thumbs_cache *c) {
     if (c->thread) CloseHandle(c->thread);
     if (c->wake) CloseHandle(c->wake);
-    for (int i = 0; i < ENTRY_CAP; ++i) if (c->entries[i].state) discard(c, &c->entries[i]);
+    for (int i = 0; i < c->entry_cap; ++i) if (c->entries[i].state) discard(c, &c->entries[i]);
     DeleteCriticalSection(&c->lock);
     free(c);
 }
@@ -303,6 +415,7 @@ static unsigned __stdcall run(void *arg) {
     crash_thread_init();
     thumbs_cache *c = arg;
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    unsigned icon_generation = 0;
     for (;;) {
         thumb_entry *e = NULL;
         thumbs_icon_image image = {0};
@@ -311,7 +424,7 @@ static unsigned __stdcall run(void *arg) {
         int i, valid;
         EnterCriticalSection(&c->lock);
         if (c->stop) { LeaveCriticalSection(&c->lock); break; }
-        for (i = 0; i < ENTRY_CAP; ++i) {
+        for (i = 0; i < c->entry_cap; ++i) {
             thumb_entry *candidate = &c->entries[i];
             if (candidate->state == QUEUED && (!e || candidate->used > e->used)) e = candidate;
         }
@@ -327,6 +440,10 @@ static unsigned __stdcall run(void *arg) {
         valid = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, e->path, -1, name, 32768);
         if (SUCCEEDED(com)) {
             if (c->icons) {
+                if (e->generation != icon_generation) {
+                    icon_generation = e->generation;
+                    c->unassociated = -2;
+                }
 #ifdef DFM_TEST_WORK
                 thumbs_test_before_icon_extract();
 #endif
@@ -354,14 +471,18 @@ static unsigned __stdcall run(void *arg) {
 }
 
 static thumbs_cache *create_cache(bool icons, void (*notify)(void *), void *ctx) {
-    thumbs_cache *c = calloc(1, sizeof(*c));
+    int entry_cap = icons ? ICON_ENTRY_CAP : ENTRY_CAP;
+    size_t bytes = sizeof(thumbs_cache) + (size_t)entry_cap * sizeof(thumb_entry);
+    thumbs_cache *c = calloc(1, bytes);
     if (!c) return NULL;
     InitializeCriticalSection(&c->lock);
     c->icons = icons;
     c->notify = notify;
     c->notify_ctx = ctx;
     c->unassociated = -2;
-    c->bytes = sizeof(*c);
+    c->entry_cap = entry_cap;
+    c->entries = (thumb_entry *)(c + 1);
+    c->bytes = bytes;
     c->frame = 1;
     c->wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (c->wake) c->thread = (HANDLE)_beginthreadex(NULL, 0, run, c, 0, NULL);
@@ -389,7 +510,7 @@ void thumbs_icons_reset(thumbs_cache *c) {
     if (!c) return;
     EnterCriticalSection(&c->lock);
     ++c->generation;
-    for (int i = 0; i < ENTRY_CAP; ++i) {
+    for (int i = 0; i < c->entry_cap; ++i) {
         thumb_entry *e = &c->entries[i];
         if (e->state && e->state != RUNNING) discard(c, e);
     }
@@ -417,7 +538,7 @@ static thumb_entry *enqueue(thumbs_cache *c, const char *path, size_t len, int s
     int i;
     for (;;) {
         e = NULL;
-        for (i = 0; i < ENTRY_CAP; ++i) if (!c->entries[i].state) { e = &c->entries[i]; break; }
+        for (i = 0; i < c->entry_cap; ++i) if (!c->entries[i].state) { e = &c->entries[i]; break; }
         if (e && c->bytes + reservation + path_bytes <= cap) break;
         e = oldest(c, 0);
         if (!e) return NULL;
@@ -512,7 +633,7 @@ thumbs_result thumbs_icon_lookup(thumbs_cache *c, const thumbs_icon_key *key, th
 int thumbs_drop_unrequested(thumbs_cache *c) {
     int i;
     if (!c || !TryEnterCriticalSection(&c->lock)) return 0;
-    for (i = 0; i < ENTRY_CAP; ++i) {
+    for (i = 0; i < c->entry_cap; ++i) {
         thumb_entry *e = &c->entries[i];
         if (e->frame == c->frame) continue;
         if (e->state == QUEUED) discard(c, e);
@@ -529,7 +650,7 @@ int thumbs_get_stats(thumbs_cache *c, thumbs_stats *out) {
     memset(out, 0, sizeof(*out));
     out->bytes = c->bytes;
     out->queued = c->queued;
-    for (i = 0; i < ENTRY_CAP; ++i) {
+    for (i = 0; i < c->entry_cap; ++i) {
         int state = c->entries[i].state;
         if (state == READY || state == NONE) ++out->cached;
         if (state == RUNNING) ++out->running;

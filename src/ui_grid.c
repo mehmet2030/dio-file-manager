@@ -189,7 +189,7 @@ cui_rect ui_grid_item_rect(int i, float width) {
 
 static row_data make_data(int idx) {
     row_data d = { idx };
-    if (idx < A.vis_n) d.kind = ui_file_art_lookup(idx, icon_size(), A.zoom >= Z_SMALL, &d.art);
+    if (idx < A.vis_n) d.kind = ui_file_art_lookup(idx, icon_size(), true, &d.art);
     return d;
 }
 

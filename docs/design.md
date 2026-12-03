@@ -134,9 +134,10 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   96 and 144 px icons (values in between interpolate); Medium (64 px, value 3) is the default. Small puts the name beside the icon.
   Thumbnail requests match the displayed edge, including the display scale.
 - **App file icons (default on):** associated files show the icon of the app Windows uses to open them across
-  Grid, List (16 px) and Details (16 px); folders keep Dio's filled accent folder icon, unassociated or
-  extensionless files keep Dio's built-in page/type icon, and images/videos/PDFs in Grid (Small and above)
-  prefer real thumbnails and fall back to the app icon only when no thumbnail exists. Per-file types
+  Grid, List (16 px) and Details (16 px). Folders use Dio's filled accent icon in Grid and List and its
+  outline icon in Details. Unassociated or extensionless files keep Dio's built-in page/type icon.
+  Images, videos and PDFs in Grid and List prefer real thumbnails and fall back to the app icon when
+  no thumbnail exists. ICO files always use the per-file icon path. Per-file types
   (`.exe`, `.lnk`, `.ico`, `.scr`, `.cur`, `.ani`, `.url`) resolve per file (and by Shell id in Trash);
   ordinary extensions share one cached icon texture across all matching rows, loaded on a background STA
   worker that notifies the window on completion (zero idle polling). In Grid (`>= 32 px`), high-resolution app
@@ -144,8 +145,8 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   legacy low-resolution (`<= 48 px`) icons at Large/Extra Large sit crisp (at most 1.25x native) centred inside
   Dio's folded-page silhouette without text or glyph. Hidden (38%) and incoming (50%) items dim via opacity;
   selection never tints full-color app icons. The main menu's **Show App Icons** toggle (between Show Hidden
-  Files and Match Across Keyboards) switches them off or on globally and saves the optional `file-icons` line
-  in `view.txt`.
+  Files and Match Across Keyboards) switches them off or on in all open windows and saves the optional
+  `file-icons` line in `view.txt`. Refresh and Windows association changes clear the app icon cache.
 - **Reflow glide:** when the window width or the view size changes the number of columns, every visible
   item moves to its new place in 150 ms (cubic ease-out): quick enough to feel light. An item that stays in its
   row glides, and its width and height glide with it. An item that changes row crossfades: its old copy fades out where it

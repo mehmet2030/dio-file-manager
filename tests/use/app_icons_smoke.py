@@ -17,7 +17,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 import input_smoke as base
 from folderview_hidden_smoke import set_hidden_attr
-from watch_smoke import frames
+from watch_smoke import cpu_seconds, frames
 
 WORK = base.WORK
 FIXTURE = WORK / 'icons'
@@ -75,7 +75,7 @@ def api(dll, name, result, *args):
 
 
 def make_legacy_exe():
-    # Give a separate PE fixture one 32 px resource. ICO files can show real thumbnails in Grid.
+    # Give a separate PE fixture one 32 px resource.
     path = FIXTURE / LEGACY
     shutil.copyfile(base.EXE, path)
     ico = (FIXTURE / LOW).read_bytes()
@@ -185,7 +185,10 @@ def reference_sheet(reference):
 
 
 def icon_center(s, name):
-    i = s['names'].index(name)
+    return icon_center_at(s, s['names'].index(name))
+
+
+def icon_center_at(s, i):
     x, y, w, h = s['row']
     if s['zoom'] == 0:
         return x + 20, y + (i - s['first']) * 36 + 18
@@ -239,6 +242,22 @@ def near(actual, expected, tolerance=12):
 def check_icon(state, image, name, reference, fit, opacity=1):
     score = icon_match(state, image, name, reference, fit, opacity)
     assert score >= .8, (state['zoom'], name, round(score, 3), icon_center(state, name))
+
+
+def fitted_icon(reference, stop, bare=None, native_limit=256):
+    px = EDGE[stop]
+    tier = 16 if stop < 2 else 32 if stop == 2 else 256
+    native = min(tier, native_limit)
+    for edge, start, end, lower in ((256, 64, 64, 48), (48, 8, 36, 32), (32, 6, 20, 16)):
+        if native != edge:
+            continue
+        bounds = (bare or reference)[native].getbbox()
+        if bounds and bounds[0] < start and bounds[1] < start and bounds[2] <= end and bounds[3] <= end:
+            native = lower
+    fit = px if stop < 2 else .88 * px
+    if native != tier and fit > native * 1.5:
+        fit = min(px * .5, native * 1.25)
+    return reference[native], fit
 
 
 def main_menu(app, narrow=False):
@@ -301,16 +320,82 @@ def settled(app, reference):
         if not state['file_icons'] or not state['icon_wakes']:
             return False
         stop = state['zoom']
-        edge = EDGE[stop]
-        tier = 16 if stop < 2 else 32 if stop == 2 else 256
-        return icon_match(state, image, ZIP, reference[ZIP][tier], edge if stop < 2 else .88 * edge) >= .8 and (
-            stop < 2 or near(center_rgb(state, image, PHOTO), PHOTO_RGB))
+        icon, fit = fitted_icon(reference[ZIP], stop)
+        return icon_match(state, image, ZIP, icon, fit) >= .8 and (
+            stop == 0 or near(center_rgb(state, image, PHOTO), PHOTO_RGB))
     app.until('Shell art and photo did not finish loading', ready, 5)
     state, image = screenshot(app)
     assert state['icon_wakes'] > 0
     print(json.dumps(dict(view=app.name, settle_ms=round((time.monotonic() - t) * 1000),
                           icon_wakes=state['icon_wakes'])), flush=True)
     return state, image
+
+
+def check_idle(app, seconds=8):
+    before = app.snap()
+    time.sleep(1)
+    start = len(frames(app))
+    cpu_start = cpu_seconds(app.proc.pid)
+    time.sleep(seconds)
+    cpu_delta = cpu_seconds(app.proc.pid) - cpu_start
+    end = len(frames(app))
+    after = app.snap()
+    print(json.dumps(dict(view=app.name, idle_seconds=seconds, frames=[start, end],
+                          icon_wakes=[before['icon_wakes'], after['icon_wakes']],
+                          idle_cpu_pct=round(100 * cpu_delta / seconds, 6))), flush=True)
+    assert end == start and after['icon_wakes'] == before['icon_wakes']
+
+
+def check_large_list():
+    folder = WORK / 'large-list'
+    folder.mkdir(exist_ok=True)
+    count = 640
+    colors = [(208 + i % 32, 24 + i // 32, 224 - 4 * (i % 40)) for i in range(count)]
+    for i, rgb in enumerate(colors):
+        Image.new('RGBA', (16, 16), rgb + (255,)).save(folder / f'Icon-{i:04d}.ico', sizes=[(16, 16)])
+    app = base.App('large-list-window', folder, 'saved', 'dark', extra=('--zoom', '1', '--size', '3840x2160'))
+    try:
+        measured = {}
+
+        def all_icons_rendered():
+            state, image = screenshot(app)
+            assert state['zoom'] == 1 and state['file_icons'] and state['count'] == count
+            width, height = image.size
+            scale = state['chrome']['scale']
+            measured.update(window_px=image.size, visible=0, rendered=0)
+            for i, color in enumerate(colors):
+                x, y = [round(v * scale) for v in icon_center_at(state, i)]
+                if 8 <= x < width - 8 and 8 <= y < height - 8:
+                    measured['visible'] += 1
+                    measured['rendered'] += near(image.getpixel((x, y)), color, 5)
+            assert measured['visible'] == count, measured
+            return measured['rendered'] == count
+
+        start = time.monotonic()
+        app.until('A visible icon in the 640-file List never rendered', all_icons_rendered, 25)
+        print(json.dumps(dict(view=app.name, settle_ms=round((time.monotonic() - start) * 1000), **measured)), flush=True)
+        check_idle(app)
+    finally:
+        app.close()
+
+
+def check_two_windows(app, reference):
+    with window('peer-details', 0) as peer:
+        settled(peer, reference)
+        main_menu(app)
+        toggle(app, False)
+        off, image = screenshot(app)
+        assert near(center_rgb(off, image, PHOTO), PHOTO_RGB), 'OFF removed List thumbnail'
+        assert not near(center_rgb(off, image, LOW), RED_RGB), 'OFF left the List ICO icon'
+        peer.until('Second window did not turn App Icons off', lambda: not peer.snap()['file_icons'])
+        off, image = screenshot(peer)
+        assert icon_match(off, image, ZIP, reference[ZIP][16], 16) < .5
+
+        main_menu(peer)
+        toggle(peer, True)
+        app.until('First window did not turn App Icons on', lambda: app.snap()['file_icons'])
+        settled(app, reference)
+    print('Passed two-window toggle sync in both directions and List thumbnails with icons off', flush=True)
 
 
 def inside():
@@ -320,7 +405,7 @@ def inside():
     try:
         ref = {p.name: {n: shell_icon(p, n) for n in (16, 32, 48, 256)}
                for p in sorted(FIXTURE.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))}
-        no_arrow = shell_icon(FIXTURE / LINK, 16, overlay=False)
+        bare_link = {n: shell_icon(FIXTURE / LINK, n, overlay=False) for n in (16, 32, 48, 256)}
     finally:
         ole.CoUninitialize()
     reference_sheet(ref)
@@ -333,24 +418,20 @@ def inside():
         with window(label, stop, theme) as app:
             state, image = settled(app, ref)
             px = EDGE[stop]
-            tier = 16 if stop < 2 else 32 if stop == 2 else 256
             fit = px if stop < 2 else .88 * px
             associated = (ZIP, 'Backup.rar', 'Clip.mkv', LINK, HIGH)
-            for name in (*associated, *((LOW, BLUE) if stop < 2 else (LEGACY,))):
-                icon = ref[name][tier]
-                edge = fit
-                if tier == 256 and (bounds := icon.getbbox()) and bounds[2] < 64 and bounds[3] < 64:
-                    icon = ref[name][48]
-                    if fit > 48 * 1.5:
-                        edge = min(px * .5, 48 * 1.25)
+            for name in (*associated, LOW, BLUE, *((LEGACY,) if stop >= 2 else ())):
+                icon, edge = fitted_icon(ref[name], stop, bare_link if name == LINK else None,
+                                         32 if name in (LOW, LEGACY) else 256)
                 check_icon(state, image, name, icon, edge)
             if stop < 2:
                 # The overlay must be in the actual pixels, even though its target is absent.
+                no_arrow = bare_link[16]
                 assert ImageChops.difference(ref[LINK][16].convert('RGB'), no_arrow.convert('RGB')).getbbox()
                 assert icon_match(state, image, LINK, ref[LINK][16], 16) > icon_match(state, image, LINK, no_arrow, 16)
             else:
                 assert near(center_rgb(state, image, PHOTO), PHOTO_RGB)
-                check_icon(state, image, HIDDEN, ref[HIDDEN][tier], fit, opacity=.38)
+                check_icon(state, image, HIDDEN, *fitted_icon(ref[HIDDEN], stop), opacity=.38)
             if stop == 5:
                 check_icon(state, image, HIGH, ref[HIGH][256], fit)
                 cx, cy = icon_center(state, LEGACY)
@@ -358,16 +439,16 @@ def inside():
                 assert not near(image.getpixel((round(cx + 41), round(cy))), RED_RGB), 'Legacy icon was stretched'
                 assert image.getpixel((round(cx + 41), round(cy))) != image.getpixel((round(cx + 76), round(cy))), 'Missing Halo page'
             if stop == 3 and theme == 'dark':
-                # Ensure no requests arrive during the idle interval. The snapshot itself draws a frame.
-                before, _ = screenshot(app)
-                time.sleep(.25)
-                start = len(frames(app))
-                time.sleep(8)
-                end = len(frames(app))
-                after, _ = screenshot(app)
-                print(json.dumps(dict(idle_seconds=8, frames=[start, end],
-                                      icon_wakes=[before['icon_wakes'], after['icon_wakes']])), flush=True)
-                assert end == start and after['icon_wakes'] == before['icon_wakes']
+                check_idle(app)
+                wakes = app.snap()['icon_wakes']
+                app.key(0x74)  # F5
+                app.until('F5 did not request fresh app icons', lambda: app.snap()['icon_wakes'] > wakes)
+                settled(app, ref)
+                wakes = app.snap()['icon_wakes']
+                notify = api(C.WinDLL('shell32'), 'SHChangeNotify', None, W.LONG, W.UINT, C.c_void_p, C.c_void_p)
+                notify(0x08000000, 0x3000, None, None)  # SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT
+                app.until('Windows association change did not request fresh icons', lambda: app.snap()['icon_wakes'] > wakes)
+                settled(app, ref)
                 folder = center_rgb(state, image, 'Projects')
                 unknown = center_rgb(state, image, UNKNOWN)
                 app.click(*icon_center(state, ZIP))
@@ -376,7 +457,9 @@ def inside():
                 capture(app, label + '-on-menu')
                 toggle(app, False)
                 off, off_image = screenshot(app)
-                assert icon_match(off, off_image, LINK, ref[LINK][256], fit) < .5, 'OFF left the Shell icon on screen'
+                assert icon_match(off, off_image, LINK, *fitted_icon(ref[LINK], stop, bare_link)) < .5, 'OFF left the Shell icon on screen'
+                assert not near(center_rgb(off, off_image, LOW), RED_RGB), 'OFF left Ember.ico on screen'
+                assert not near(center_rgb(off, off_image, BLUE), BLUE_RGB), 'OFF left Azure.ico on screen'
                 assert center_rgb(off, off_image, 'Projects') == folder
                 assert center_rgb(off, off_image, UNKNOWN) == unknown
                 assert near(center_rgb(off, off_image, PHOTO), PHOTO_RGB)
@@ -387,17 +470,20 @@ def inside():
                     app.click(*icon_center(state, ZIP))
                     assert app.snap()['selection'] == [ZIP]
                 capture(app, label + '-on')
+                if stop == 1:
+                    check_two_windows(app, ref)
         if stop == 3 and theme == 'dark':
             with window('restart-off', stop) as app:
                 off, image = screenshot(app)
                 assert not off['file_icons'] and not off['icon_wakes']
-                assert icon_match(off, image, LINK, ref[LINK][256], .88 * EDGE[stop]) < .5
+                assert icon_match(off, image, LINK, *fitted_icon(ref[LINK], stop, bare_link)) < .5
                 main_menu(app)
                 toggle(app, True)
                 settled(app, ref)
     with window('narrow', 3, size='360x280') as app:
         main_menu(app, narrow=True)
         capture(app, 'narrow-360x280-menu-dark', (360, 280))
+    check_large_list()
     print('Passed app icon smoke and 11 captures', flush=True)
     return 0
 

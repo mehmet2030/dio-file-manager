@@ -46,7 +46,7 @@ typedef enum thumbs_icon_tier {
     THUMBS_ICON_SMALL      = 0,  /* ~16 px (SHIL_SMALL) */
     THUMBS_ICON_LARGE      = 1,  /* ~32 px (SHIL_LARGE) */
     THUMBS_ICON_EXTRALARGE = 2,  /* ~48 px (SHIL_EXTRALARGE) */
-    THUMBS_ICON_JUMBO      = 3,  /* up to 256 px (SHIL_JUMBO; corner-tucked legacy <=48px auto-downgrades to EXTRALARGE with low_res=1) */
+    THUMBS_ICON_JUMBO      = 3,  /* up to 256 px (SHIL_JUMBO) */
 } thumbs_icon_tier;
 
 typedef struct thumbs_icon_key {
@@ -62,8 +62,8 @@ typedef struct thumbs_icon_image {
     const unsigned char *rgba; /* top-down straight RGBA8, borrowed until next mutating call on same cache */
     int width;
     int height;
-    int native_px;             /* true native icon edge before fitting (e.g. 48 when downgraded from Jumbo corner bug; 256 for real Jumbo) */
-    int low_res;               /* non-zero when Jumbo requested a >56px icon but Shell only had a <=48px legacy icon */
+    int native_px;             /* true native icon edge before fitting */
+    int low_res;               /* non-zero when Shell supplied a legacy icon below the requested tier */
 } thumbs_icon_image;
 
 /* Separate icon-mode instance of thumbs_cache:

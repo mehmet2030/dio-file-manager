@@ -46,6 +46,15 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
         fv_load(NULL);
         CHECK(fv_file_icons_enabled());
     }
+    static const char malformed[] = "view-v2 4.500 4.500 312\nsort 2 1\nfile-icons 0\0junk";
+    FILE *invalid = _wfopen(view, L"wb");
+    CHECK(invalid);
+    if (invalid) {
+        CHECK(fwrite(malformed, 1, sizeof malformed - 1, invalid) == sizeof malformed - 1);
+        fclose(invalid);
+        fv_load(NULL);
+        CHECK(fv_file_icons_enabled());
+    }
 
     fv_set_file_icons(false);
     CHECK(!fv_file_icons_enabled());

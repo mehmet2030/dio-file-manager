@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include "thumbs.h"
+#include "fs.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -42,6 +43,8 @@ static void cleanup(void) {
     DeleteFileA(SANDBOX "\\red.ico");
     DeleteFileA(SANDBOX "\\blue.ico");
     DeleteFileA(SANDBOX "\\missing-target.lnk");
+    DeleteFileA(SANDBOX "\\offline-target.lnk");
+    DeleteFileA(SANDBOX "\\legacy.exe");
     if (*long_icon) DeleteFileW(long_icon);
     if (*long_dir) RemoveDirectoryW(long_dir);
     for (i = 0; i < 500; ++i) {
@@ -173,6 +176,26 @@ static void write_ico(const wchar_t *path, BYTE red, BYTE blue) {
     CloseHandle(f);
 }
 
+static void write_legacy_exe(const wchar_t *path) {
+    wchar_t self[1024];
+    CHECK(GetModuleFileNameW(NULL, self, _countof(self)));
+    CHECK(CopyFileW(self, path, TRUE));
+    icon_dib dib;
+    icon_fixture(&dib, 216, 32, 255);
+    /* A centered square leaves room to detect a shifted image-list cell. */
+    memset(dib.pixels, 0, sizeof dib.pixels);
+    for (int y = 4; y < 28; ++y) for (int x = 4; x < 28; ++x)
+        memcpy(dib.pixels + 4 * (y * ICON_EDGE + x), "\x20\x26\xd8\xff", 4);
+    BYTE group[] = { 0, 0, 1, 0, 1, 0, ICON_EDGE, ICON_EDGE, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 1, 0 };
+    DWORD size = sizeof dib;
+    memcpy(group + 14, &size, sizeof size);
+    HANDLE update = BeginUpdateResourceW(path, TRUE);
+    CHECK(update);
+    CHECK(UpdateResourceW(update, MAKEINTRESOURCEW(3), MAKEINTRESOURCEW(1), 0, &dib, size));
+    CHECK(UpdateResourceW(update, MAKEINTRESOURCEW(14), MAKEINTRESOURCEW(1), 0, group, sizeof group));
+    CHECK(EndUpdateResourceW(update, FALSE));
+}
+
 static const BYTE *pixel(const thumbs_icon_image *im, int x, int y) {
     CHECK(im->rgba && x >= 0 && x < im->width && y >= 0 && y < im->height);
     return im->rgba + 4 * (y * im->width + x);
@@ -193,17 +216,20 @@ static void check_icon_alpha(void) {
 
     BYTE and_mask[32] = {0}, xor_mask[32] = {0};
     memset(and_mask, 255, 16);
+    memset(xor_mask + 8, 255, 8);
     memset(xor_mask + 16, 255, 16);
     icon = CreateIcon(GetModuleHandleW(NULL), 16, 16, 1, 1, and_mask, xor_mask);
     CHECK(icon);
     im = thumbs_test_render_icon(icon);
     CHECK(im.width == 16 && im.height == 16);
     CHECK(!memcmp(pixel(&im, 8, 3), "\0\0\0\0", 4));
+    p = pixel(&im, 8, 6);
+    CHECK(p[0] == 128 && p[1] == 128 && p[2] == 128 && p[3] == 255);
     p = pixel(&im, 8, 12);
     CHECK(p[0] == 255 && p[1] == 255 && p[2] == 255 && p[3] == 255);
     free((void *)im.rgba);
     DestroyIcon(icon);
-    puts("PASS straight top-down RGBA for partial alpha and legacy 1-bit AND mask");
+    puts("PASS straight top-down RGBA for partial alpha, legacy 1-bit AND mask and XOR inversion");
 }
 
 typedef struct icon_notifications {
@@ -253,26 +279,25 @@ static int image_has_color(const thumbs_icon_image *im, bool red) {
     return 0;
 }
 
-static void create_missing_target_link(const wchar_t *link_path, const wchar_t *icon_path) {
-    wchar_t target[1024];
-    wide(SANDBOX "\\target-does-not-exist.exe", target);
+static void create_link(const wchar_t *link_path, const wchar_t *target, const wchar_t *icon_path) {
     IShellLinkW *link = NULL;
     IPersistFile *file = NULL;
     HR(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link));
     HR(IShellLinkW_SetPath(link, target));
-    HR(IShellLinkW_SetIconLocation(link, icon_path, 0));
+    if (icon_path) HR(IShellLinkW_SetIconLocation(link, icon_path, 0));
     HR(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file));
     HR(IPersistFile_Save(file, link_path, TRUE));
     IPersistFile_Release(file);
     IShellLinkW_Release(link);
 }
 
-static void check_shortcut_overlay(const wchar_t *path, const thumbs_icon_image *im) {
+static void check_shortcut_overlay(const wchar_t *path, const thumbs_icon_image *im, bool association) {
     SHFILEINFOW sfi = {0};
     UINT flags = SHGFI_SYSICONINDEX | SHGFI_OVERLAYINDEX | SHGFI_SMALLICON;
-    CHECK(SHGetFileInfoW(path, 0, &sfi, sizeof sfi, flags));
+    if (association) flags |= SHGFI_USEFILEATTRIBUTES;
+    CHECK(SHGetFileInfoW(path, FILE_ATTRIBUTE_NORMAL, &sfi, sizeof sfi, flags));
     unsigned sys_only = (UINT)sfi.iIcon >> 24;
-    CHECK(SHGetFileInfoW(path, 0, &sfi, sizeof sfi,
+    CHECK(SHGetFileInfoW(path, FILE_ATTRIBUTE_NORMAL, &sfi, sizeof sfi,
                          flags | SHGFI_ICON | SHGFI_SHELLICONSIZE | SHGFI_LINKOVERLAY));
     unsigned with_icon = (UINT)sfi.iIcon >> 24;
     CHECK(sfi.hIcon);
@@ -297,8 +322,19 @@ static void check_shortcut_overlay(const wchar_t *path, const thumbs_icon_image 
     CHECK(arrow_pixels > 0);
     free((void *)with_arrow.rgba);
     free((void *)without_arrow.rgba);
-    printf("PASS .lnk missing target, arrow (%d pixels), ImageList_GetIcon without v6 manifest; overlay indices %u / %u with ICON\n",
-           arrow_pixels, sys_only, with_icon);
+    printf("PASS %s target, arrow (%d pixels), ImageList_GetIcon without v6 manifest; overlay indices %u / %u with ICON\n",
+           association ? "offline .lnk using target association" : "missing .lnk", arrow_pixels, sys_only, with_icon);
+}
+
+static void check_path_fit(void) {
+    char dir[FS_PATH_MAX - 6], path[FS_PATH_MAX];
+    memset(dir, 'x', sizeof dir - 1);
+    dir[sizeof dir - 1] = 0;
+    CHECK(fs_join_path(path, sizeof path, dir, "x.exe"));
+    CHECK(strlen(path) == sizeof path - 1);
+    CHECK(!fs_join_path(path, sizeof path, dir, "x.exe\xc3\xa9.lnk"));
+    CHECK(!strcmp(path + strlen(dir), "\\x.exe"));
+    puts("PASS an overlong UTF-8 path is rejected even when its truncated bytes name another file");
 }
 
 static void check_icon_fallbacks(thumbs_cache *c, icon_notifications *n, thumbs_icon_image *im) {
@@ -368,6 +404,7 @@ static void check_icon_fallbacks(thumbs_cache *c, icon_notifications *n, thumbs_
 
 static void check_icon_cache(void) {
     check_icon_alpha();
+    check_path_fit();
     icon_notifications n = { CreateEventW(NULL, FALSE, FALSE, NULL), 0 };
     extract_entered = CreateEventW(NULL, FALSE, FALSE, NULL);
     extract_continue = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -391,13 +428,18 @@ static void check_icon_cache(void) {
     CHECK(wait_icon(c, &n, &key, &im) == THUMBS_NONE && notices(&n) == 2);
     puts("PASS case-insensitive association key, cached unassociated miss, extensionless immediate miss");
 
-    wchar_t red[1024], blue[1024], link[1024];
+    wchar_t red[1024], blue[1024], link[1024], target[1024], legacy[1024], offline[1024];
     wide(SANDBOX "\\red.ico", red);
     wide(SANDBOX "\\blue.ico", blue);
     wide(SANDBOX "\\missing-target.lnk", link);
     write_ico(red, 216, 32);
     write_ico(blue, 32, 216);
-    create_missing_target_link(link, red);
+    wide(SANDBOX "\\target-does-not-exist.exe", target);
+    create_link(link, target, red);
+    wide(SANDBOX "\\legacy.exe", legacy);
+    write_legacy_exe(legacy);
+    wide(SANDBOX "\\offline-target.lnk", offline);
+    create_link(offline, L"\\\\unreachable.invalid\\share\\target.txt", NULL);
     uint64_t stamp = modified(SANDBOX "\\red.ico");
     char copied_path[] = SANDBOX "\\red.ico";
     key = (thumbs_icon_key){ copied_path, "ico", stamp, THUMBS_ICON_FILE, THUMBS_ICON_LARGE, 32 };
@@ -426,9 +468,32 @@ static void check_icon_cache(void) {
     CHECK(pixel(&im, im.width / 2, im.height / 4)[3] > 128);
     printf("PASS per-file ICO pixels, copied path, mtime change, Jumbo legacy re-extracted at %d px\n", im.native_px);
 
+    key = (thumbs_icon_key){ SANDBOX "\\legacy.exe", "exe", 0, THUMBS_ICON_FILE, THUMBS_ICON_EXTRALARGE, 48 };
+    for (int tier = THUMBS_ICON_EXTRALARGE; tier <= THUMBS_ICON_JUMBO; ++tier) {
+        key.tier = (thumbs_icon_tier)tier;
+        key.target_px = tier == THUMBS_ICON_JUMBO ? 144 : 48;
+        CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && im.low_res && im.native_px <= 32);
+        int sx = 0, sy = 0, count = 0;
+        for (int y = 0; y < im.height; ++y) for (int x = 0; x < im.width; ++x) {
+            if (pixel(&im, x, y)[3] <= 8) continue;
+            sx += x; sy += y; ++count;
+        }
+        CHECK(count && abs(2 * sx - (im.width - 1) * count) <= 4 * count &&
+              abs(2 * sy - (im.height - 1) * count) <= 4 * count);
+        printf("PASS centered 32 px PE icon from tier %d at %d px\n", tier, im.native_px);
+    }
+
+    key = (thumbs_icon_key){ SANDBOX "\\offline-target.lnk", "lnk", 0, THUMBS_ICON_FILE, THUMBS_ICON_SMALL, 16 };
+    ULONGLONG offline_start = GetTickCount64();
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
+    ULONGLONG offline_ms = GetTickCount64() - offline_start;
+    CHECK(offline_ms < 1000);
+    check_shortcut_overlay(L".txt", &im, true);
+    printf("PASS offline .lnk loaded in %llu ms\n", offline_ms);
+
     key = (thumbs_icon_key){ SANDBOX "\\missing-target.lnk", "lnk", 0, THUMBS_ICON_FILE, THUMBS_ICON_SMALL, 16 };
     CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
-    check_shortcut_overlay(link, &im);
+    check_shortcut_overlay(link, &im, false);
     key.tier = THUMBS_ICON_JUMBO; key.target_px = 144;
     CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && im.low_res && im.native_px <= 56);
     check_icon_fallbacks(c, &n, &im);

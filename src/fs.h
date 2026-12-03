@@ -4,9 +4,18 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #define FS_PATH_MAX 1040
 #define FS_WPATH_MAX (FS_PATH_MAX + 16)   /* a wide buffer for a path of FS_PATH_MAX: room for the extended prefix (fs_u8_to_w_long) */
+
+/* False on truncation. Callers that need a file identity must use only a complete path. */
+static inline bool fs_join_path(char *out, size_t cap, const char *dir, const char *name) {
+    size_t n = strlen(dir);
+    int bytes = snprintf(out, cap, "%s%s%s", dir, n && dir[n - 1] == '\\' ? "" : "\\", name);
+    return bytes >= 0 && (size_t)bytes < cap;
+}
 
 enum { FS_DIR = 1, FS_HIDDEN = 2, FS_LINK = 4, FS_INCOMING = 8 };   /* FS_INCOMING: a file still being copied here, listed under its final name */
 typedef enum {

@@ -1,6 +1,8 @@
 /* Dio File Manager: window, navigation, selection and the command line for screenshots. */
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#undef VIEW_LIST   /* commctrl.h uses this name for a list-view control constant. */
 #include <objbase.h>
 #include <ctype.h>
 #include <math.h>
@@ -30,6 +32,7 @@
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
+#define WM_DFM_ASSOC_CHANGED (WM_APP + 24)
 static void sizes_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_SIZES, 0, 0); }
 static void watch_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_WATCH, 0, 0); }
 static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_ICON_READY, 0, 0); }
@@ -37,6 +40,23 @@ static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_IC
 app_t A;
 static cui_app *g_app;
 static WNDPROC test_window_proc;
+static const wchar_t file_icons_message_name[] = L"DioFileManager.FileIconsChanged";
+static UINT file_icons_message;
+static ULONG assoc_notify;
+
+static BOOL CALLBACK notify_file_icons(HWND hwnd, LPARAM self) {
+    if (hwnd != (HWND)self && GetPropW(hwnd, file_icons_message_name))
+        PostMessageW(hwnd, file_icons_message, A.show_app_icons, 0);
+    return TRUE;
+}
+
+void app_toggle_file_icons(void) {
+    A.show_app_icons = !A.show_app_icons;
+    fv_set_file_icons(A.show_app_icons);
+    ui_file_icons_invalidate();
+    cui_request_redraw(A.ui);
+    if (file_icons_message) EnumWindows(notify_file_icons, (LPARAM)A.hwnd);
+}
 
 /* An inactive desktop has no physical pointer. Its automatic leave messages
  * would overwrite the driver's real mouse messages before the frame runs. */
@@ -73,6 +93,18 @@ static void nav_press(int dir) {
 
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
+    if (m == WM_DFM_ASSOC_CHANGED || (file_icons_message && m == file_icons_message)) {
+        if (m == WM_DFM_ASSOC_CHANGED || A.show_app_icons != (w != 0)) {
+            if (m == file_icons_message) A.show_app_icons = w != 0;
+            ui_file_icons_invalidate();
+            if (A.ui) cui_request_redraw(A.ui);
+        }
+        return 0;
+    }
+    if (m == WM_DESTROY) {
+        if (assoc_notify) { SHChangeNotifyDeregister(assoc_notify); assoc_notify = 0; }
+        RemovePropW(h, file_icons_message_name);
+    }
     if (m == WM_SIZE && A.ui) {
         ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
         if (test_mode && (w == SIZE_MINIMIZED || !LOWORD(l) || !HIWORD(l))) test_minimizations++;
@@ -194,10 +226,10 @@ bool app_is_narrow(void) { return A.sidebar_gone; }   /* the narrow chrome: the 
 const fs_entry *app_item(int i) { return &A.list->items[A.vis[i]]; }
 const char *app_item_name(int i) { return fs_name(A.list, A.vis[i]); }
 
-void app_path_of(int i, char *out, size_t cap) {
-    if (A.loc != LOC_FOLDER || A.searching) { snprintf(out, cap, "%s", fs_extra(A.list, app_item(i)->path_off)); return; }
-    size_t bl = strlen(A.path);
-    snprintf(out, cap, "%s%s%s", A.path, (bl && A.path[bl - 1] == '\\') ? "" : "\\", app_item_name(i));
+bool app_path_of(int i, char *out, size_t cap) {
+    if (A.loc == LOC_FOLDER && !A.searching) return fs_join_path(out, cap, A.path, app_item_name(i));
+    int bytes = snprintf(out, cap, "%s", fs_extra(A.list, app_item(i)->path_off));
+    return bytes >= 0 && (size_t)bytes < cap;
 }
 
 /* The app applies the three theme choices itself: it must know whether the result is dark for the window chrome. */
@@ -421,6 +453,7 @@ static void go_hist(int pos) {
 void app_back(void) { go_hist(A.hist_pos - 1); }
 void app_forward(void) { go_hist(A.hist_pos + 1); }
 void app_reload(void) {
+    ui_file_icons_invalidate();
     if (A.searching) { fsearch_refresh(); fsearch_changed(); return; }
     if (A.loc == LOC_FOLDER) load_entry(A.path);
     else if (A.loc != LOC_OTHER) { char e[3] = { '@', (char)('0' + A.loc), 0 }; load_entry(e); }
@@ -1166,6 +1199,10 @@ int main(void) {
     memset(&A, 0, sizeof A);
     A.ui = cui_app_ui(g_app);
     A.hwnd = cui_app_native_window(g_app);
+    file_icons_message = RegisterWindowMessageW(file_icons_message_name);
+    if (file_icons_message) SetPropW(hwnd, file_icons_message_name, (HANDLE)1);
+    const SHChangeNotifyEntry changes = { NULL, TRUE };
+    assoc_notify = SHChangeNotifyRegister(hwnd, SHCNRF_ShellLevel, SHCNE_ASSOCCHANGED, WM_DFM_ASSOC_CHANGED, 1, &changes);
     ui_file_icons_set_notify(icons_notify, A.hwnd);
     dnd_init(A.hwnd, test_mode);
     fsz_start(sizes_notify);

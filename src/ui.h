@@ -151,7 +151,8 @@ void ui_popup_snapshot(FILE *f);
 bool ui_popup_open_any(cui_ctx *ui);
 bool ui_toast_alive(cui_ctx *ui, int id);
 void ui_popups_close_all(cui_ctx *ui);
-void app_path_of(int vis_index, char *out, size_t cap);
+bool app_path_of(int vis_index, char *out, size_t cap);
+void app_toggle_file_icons(void);
 bool app_is_narrow(void);
 void app_set_theme(int pref);              /* 0 system, 1 light, 2 dark */
 void app_set_search_open(bool open);
@@ -365,7 +366,7 @@ void ui_thumb_begin(void);
 bool ui_thumb_lookup(const char *path, uint64_t mtime, int px, ui_thumb *out);
 void ui_thumb_end(void);
 void ui_file_icons_set_notify(void (*notify)(void *ctx), void *ctx);
-void ui_file_icons_on_toggle(bool enabled);
+void ui_file_icons_invalidate(void);
 void ui_file_icons_shutdown(void);
 ui_art_kind ui_file_art_lookup(int vis_index, float logical_px, bool allow_thumbnail, ui_art *out);
 void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha);
