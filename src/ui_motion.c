@@ -298,8 +298,6 @@ static bool discard_closed(cui_ctx *ui) {
 }
 
 bool ui_motion_finish_frame(cui_ctx *ui) {
-    /* A second press can follow the trigger's release before CUI sees an idle mouse frame. */
-    if (ui->mreleased[0] && !ui->mdown[0]) ui->active = 0;
     bool discard = discard_closed(ui);
     int open = 0;
     for (int i = 0; i < count; i++) {
@@ -352,6 +350,8 @@ static void settled_hits(cui_ctx *ui, int i, cui_rect clip, float dx, float dy) 
 }
 
 void ui_motion_post_frame(cui_ctx *ui) {
+    /* CUI handles toast releases in end_frame. Drop the ended press before the next input. */
+    if (!ui->mdown[CUI_MOUSE_LEFT]) ui->active = 0;
     /* CUI swaps hits into prev_hits at the NEXT begin_frame. Edit the just-painted buffer. */
     for (;;) {
         entrance *e = NULL;
