@@ -1,10 +1,16 @@
 #define COBJMACROS
 #include "thumbs.h"
 #include <windows.h>
+#include <shlobj.h>
+#include <shellapi.h>
+#include <commctrl.h>
+#include <commoncontrols.h>
 #include <wincodec.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifndef DFM_TEST_WORK
 #define DFM_TEST_WORK "E:\\w\\dio-file-manager\\.agent-work\\console"
@@ -14,12 +20,30 @@
     __LINE__, #c, GetLastError()); exit(1); } } while (0)
 #define HR(call) CHECK(SUCCEEDED(call))
 
+thumbs_icon_image thumbs_test_render_icon(HICON icon);
+HANDLE thumbs_test_thread(thumbs_cache *c);
+static wchar_t long_dir[512], long_icon[512];
+static HANDLE extract_entered, extract_continue;
+static LONG hold_extract;
+
+void thumbs_test_before_icon_extract(void) {
+    if (InterlockedExchange(&hold_extract, 0)) {
+        SetEvent(extract_entered);
+        CHECK(WaitForSingleObject(extract_continue, 5000) == WAIT_OBJECT_0);
+    }
+}
+
 static void cleanup(void) {
     char path[1024];
     int i;
     DeleteFileA(SANDBOX "\\sample.png");
     DeleteFileA(SANDBOX "\\sample.jpg");
     DeleteFileA(SANDBOX "\\plain.txt");
+    DeleteFileA(SANDBOX "\\red.ico");
+    DeleteFileA(SANDBOX "\\blue.ico");
+    DeleteFileA(SANDBOX "\\missing-target.lnk");
+    if (*long_icon) DeleteFileW(long_icon);
+    if (*long_dir) RemoveDirectoryW(long_dir);
     for (i = 0; i < 500; ++i) {
         (void)snprintf(path, sizeof(path), SANDBOX "\\image-%03d.png", i);
         DeleteFileA(path);
@@ -115,6 +139,337 @@ static void check_pixels(const thumbs_image *image, int size, int png) {
     CHECK(png ? (top[3] >= 120 && top[3] <= 136) : top[3] == 255);
 }
 
+enum { ICON_EDGE = 32, XOR_BYTES = ICON_EDGE * ICON_EDGE * 4, AND_BYTES = ICON_EDGE * 4 };
+typedef struct icon_dib {
+    BITMAPINFOHEADER header;
+    BYTE pixels[XOR_BYTES];
+    BYTE mask[AND_BYTES];
+} icon_dib;
+
+static void icon_fixture(icon_dib *dib, BYTE red, BYTE blue, BYTE alpha) {
+    memset(dib, 0, sizeof(*dib));
+    dib->header = (BITMAPINFOHEADER){ sizeof(BITMAPINFOHEADER), ICON_EDGE, 2 * ICON_EDGE, 1, 32, BI_RGB };
+    /* A colored square at the upper center with a transparent surround. ICO DIBs are bottom-up. */
+    for (int y = 16; y < 28; ++y) {
+        for (int x = 8; x < 24; ++x) {
+            BYTE *p = dib->pixels + 4 * (y * ICON_EDGE + x);
+            p[0] = blue; p[1] = 38; p[2] = red; p[3] = alpha;
+        }
+    }
+}
+
+static void write_ico(const wchar_t *path, BYTE red, BYTE blue) {
+    icon_dib dib;
+    icon_fixture(&dib, red, blue, 255);
+    BYTE directory[] = { 0, 0, 1, 0, 1, 0, ICON_EDGE, ICON_EDGE, 0, 0, 1, 0, 32, 0,
+                         0, 0, 0, 0, 22, 0, 0, 0 };
+    DWORD size = sizeof(dib);
+    memcpy(directory + 14, &size, sizeof size);
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    DWORD written;
+    CHECK(WriteFile(f, directory, sizeof directory, &written, NULL) && written == sizeof directory);
+    CHECK(WriteFile(f, &dib, size, &written, NULL) && written == size);
+    CloseHandle(f);
+}
+
+static const BYTE *pixel(const thumbs_icon_image *im, int x, int y) {
+    CHECK(im->rgba && x >= 0 && x < im->width && y >= 0 && y < im->height);
+    return im->rgba + 4 * (y * im->width + x);
+}
+
+static void check_icon_alpha(void) {
+    icon_dib dib;
+    icon_fixture(&dib, 216, 32, 128);
+    HICON icon = CreateIconFromResourceEx((BYTE *)&dib, sizeof dib, TRUE, 0x30000, 0, 0, 0);
+    CHECK(icon);
+    thumbs_icon_image im = thumbs_test_render_icon(icon);
+    CHECK(im.width == 32 && im.height == 32 && im.native_px == 32);
+    const BYTE *p = pixel(&im, 16, 8);
+    CHECK(abs(p[0] - 216) <= 2 && abs(p[1] - 38) <= 2 && abs(p[2] - 32) <= 2 && p[3] == 128);
+    CHECK(!memcmp(pixel(&im, 16, 24), "\0\0\0\0", 4));
+    free((void *)im.rgba);
+    DestroyIcon(icon);
+
+    BYTE and_mask[32] = {0}, xor_mask[32] = {0};
+    memset(and_mask, 255, 16);
+    memset(xor_mask + 16, 255, 16);
+    icon = CreateIcon(GetModuleHandleW(NULL), 16, 16, 1, 1, and_mask, xor_mask);
+    CHECK(icon);
+    im = thumbs_test_render_icon(icon);
+    CHECK(im.width == 16 && im.height == 16);
+    CHECK(!memcmp(pixel(&im, 8, 3), "\0\0\0\0", 4));
+    p = pixel(&im, 8, 12);
+    CHECK(p[0] == 255 && p[1] == 255 && p[2] == 255 && p[3] == 255);
+    free((void *)im.rgba);
+    DestroyIcon(icon);
+    puts("PASS straight top-down RGBA for partial alpha and legacy 1-bit AND mask");
+}
+
+typedef struct icon_notifications {
+    HANDLE event;
+    LONG calls;
+} icon_notifications;
+
+static void icon_notify(void *ctx) {
+    icon_notifications *n = ctx;
+    InterlockedIncrement(&n->calls);
+    SetEvent(n->event);
+}
+
+static LONG notices(icon_notifications *n) { return InterlockedCompareExchange(&n->calls, 0, 0); }
+
+static thumbs_result wait_icon(thumbs_cache *c, icon_notifications *n, const thumbs_icon_key *key,
+                               thumbs_icon_image *im) {
+    ULONGLONG start = GetTickCount64();
+    for (;;) {
+        thumbs_result result = thumbs_icon_lookup(c, key, im);
+        if (result == THUMBS_READY || result == THUMBS_NONE) return result;
+        CHECK(GetTickCount64() - start < 10000);
+        WaitForSingleObject(n->event, 20);
+    }
+}
+
+static void hold_icon(thumbs_cache *c, const thumbs_icon_key *key) {
+    thumbs_icon_image im;
+    InterlockedExchange(&hold_extract, 1);
+    ULONGLONG start = GetTickCount64();
+    thumbs_result result;
+    while ((result = thumbs_icon_lookup(c, key, &im)) == THUMBS_MISSING) {
+        CHECK(GetTickCount64() - start < 1000);
+        Sleep(1);
+    }
+    CHECK(result == THUMBS_PENDING);
+    CHECK(WaitForSingleObject(extract_entered, 5000) == WAIT_OBJECT_0);
+    CHECK(stats(c).running == 1);
+}
+
+static int image_has_color(const thumbs_icon_image *im, bool red) {
+    int total = im->width * im->height;
+    for (int i = 0; i < total; ++i) {
+        const BYTE *p = im->rgba + 4 * i;
+        if (p[3] > 128 && p[red ? 0 : 2] > 175 && p[red ? 2 : 0] < 65) return 1;
+    }
+    return 0;
+}
+
+static void create_missing_target_link(const wchar_t *link_path, const wchar_t *icon_path) {
+    wchar_t target[1024];
+    wide(SANDBOX "\\target-does-not-exist.exe", target);
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    HR(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link));
+    HR(IShellLinkW_SetPath(link, target));
+    HR(IShellLinkW_SetIconLocation(link, icon_path, 0));
+    HR(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file));
+    HR(IPersistFile_Save(file, link_path, TRUE));
+    IPersistFile_Release(file);
+    IShellLinkW_Release(link);
+}
+
+static void check_shortcut_overlay(const wchar_t *path, const thumbs_icon_image *im) {
+    SHFILEINFOW sfi = {0};
+    UINT flags = SHGFI_SYSICONINDEX | SHGFI_OVERLAYINDEX | SHGFI_SMALLICON;
+    CHECK(SHGetFileInfoW(path, 0, &sfi, sizeof sfi, flags));
+    unsigned sys_only = (UINT)sfi.iIcon >> 24;
+    CHECK(SHGetFileInfoW(path, 0, &sfi, sizeof sfi,
+                         flags | SHGFI_ICON | SHGFI_SHELLICONSIZE | SHGFI_LINKOVERLAY));
+    unsigned with_icon = (UINT)sfi.iIcon >> 24;
+    CHECK(sfi.hIcon);
+    thumbs_icon_image with_arrow = thumbs_test_render_icon(sfi.hIcon);
+    DestroyIcon(sfi.hIcon);
+    IImageList *list = NULL;
+    HR(SHGetImageList(SHIL_SMALL, &IID_IImageList, (void **)&list));
+    HICON bare = ImageList_GetIcon((HIMAGELIST)list, (int)((UINT)sfi.iIcon & 0xFFFFFFu), ILD_TRANSPARENT);
+    IImageList_Release(list);
+    CHECK(bare);
+    thumbs_icon_image without_arrow = thumbs_test_render_icon(bare);
+    DestroyIcon(bare);
+    CHECK(im->width == without_arrow.width && im->height == without_arrow.height);
+    CHECK(im->width == with_arrow.width && im->height == with_arrow.height);
+    int arrow_pixels = 0;
+    for (int y = im->height / 2; y < im->height; ++y) {
+        for (int x = 0; x < im->width / 2; ++x) {
+            const BYTE *ref = pixel(&with_arrow, x, y);
+            if (ref[3] > 128 && !pixel(&without_arrow, x, y)[3] && pixel(im, x, y)[3] > 128) ++arrow_pixels;
+        }
+    }
+    CHECK(arrow_pixels > 0);
+    free((void *)with_arrow.rgba);
+    free((void *)without_arrow.rgba);
+    printf("PASS .lnk missing target, arrow (%d pixels), ImageList_GetIcon without v6 manifest; overlay indices %u / %u with ICON\n",
+           arrow_pixels, sys_only, with_icon);
+}
+
+static void check_icon_fallbacks(thumbs_cache *c, icon_notifications *n, thumbs_icon_image *im) {
+    const char *paths[] = { SANDBOX "\\absent.exe", "\\\\unreachable.invalid\\share\\absent.exe",
+                           "\\\\?\\UNC\\unreachable.invalid\\share\\absent.exe",
+                           "::{F22EE027-7273-4AFE-89AE-C9DEF69583EE}" };
+    thumbs_icon_key key = { NULL, "exe", 0, THUMBS_ICON_ASSOC, THUMBS_ICON_SMALL, 16 };
+    CHECK(wait_icon(c, n, &key, im) == THUMBS_READY);
+    BYTE expected[256 * 256 * 4];
+    size_t bytes = (size_t)im->width * (size_t)im->height * 4;
+    int width = im->width, height = im->height;
+    memcpy(expected, im->rgba, bytes);
+    for (size_t i = 0; i < _countof(paths); ++i) {
+        key.path = paths[i];
+        key.source = i == _countof(paths) - 1 ? THUMBS_ICON_TRASH : THUMBS_ICON_FILE;
+        CHECK(wait_icon(c, n, &key, im) == THUMBS_READY);
+        CHECK(im->width == width && im->height == height && !memcmp(im->rgba, expected, bytes));
+    }
+
+    wchar_t dir_suffix[228];
+    wmemset(dir_suffix, L'x', _countof(dir_suffix) - 1);
+    dir_suffix[_countof(dir_suffix) - 1] = 0;
+    CHECK(swprintf_s(long_dir, _countof(long_dir), L"\\\\?\\%hs\\%s", SANDBOX, dir_suffix) > 0);
+    CHECK(swprintf_s(long_icon, _countof(long_icon), L"%s\\file.ico", long_dir) > 0);
+    CHECK(wcslen(long_icon + 4) >= MAX_PATH);
+    CHECK(CreateDirectoryW(long_dir, NULL));
+    write_ico(long_icon, 216, 32);
+    char path[512];
+    CHECK(WideCharToMultiByte(CP_UTF8, 0, long_icon + 4, -1, path, sizeof path, NULL, NULL));
+    PIDLIST_ABSOLUTE pidl = NULL;
+    HRESULT parsed = SHParseDisplayName(long_icon + 4, NULL, &pidl, 0, NULL);
+    SHFILEINFOW file_info = {0};
+    bool has_icon = SUCCEEDED(parsed) && pidl && SHGetFileInfoW((const wchar_t *)pidl, 0, &file_info, sizeof file_info,
+                       SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_ICON | SHGFI_SHELLICONSIZE | SHGFI_OVERLAYINDEX);
+    CoTaskMemFree(pidl);
+    key = (thumbs_icon_key){ path, "ico", 0, THUMBS_ICON_FILE, THUMBS_ICON_LARGE, 32 };
+    thumbs_result actual = wait_icon(c, n, &key, im);
+    bool custom = false;
+    if (has_icon) {
+        CHECK(actual == THUMBS_READY);
+        IImageList *list = NULL;
+        HR(SHGetImageList(SHIL_LARGE, &IID_IImageList, (void **)&list));
+        HICON raw = ImageList_GetIcon((HIMAGELIST)list, (int)((UINT)file_info.iIcon & 0xFFFFFFu),
+                                      ILD_TRANSPARENT | INDEXTOOVERLAYMASK((UINT)file_info.iIcon >> 24));
+        IImageList_Release(list);
+        CHECK(raw);
+        thumbs_icon_image reference = thumbs_test_render_icon(raw);
+        DestroyIcon(raw);
+        CHECK(reference.width == im->width && reference.height == im->height &&
+              !memcmp(im->rgba, reference.rgba, (size_t)im->width * (size_t)im->height * 4));
+        free((void *)reference.rgba);
+        custom = image_has_color(im, true);
+    } else {
+        key.source = THUMBS_ICON_ASSOC;
+        CHECK(actual == wait_icon(c, n, &key, im));
+    }
+    if (file_info.hIcon) DestroyIcon(file_info.hIcon);
+
+    char *leaf = strrchr(path, '\\');
+    CHECK(leaf && strcpy_s(leaf + 1, sizeof path - (size_t)(leaf + 1 - path), "absent.exe") == 0);
+    key = (thumbs_icon_key){ path, "exe", 0, THUMBS_ICON_FILE, THUMBS_ICON_SMALL, 16 };
+    CHECK(wait_icon(c, n, &key, im) == THUMBS_READY);
+    CHECK(im->width == width && im->height == height && !memcmp(im->rgba, expected, bytes));
+    printf("PASS missing, UNC, Trash and long missing fallbacks; long existing file gave %s\n",
+           has_icon ? (custom ? "custom PIDL icon" : "generic Shell PIDL icon") : "association fallback");
+}
+
+static void check_icon_cache(void) {
+    check_icon_alpha();
+    icon_notifications n = { CreateEventW(NULL, FALSE, FALSE, NULL), 0 };
+    extract_entered = CreateEventW(NULL, FALSE, FALSE, NULL);
+    extract_continue = CreateEventW(NULL, FALSE, FALSE, NULL);
+    CHECK(n.event && extract_entered && extract_continue);
+    thumbs_cache *c = thumbs_icons_create(icon_notify, &n);
+    CHECK(c);
+    HANDLE thread = thumbs_test_thread(c);
+    CHECK(thread);
+    thumbs_icon_image im;
+    thumbs_icon_key key = { NULL, "", 0, THUMBS_ICON_ASSOC, THUMBS_ICON_SMALL, 16 };
+    CHECK(thumbs_icon_lookup(c, &key, &im) == THUMBS_NONE);
+    CHECK(notices(&n) == 0 && stats(c).queued == 0);
+    key.ext = ".txt";
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
+    const BYTE *shared = im.rgba;
+    key.ext = ".TXT"; key.target_px = 2; key.path = "ignored"; key.stamp = 12;
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && im.rgba == shared);
+    CHECK(notices(&n) == 1 && stats(c).cached == 1);
+    key.ext = "__dfm_noassoc_7f3b__";
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_NONE && !im.rgba);
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_NONE && notices(&n) == 2);
+    puts("PASS case-insensitive association key, cached unassociated miss, extensionless immediate miss");
+
+    wchar_t red[1024], blue[1024], link[1024];
+    wide(SANDBOX "\\red.ico", red);
+    wide(SANDBOX "\\blue.ico", blue);
+    wide(SANDBOX "\\missing-target.lnk", link);
+    write_ico(red, 216, 32);
+    write_ico(blue, 32, 216);
+    create_missing_target_link(link, red);
+    uint64_t stamp = modified(SANDBOX "\\red.ico");
+    char copied_path[] = SANDBOX "\\red.ico";
+    key = (thumbs_icon_key){ copied_path, "ico", stamp, THUMBS_ICON_FILE, THUMBS_ICON_LARGE, 32 };
+    hold_icon(c, &key);
+    copied_path[0] = '!';
+    key.path = SANDBOX "\\red.ico";
+    SetEvent(extract_continue);
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && image_has_color(&im, true));
+    key.path = SANDBOX "\\blue.ico"; key.stamp = modified(key.path);
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && image_has_color(&im, false));
+
+    HANDLE f = CreateFileW(red, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    uint64_t new_stamp = stamp + 10000000;
+    FILETIME ft = { (DWORD)new_stamp, (DWORD)(new_stamp >> 32) };
+    CHECK(SetFileTime(f, NULL, NULL, &ft));
+    CloseHandle(f);
+    key.path = SANDBOX "\\red.ico"; key.stamp = modified(key.path);
+    CHECK(key.stamp != stamp);
+    LONG before = notices(&n);
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && image_has_color(&im, true));
+    CHECK(notices(&n) == before + 1);
+    key.tier = THUMBS_ICON_JUMBO; key.target_px = 144;
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
+    CHECK(im.low_res && im.native_px <= 56 && im.width == im.native_px);
+    CHECK(pixel(&im, im.width / 2, im.height / 4)[3] > 128);
+    printf("PASS per-file ICO pixels, copied path, mtime change, Jumbo legacy re-extracted at %d px\n", im.native_px);
+
+    key = (thumbs_icon_key){ SANDBOX "\\missing-target.lnk", "lnk", 0, THUMBS_ICON_FILE, THUMBS_ICON_SMALL, 16 };
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
+    check_shortcut_overlay(link, &im);
+    key.tier = THUMBS_ICON_JUMBO; key.target_px = 144;
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && im.low_res && im.native_px <= 56);
+    check_icon_fallbacks(c, &n, &im);
+
+    key.stamp++;
+    hold_icon(c, &key);
+    before = notices(&n);
+    thumbs_icons_reset(c);
+    CHECK(stats(c).cached == 0);
+    CHECK(thumbs_icon_lookup(c, &key, &im) == THUMBS_PENDING);
+    CHECK(stats(c).queued == 1);
+    SetEvent(extract_continue);
+    CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
+    CHECK(notices(&n) == before + 1 && stats(c).cached == 1);
+    Sleep(30);
+    bool measure_idle = GetEnvironmentVariableW(L"DFM_TEST_ICON_IDLE_LONG", NULL, 0) != 0;
+    for (int i = 0; i < (measure_idle ? 5 : 1); ++i) {
+        ULONG64 cycles_before, cycles_after;
+        CHECK(QueryThreadCycleTime(thread, &cycles_before));
+        CHECK(WaitForSingleObject(thread, measure_idle ? 30000 : 250) == WAIT_TIMEOUT);
+        CHECK(QueryThreadCycleTime(thread, &cycles_after) && cycles_before == cycles_after);
+    }
+    if (measure_idle) puts("PASS zero icon worker CPU cycles in five 30-second idle windows");
+    CHECK(notices(&n) == before + 1);
+
+    key.stamp++;
+    hold_icon(c, &key);
+    before = notices(&n);
+    ULONGLONG start = GetTickCount64();
+    thumbs_icons_close(c);
+    CHECK(GetTickCount64() - start < 250 && WaitForSingleObject(thread, 0) == WAIT_TIMEOUT);
+    SetEvent(extract_continue);
+    CHECK(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0);
+    CHECK(notices(&n) == before);
+    CloseHandle(thread);
+    CloseHandle(extract_entered);
+    CloseHandle(extract_continue);
+    CloseHandle(n.event);
+    puts("PASS reset suppresses stale completion, zero settled worker cycles, close detaches while work is in flight");
+}
+
 int main(void) {
     IWICImagingFactory *wic = NULL;
     thumbs_cache *c;
@@ -182,6 +537,7 @@ int main(void) {
     CHECK(s.queued == 0);
     puts("PASS rapid scrolling stays bounded and off-screen requests are dropped");
     thumbs_destroy(c);
+    check_icon_cache();
     CoUninitialize();
     return 0;
 }
