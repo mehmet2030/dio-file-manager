@@ -113,7 +113,7 @@ def modified_key(a, key, mods):
 def quiet(a, seconds=.4):
     from watch_smoke import cpu_seconds
 
-    time.sleep(.85)  # let the tooltip, any startup notifications and the entrance settle
+    time.sleep(.85)  # let startup notifications and the entrance settle
     before = a.frame_log()[-1][0]
     started = time.monotonic()
     cpu_before = cpu_seconds(a.proc.pid)
@@ -140,8 +140,12 @@ def main_menu(folder):
         a.key(27)
         click_first(a, lambda: a.press(trigger), (x + w / 2, y + h - 1), lambda s: not s['popups'])
         opening(a, lambda: a.press(trigger))
-        assert a.snap()['popups'] == 1
+        s = a.snap()
+        assert s['popups'] == 1
+        # The trigger's CUI tooltip has its own hover timer, including on main.
+        a.msg(0x200, 0, a.point(s['vw'] / 2, s['vh'] - 72))
         quiet(a, seconds=20)
+        assert a.snap()['popups'] == 1
         opening(a, lambda: a.tap(27))
         assert not a.snap()['popups']
         quiet(a, seconds=20)
@@ -199,7 +203,8 @@ def sibling_swap(a, trigger):
     collect(lambda: len((s := a.snap())['cascades']) == 2 and s['cascades'][1]['rows'][0]['label'] == 'A',
             'Shell sibling fixture did not load')
     rows = a.snap()['cascades'][1]['rows']
-    first = opening(a, lambda: a.press(midpoint(rows[0]['r'])))
+    x, y, w, h = rows[0]['r']
+    first = opening(a, lambda: a.press((x + w / 2, y + h - 1)))
     assert a.frame_log()[-1][0] == first[0], 'Missed first cascade layout'
     last = opening(a, lambda: a.press(midpoint(rows[1]['r'])))
     assert last[1] - first[1] < .095, 'Sibling swap missed the entrance window'
@@ -266,12 +271,12 @@ def capture_strips(folder, output):
                     timestamp=datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
                     sha256=hashlib.sha256(path.read_bytes()).hexdigest(), **extra)
 
-    def capture(tag, group, theme, size, prepare, close=None, reduced=False, **env):
+    def capture(tag, group, theme, size, prepare, close=None, reduced=False, sample_ms=(40, 80), **env):
         directory = output / tag
         directory.mkdir(parents=True)
         with app(tag, folder, theme, size, DFM_TEST_STRIP=directory,
                  DFM_TEST_ANIMATIONS='off' if reduced else '', **env) as a:
-            with preserved_clipboard(a.hwnd) if tag in ('file-operations', 'conflict') else nullcontext():
+            with preserved_clipboard(a.hwnd) if tag == 'file-operations' else nullcontext():
                 action, ready = prepare(a)
                 (directory / 'arm').touch()
                 first = opening(a, action)
@@ -282,40 +287,49 @@ def capture_strips(folder, output):
                 settled_path = directory / 'settled.png'
                 settled.save(settled_path)
                 settled_frame = a.frame_log()[-1]
-                raw = sorted(directory.glob('strip-*.png'))
+                raw = captures(a, directory)
                 assert len(raw) >= (1 if reduced else 3), (tag, len(raw))
-                with Image.open(raw[0]) as image:
+                first_path, first_frame = raw[0]
+                assert first_frame == first[0], (tag, 'capture missed first presented frame')
+                with Image.open(first_path) as image:
                     changed = ImageChops.difference(image.convert('RGB'), settled).getbbox()
                 assert bool(changed) != reduced, (tag, 'first-versus-settled pixels')
-                selected = [(raw[0], 'Frame 1')]
+                frames = {n: t for n, t, _ in a.frame_log()}
+                selected = [(first_path, first_frame, 'Frame 1')]
                 if not reduced:
-                    selected.append((raw[len(raw) // 2], 'During entry'))
-                selected.append((settled_path, '160 ms' if reduced else 'Settled'))
+                    pairs = [(p, q) for i, p in enumerate(raw[1:]) for q in raw[i + 2:]]
+                    def timing_error(pair):
+                        return sum(abs((frames[n] - first[1]) * 1000 - goal)
+                                   for (_, n), goal in zip(pair, sample_ms))
+                    selected.extend((p, n, 'During entry') for p, n in min(pairs, key=timing_error))
+                selected.append((settled_path, settled_frame[0], '160 ms' if reduced else 'Settled'))
                 if close:
                     finish = close(a, s)
-                    cleared = collect(lambda: sorted(directory.glob('strip-*.png'))[len(raw):],
-                                      f'{tag}: close frame missing')[0]
+                    cleared, frame = collect(lambda: captures(a, directory)[len(raw):],
+                                             f'{tag}: close frame missing')[0]
                     finish(cleared)
-                    selected.append((cleared, 'Close + 1 frame'))
-                frames = {int(n): t for n, t, _ in a.frame_log()}
-                captures = {int(parts[2]): int(parts[1])
-                            for line in a.base.with_suffix('.frames').read_text().splitlines()
-                            if (parts := line.split()) and parts[0] == 'P'}
-                assert captures[0] == first[0], (tag, 'capture missed first presented frame')
-                images = []
-                for path, label in selected:
-                    n, t = settled_frame[:2]
-                    if path != settled_path:
-                        n = captures[int(path.stem.removeprefix('strip-'))]
-                        t = frames[n]
-                    info = metadata(path, label=label, frame=n, time_seconds=t,
-                                    elapsed_ms=round((t - first[1]) * 1000, 1))
+                    selected.append((cleared, frame, 'Close + 1 frame'))
+                frames = {n: t for n, t, _ in a.frame_log()}
+
+                def frame_info(path, n, label):
+                    info = metadata(path, label=label, frame=n, time_seconds=frames[n],
+                                    elapsed_ms=round((frames[n] - first[1]) * 1000, 1))
                     expected = tuple(round(int(v) * s['chrome']['scale']) for v in size.split('x'))
                     assert (info['width'], info['height']) == expected, (tag, info, expected)
-                    images.append(info)
-                group.append(dict(scene=tag, theme=theme, frames=images))
+                    return info
+
+                images = [frame_info(*frame) for frame in selected]
+                used = {p for p, _, _ in selected}
+                extra = [frame_info(p, n, 'Captured') for p, n in captures(a, directory) if p not in used]
+                group.append(dict(scene=tag, theme=theme, frames=images, extra_captures=extra))
                 stamp = s['build_version'].split()[-1]
                 assert stamp == '+' + commit[:7], (tag, stamp, commit)
+                print(f'{tag}: {[frame["elapsed_ms"] for frame in images]} ms', flush=True)
+
+    def captures(a, directory):
+        return [(directory / f'strip-{int(parts[2]):02d}.png', int(parts[1]))
+                for line in a.base.with_suffix('.frames').read_text().splitlines()
+                if (parts := line.split()) and parts[0] == 'P' and len(parts) == 3]
 
     def menu(a):
         s, image = a.picture()
@@ -350,31 +364,46 @@ def capture_strips(folder, output):
         r = min(r for r in a.snap()['chrome']['nodrag'] if r[1] < 46)
         return lambda: a.press(midpoint(r)), lambda s: s['overlay']
 
-    def context(a, edge=False):
-        point = (a.snap()['vw'] - 35, a.snap()['vh'] - (54 if edge else 220))
+    def context(a):
+        s = a.snap()
+        point = (s['vw'] - 35, s['vh'] - 220)
         return lambda: a.press(point, right=True), lambda s: len(s['cascades']) == 1
 
-    def cascade(a, sibling=False):
-        a.rclick(*a.cell_xy(a.snap()['names'].index('Projects')))
-        a.menu_choose('More Options')
-        s = wait_state(a, lambda s: len(s['cascades']) == 2 and s['cascades'][1]['rows'][0]['r'][3],
+    def cascade_action(a, label, left=False):
+        from shellmenu_smoke import highlight
+
+        a.rclick(*a.cell_xy(a.snap()['cols'] - 1 if left else 0))
+        highlight(a, label)
+        return lambda: a.tap(39)
+
+    def first_cascade(a, left=False):
+        action = cascade_action(a, 'AI', left)
+
+        def ready(s):
+            levels = s['cascades']
+            if len(levels) != 2:
+                return False
+            assert (levels[1]['rect'][0] < levels[0]['rect'][0]) == left, levels
+            return True
+        return action, ready
+
+    def sibling_switch(a):
+        cascade_action(a, 'More Options')()
+        s = wait_state(a, lambda s: len(s['cascades']) == 2 and s['cascades'][1]['rows'][0]['label'] == 'A',
                        'Shell cascade did not load')
         rows = s['cascades'][1]['rows']
-        if sibling:
-            a.click(*midpoint(rows[0]['r']))
-            wait_state(a, lambda s: len(s['cascades']) == 3, 'First sibling did not open')
-        point = midpoint(rows[int(sibling)]['r'])
-        name = 'B loaded' if sibling else 'X'
-        return lambda: a.press(point), lambda s: len(s['cascades']) == 3 and s['cascades'][2]['rows'][0]['label'] == name
+        a.click(*midpoint(rows[0]['r']))
+        wait_state(a, lambda s: len(s['cascades']) == 3, 'First sibling did not open')
+        time.sleep(.10)
+        return lambda: a.press(midpoint(rows[1]['r'])), lambda s: (
+            len(s['cascades']) == 3 and s['cascades'][2]['rows'][0]['label'] == 'B loaded')
 
-    def job(a, conflict=False):
+    def job(a):
         target = folder / 'target'
         target.mkdir(exist_ok=True)
-        a.cell(a.snap()['names'].index('copy.txt'))
+        a.cell(a.snap()['names'].index('larger-copy.txt'))
         a.key(ord('C'), (17,))
         a.path(target)
-        if conflict:
-            return lambda: modified_key(a, ord('V'), (17,)), lambda s: s['act'] & 8
         a.key(ord('V'), (17,))
         s = wait_state(a, lambda s: s['jobs'] and s['job_button'][3], 'File Operations button missing')
         return lambda: a.press(midpoint(s['job_button'])), lambda s: s['job_pop']
@@ -384,20 +413,14 @@ def capture_strips(folder, output):
             a.cell(a.snap()['names'].index('copy.txt'))
         return lambda: modified_key(a, code, mods), ready
 
-    def close_with(a, point, ready, key_code=27):
-        if point:
-            a.press(midpoint(point))
-        else:
-            a.tap(key_code)
+    def close_with(a, point, ready):
+        a.press(midpoint(point))
         return lambda _: wait_state(a, ready, 'Surface stayed open on close')
 
     def why(a):
-        # The offer and the running status share one entrance; wait for the full answer card.
-        a.cell(a.snap()['names'].index('copy.txt'))
-        a.key(0x71)
-        a.key(27)
         a.cell(a.snap()['names'].index('cache-x'))
         wait_state(a, lambda s: s['ghost']['why']['state'] == 1, 'Why offer did not appear')
+        time.sleep(.14)  # let the offer settle before arming for the answer
         a.keys((16,))
         return lambda: a.tap(0xBF), lambda s: s['ghost']['why']['state'] == 3
 
@@ -409,18 +432,21 @@ def capture_strips(folder, output):
     capture('main-menu', groups[0], dark, wide, menu, close_menu)
     capture('top-view-options', groups[0], dark, wide, view)
     capture('bottom-view-options', groups[1], light, '360x280', view)
-    capture('narrow-sidebar-sheet', groups[1], light, '390x700', sidebar)
+    capture('narrow-sidebar-sheet', groups[1], light, '390x700', sidebar, sample_ms=(50, 100))
     capture('right-click', groups[2], dark, wide, context)
-    for tag, sibling in (('cascade', False), ('sibling-switch', True)):
-        capture(tag, groups[2], dark, wide, lambda a: cascade(a, sibling),
-                DFM_TEST_SHELL_MENU='sibling-return')
-    capture('edge-flip', groups[2], light, '360x280', lambda a: context(a, edge=True))
-    capture('file-operations', groups[3], light, wide, job,
-            lambda a, s: close_with(a, None, lambda s: not s['job_pop']), DFM_TEST_COPY_DELAY_MS=2000)
-    capture('delete', groups[3], dark, wide, lambda a: key(a, 46, lambda s: s['act'] & 8, True, (16,)),
+    shell = dict(DFM_TEST_SHELL_MENU='sibling-return')
+    capture('cascade', groups[2], dark, wide, first_cascade)
+    capture('sibling-switch', groups[2], dark, wide, sibling_switch, **shell)
+    capture('edge-flip', groups[2], light, '360x280', lambda a: first_cascade(a, left=True))
+    with (folder / 'larger-copy.txt').open('wb') as file:
+        file.truncate(32 * 1024 * 1024)
+    capture('file-operations', groups[3], light, wide, job, DFM_TEST_COPY_DELAY_MS=500)
+
+    def delete(a):
+        return key(a, 46, lambda s: s['act'] & 8, True, (16,))
+
+    capture('delete', groups[3], dark, wide, delete,
             lambda a, s: close_with(a, s['action_rects'][0], lambda s: not (s['act'] & 8)))
-    capture('conflict', groups[3], dark, wide, lambda a: job(a, conflict=True),
-            lambda a, s: close_with(a, s['action_rects'][2], lambda s: not s['jobs']))
     capture('f2-rename', groups[4], dark, wide, lambda a: key(a, 0x71, lambda s: s['act'] & 1, True))
     capture('ctrl-f-search', groups[4], dark, wide, lambda a: key(a, ord('F'), lambda s: s['search'], mods=(17,)))
     ghost_smoke.set_mode('why-safe')
@@ -429,7 +455,9 @@ def capture_strips(folder, output):
     capture('why-card', groups[4], dark, wide, why,
             DFM_TEST_AGENT=f'python -I "{ghost_smoke.STUB}"', DFM_TEST_NO_AGENTS='1',
             DFM_STUB_MODE=ghost_smoke.MODE, DFM_STUB_PID=ghost_smoke.PID)
-    capture('reduced-motion', groups[5], dark, wide, menu, reduced=True)
+    for tag, prepare in (('menu', menu), ('view', view), ('context', context),
+                         ('cascade', first_cascade), ('delete', delete)):
+        capture(f'reduced-{tag}', groups[5], dark, wide, prepare, reduced=True)
 
     strips = []
     for index, group in enumerate(groups, 1):
