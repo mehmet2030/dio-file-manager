@@ -335,8 +335,14 @@ def check_idle(app, seconds=8):
     wakes = app.snap()['icon_wakes']
 
     def sample(flaps):
-        time.sleep(1)
         start = len(frames(app))
+        # A fixed one-second wait can consume the quiet gap after a display restore.
+        for _ in range(4):
+            time.sleep(.25)
+            current = len(frames(app))
+            if current == start:
+                break
+            start = current
         cpu_start = cpu_seconds(app.proc.pid)
         time.sleep(seconds)
         cpu_delta = cpu_seconds(app.proc.pid) - cpu_start

@@ -1052,7 +1052,9 @@ static void test_snapshot(const char *base) {
 }
 
 static void window_frame(cui_ctx *ui, void *user) {
-    (void)ui;
+    /* A minimized window has no layout and should keep its pre-minimize geometry. */
+    cui_vec2 viewport = cui_viewport_size(ui);
+    if (viewport.x <= 0 || viewport.y <= 0) return;
     static int frames;
     A.frame_no++;
     LARGE_INTEGER t0, t1, hz;
