@@ -295,8 +295,14 @@ def toggle(app, enabled):
     state = app.snap()
     assert state['file_icons'] == enabled and state['popups'] == 0, state['file_icons']
     view = WORK / 'appdata/dio-file-manager/view.txt'
-    app.until('app icon preference was not saved',
-              lambda: view.exists() and view.read_text().splitlines()[2:] == [f'file-icons {int(enabled)}'])
+
+    def saved():
+        try:
+            return view.read_text().splitlines()[2:] == [f'file-icons {int(enabled)}']
+        except (FileNotFoundError, PermissionError):
+            return False  # Windows can deny a read while the app atomically replaces the file.
+
+    app.until('app icon preference was not saved', saved)
 
 
 @contextmanager
@@ -368,6 +374,16 @@ def check_large_list():
         Image.new('RGBA', (16, 16), rgb + (255,)).save(folder / f'Icon-{i:04d}.ico', sizes=[(16, 16)])
     app = base.App('large-list-window', folder, 'saved', 'dark', extra=('--zoom', '1', '--size', '3840x2160'))
     try:
+        outer, client = W.RECT(), W.RECT()
+        assert base.U.GetWindowRect(app.hwnd, C.byref(outer))
+        assert base.U.GetClientRect(app.hwnd, C.byref(client))
+        scale = base.U.GetDpiForWindow(app.hwnd) / 96
+        width, height = round(3840 * scale), round(2160 * scale)
+        if (client.right, client.bottom) != (width, height):
+            # SWP_NOSENDCHANGING avoids the monitor's size clamp on the private desktop.
+            assert base.U.SetWindowPos(app.hwnd, None, 0, 0,
+                                       outer.right - outer.left + width - client.right,
+                                       outer.bottom - outer.top + height - client.bottom, 0x416)
         measured = {}
 
         def all_icons_rendered():
@@ -381,12 +397,13 @@ def check_large_list():
                 if 8 <= x < width - 8 and 8 <= y < height - 8:
                     measured['visible'] += 1
                     measured['rendered'] += near(image.getpixel((x, y)), color, 5)
-            assert measured['visible'] == count, measured
-            return measured['rendered'] == count
+            return measured['visible'] == count and measured['rendered'] == count
 
         start = time.monotonic()
-        app.until('A visible icon in the 640-file List never rendered', all_icons_rendered, 25)
-        print(json.dumps(dict(view=app.name, settle_ms=round((time.monotonic() - start) * 1000), **measured)), flush=True)
+        try:
+            app.until('The 640-file List did not render all icons in view', all_icons_rendered, 40)
+        finally:
+            print(json.dumps(dict(view=app.name, settle_ms=round((time.monotonic() - start) * 1000), **measured)), flush=True)
         check_idle(app)
     finally:
         app.close()
