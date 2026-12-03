@@ -1108,12 +1108,14 @@ static void window_frame(cui_ctx *ui, void *user) {
         char every[16];
         int step = GetEnvironmentVariableA("DFM_TEST_STRIP_EVERY", every, sizeof every) ? atoi(every) : 1;
         if (strip_n < 14 && GetEnvironmentVariableA("DFM_TEST_STRIP", dir, sizeof dir) && (overlay_motion || ui_grid_gliding() || A.zv != zv_before || (!A.sidebar_docked && !A.sidebar_gone))) {
+            bool raw = GetEnvironmentVariableA("DFM_TEST_STRIP_RAW", NULL, 0) != 0;
+            static double next_raw_frame;
             char file[FS_PATH_MAX + 32];
             snprintf(file, sizeof file, "%s\\arm", dir);   /* pictures start once the test creates this file */
-            if (GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES && skipped++ % (step < 1 ? 1 : step) == 0) {
-                bool raw = GetEnvironmentVariableA("DFM_TEST_STRIP_RAW", NULL, 0) != 0;
+            if ((!raw || cui_time(ui) >= next_raw_frame) && GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES && skipped++ % (step < 1 ? 1 : step) == 0) {
                 snprintf(file, sizeof file, "%s\\strip-%02d.%s", dir, strip_n, raw ? "rgba" : "png");
                 if (ui_window_screenshot(g_app, file, raw)) {
+                    if (raw) next_raw_frame = cui_time(ui) + 0.012;  /* Spread the capture budget across fast frames. */
                     fprintf(A.frame_log, "P %u %d\n", A.frame_no, strip_n++);
                     fflush(A.frame_log);
                 }
