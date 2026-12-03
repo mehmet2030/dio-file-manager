@@ -1,3 +1,9 @@
+add_executable(dfm-motion-tests test_motion.c ../src/ui_motion.c)
+target_include_directories(dfm-motion-tests PRIVATE ../src ${cui_SOURCE_DIR}/src)
+target_compile_definitions(dfm-motion-tests PRIVATE CUI_TEXT_SHAPING WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(dfm-motion-tests PRIVATE cui::cui user32)
+add_test(NAME dfm-motion COMMAND dfm-motion-tests)
+
 add_executable(dfm-ops-tests test_ops.c
   ../src/ops.c ../src/clip.c ../src/trash.c
   ../src/search.c ../src/keymatch.c ../src/recent.c ../src/shell.c ../src/dlgtext.c)

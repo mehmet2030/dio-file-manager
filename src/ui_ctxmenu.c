@@ -1,14 +1,14 @@
 /* The context menu at the pointer, with a width of its own. CUI's cui_context_menu_begin takes the width of the
  * element it opens on, so in the list view and in an empty folder it spanned the whole view. This is the same
  * popup, opened at the pointer with no anchor element, so it is as narrow as the menu in the grid view.
- * It uses CUI's internal popup calls (CUI is pinned to one commit); it is kept in a file of its own for that, and it is the
- * only file that includes CUI's private header: every cui__ call of the app is here. */
+ * The custom cascade uses the pinned CUI popup and input internals. */
 #include <cui_internal.h>
 #include <platform/cui_platform.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "clip.h"
 #include "dlgtext.h"
 
@@ -83,13 +83,15 @@ static bool cascade_begin(cui_ctx *ui, int d, cui_id id) {
     cui_popup *p = cui__popup_get(ui, id, false);
     if (!p || !p->open) return false;
     bool escape = ui->kpressed[CUI_KEY_ESCAPE]; ui->kpressed[CUI_KEY_ESCAPE] = 0;
-    bool shown = cui__popup_begin(ui, id, 0, CUI_PLACE_RIGHT_START, CUI_MIN(280, ui->vw - 24), 6, 0, false);
+    bool shown = ui_motion_popup_begin(ui, id, 0, CUI_PLACE_RIGHT_START, CUI_MIN(280, ui->vw - 24), 6, 0, false,
+        d ? UI_MOTION_CASCADE_S : UI_MOTION_CTX_S, d ? -UI_MOTION_CASCADE_DX * cascade[d].dir : 0,
+        d ? 0 : UI_MOTION_POP_DY, d ? UI_MOTION_CASCADE_A0 : UI_MOTION_PANEL_A0);
     ui->kpressed[CUI_KEY_ESCAPE] = escape;
     if (!shown) return false;
     cascade_depth = d;
     cascade_level *l = cascade + d;
     l->id = id; l->count = 0; l->icons = true; l->rect = cui_get_rect(ui, id);
-    cui_node *n = &ui->nodes[cui__current(ui)]; n->scale = n->opacity = 1; n->ty = 0; n->max_h = CUI_MIN(420, ui->vh - 16);
+    ui->nodes[cui__current(ui)].max_h = CUI_MIN(420, ui->vh - 16);
     cui_box box = {.width = CUI_FILL, .height = CUI_FIT};
     int scroll = cui__scroll_begin_ex(ui, cascade_scroll(d), &box, false);
     ui->nodes[scroll].max_h = CUI_MIN(408, ui->vh - 28); l->view = cui_get_rect(ui, cascade_scroll(d));
@@ -590,7 +592,8 @@ bool popover_menu_begin(cui_ctx *ui, const char *id, int placement, float width,
     cui_popup *p = cui__popup_get(ui, pid, false);
     if (!p) return false;
     if (!p->anchor || p->opened_frame + 1 >= ui->frame) p->anchor = ui->last_id;
-    return cui__popup_begin(ui, pid, p->anchor, placement, width, pad, gap, true);
+    return ui_motion_popup_begin(ui, pid, p->anchor, placement, width, pad, gap, true,
+        UI_MOTION_MENU_S, 0, UI_MOTION_PANEL_DY, UI_MOTION_PANEL_A0);
 }
 
 void ctxmenu_end(cui_ctx *ui) {
@@ -618,7 +621,6 @@ void ui_menu_eat_activation(void) { A.ui->kpressed[CUI_KEY_ENTER] = A.ui->kpress
 
 void ui_view_options_surface(void) {
     cui_node *n = &A.ui->nodes[cui__current(A.ui)];
-    n->opacity = 1; n->scale = 1; n->ty = 0;
     float room = A.ui->vh - 64.0f;
     n->max_h = room > 520.0f ? 520.0f : (room > 160.0f ? room : 160.0f);
 }

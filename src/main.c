@@ -12,6 +12,7 @@
 #include <wchar.h>
 #include <cui/cui_render.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "growth.h"
 #include "keymatch.h"
 #include "agent.h"
@@ -186,9 +187,9 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return TRUE;
         }
     }
-    if (m == WM_SETTINGCHANGE && A.ui && A.theme_pref == 0) {
-        app_set_theme(0);
-        cui_request_redraw(A.ui);
+    if (m == WM_SETTINGCHANGE && A.ui) {
+        if (A.theme_pref == 0) app_set_theme(0);
+        ui_motion_settings_changed(A.ui);
     }
     /* Preserve Ctrl at event time, even if it is released before the next frame. */
     if (m == WM_MOUSEWHEEL && (LOWORD(w) & MK_CONTROL) && A.ui) {
@@ -774,7 +775,7 @@ static void sidebar_step(float vw) {
     float to = s.want ? full : 0;
     if (s.moving) {
         double t = (now - s.t0) / s.dur;
-        if (t >= 1) s.moving = false;
+        if (t >= 1 || !app_animations()) s.moving = false;
         else {
             float e = 1.0f - (float)((1 - t) * (1 - t) * (1 - t));
             A.sidebar_px = s.from + (to - s.from) * e;
@@ -814,6 +815,7 @@ static void frame(void) {
     chrome_begin_frame();
     dnd_frame_begin();
     ui_loading_frame_begin();
+    ui_motion_sync_frame(ui);
     menu_frame_begin();
     act_pre_frame();
     poll_list();
@@ -864,10 +866,10 @@ static void frame(void) {
         }
         if (A.sidebar_docked) ui_sidebar_edge_nodrag(vp.y);
     }
-    if (narrow && A.sidebar_open) {
-        if (cui_sheet_begin(ui, "Dio File Manager", &A.sidebar_open, &(cui_sheet_opts){ .side = CUI_SIDE_LEFT, .size = fminf((float)A.sidebar_w, 0.85f * vp.x) })) {
+    if (narrow) {
+        if (ui_motion_sheet_begin(ui, "Dio File Manager", &A.sidebar_open, &(cui_sheet_opts){ .side = CUI_SIDE_LEFT, .size = fminf((float)A.sidebar_w, 0.85f * vp.x) })) {
             ui_sidebar_places();
-            cui_sheet_end(ui);
+            ui_motion_sheet_end(ui, A.sidebar_open);
         }
     }
     ui_crash_frame();
@@ -970,9 +972,13 @@ static void json_text(FILE *f, const char *s) {
 static void test_snapshot(const char *base) {
     char request[FS_PATH_MAX + 16], output[FS_PATH_MAX + 16];
     snprintf(request, sizeof request, "%s.request", base);
-    if (GetFileAttributesA(request) == INVALID_FILE_ATTRIBUTES) return;
-    snprintf(output, sizeof output, "%s.png", base);
-    ui_window_screenshot(g_app, output);
+    if (GetFileAttributesA(request) != INVALID_FILE_ATTRIBUTES) {
+        snprintf(output, sizeof output, "%s.png", base);
+        ui_window_screenshot(g_app, output);
+    } else {
+        snprintf(request, sizeof request, "%s.state", base);
+        if (GetFileAttributesA(request) == INVALID_FILE_ATTRIBUTES) return;
+    }
     snprintf(output, sizeof output, "%s.json", base);
     FILE *f = fopen(output, "w");
     if (!f) return;
@@ -1072,9 +1078,13 @@ static void window_frame(cui_ctx *ui, void *user) {
     frame();
     delete_focus_moved = false;
     cmp_frame_end();
+    bool overlay_motion = ui_motion_finish_frame(ui);
     QueryPerformanceCounter(&t1);
+    cui_end_frame(ui);
+    ui_motion_post_frame(ui);
     QueryPerformanceFrequency(&hz);
     if (A.frame_log) {   /* test mode: one line per drawn frame, so checks can see motion and idleness */
+        if (overlay_motion) fprintf((FILE *)A.frame_log, "M %u\n", A.frame_no);
         fprintf((FILE *)A.frame_log, "%.4f %u %.4f %.2f %d %d %d %.2f %.2f %.3f\n", cui_time(A.ui), A.frame_no, A.zv, app_icon_size(), A.cols, app_zoom_busy() || ui_grid_gliding() || (!A.sidebar_docked && !A.sidebar_gone),
                 A.probe_idx, A.probe_x, A.probe_y, (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)hz.QuadPart);
         fflush((FILE *)A.frame_log);
@@ -1084,7 +1094,7 @@ static void window_frame(cui_ctx *ui, void *user) {
         static int skipped;   /* DFM_TEST_STRIP_EVERY=n: keep every nth moving frame, so 14 pictures span a slowed motion */
         char every[16];
         int step = GetEnvironmentVariableA("DFM_TEST_STRIP_EVERY", every, sizeof every) ? atoi(every) : 1;
-        if (strip_n < 14 && GetEnvironmentVariableA("DFM_TEST_STRIP", dir, sizeof dir) && (ui_grid_gliding() || A.zv != zv_before || (!A.sidebar_docked && !A.sidebar_gone))) {
+        if (strip_n < 14 && GetEnvironmentVariableA("DFM_TEST_STRIP", dir, sizeof dir) && (overlay_motion || ui_grid_gliding() || A.zv != zv_before || (!A.sidebar_docked && !A.sidebar_gone))) {
             char file[FS_PATH_MAX + 32];
             snprintf(file, sizeof file, "%s\\arm", dir);   /* pictures start once the test creates this file */
             if (GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES && skipped++ % (step < 1 ? 1 : step) == 0) {
@@ -1215,6 +1225,7 @@ int main(void) {
     test_window_proc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)test_input_proc);
     memset(&A, 0, sizeof A);
     A.ui = cui_app_ui(g_app);
+    ui_motion_init(A.ui, test_mode);
     A.hwnd = cui_app_native_window(g_app);
     file_icons_message = RegisterWindowMessageW(file_icons_message_name);
     if (file_icons_message) SetPropW(hwnd, file_icons_message_name, (HANDLE)1);

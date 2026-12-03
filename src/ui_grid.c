@@ -340,7 +340,7 @@ static void glide_plan(cui_ctx *ui, int cols) {
     if (G.anchor_frames > 0) { ui_scroll_jump("grid", G.anchor_ty); cur_ty = G.anchor_ty; G.anchor_frames--; jumped = true; }
     if (G.on) {
         double t = (now - G.t0) / app_glide_seconds();
-        if (t >= 1) G.on = false; else glide_shape((float)t);
+        if (t >= 1 || !app_animations()) G.on = false; else glide_shape((float)t);
     }
     if (kind) G.on = false;
     if (cols != G.cols && !kind && A.vis_n > 0 && app_animations()) {
