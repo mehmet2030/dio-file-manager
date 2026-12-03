@@ -332,18 +332,25 @@ def settled(app, reference):
 
 
 def check_idle(app, seconds=8):
-    before = app.snap()
-    time.sleep(1)
-    start = len(frames(app))
-    cpu_start = cpu_seconds(app.proc.pid)
-    time.sleep(seconds)
-    cpu_delta = cpu_seconds(app.proc.pid) - cpu_start
-    end = len(frames(app))
-    after = app.snap()
-    print(json.dumps(dict(view=app.name, idle_seconds=seconds, frames=[start, end],
-                          icon_wakes=[before['icon_wakes'], after['icon_wakes']],
-                          idle_cpu_pct=round(100 * cpu_delta / seconds, 6))), flush=True)
-    assert end == start and after['icon_wakes'] == before['icon_wakes']
+    wakes = app.snap()['icon_wakes']
+
+    def sample(flaps):
+        time.sleep(1)
+        start = len(frames(app))
+        cpu_start = cpu_seconds(app.proc.pid)
+        time.sleep(seconds)
+        cpu_delta = cpu_seconds(app.proc.pid) - cpu_start
+        end = len(frames(app))
+        after = app.snap()
+        interrupted = app.flaps != flaps
+        print(json.dumps(dict(view=app.name, idle_seconds=seconds, frames=[start, end],
+                              icon_wakes=[wakes, after['icon_wakes']], display_interrupted=interrupted,
+                              idle_cpu_pct=round(100 * cpu_delta / seconds, 6))), flush=True)
+        assert not interrupted, 'Windows minimized the test window during the idle sample'
+        assert end == start, 'The settled window still drew frames'
+
+    app.retry_on_flap(sample)
+    assert app.snap()['icon_wakes'] == wakes, 'The settled window still received icon wakes'
 
 
 def check_large_list():
