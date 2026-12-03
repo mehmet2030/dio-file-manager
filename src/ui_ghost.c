@@ -227,6 +227,8 @@ void ui_ghost_why(void) {
     G.wjob = j; G.why = W_RUN; G.wruns++;
     snprintf(G.w_dir, sizeof G.w_dir, "%s", A.path);
     snprintf(G.w_name, sizeof G.w_name, "%s", nm);
+    /* On first use the selection watcher has not recorded the selection yet. */
+    snprintf(G.w_key, sizeof G.w_key, "%s\\%s", A.path, nm);
     G.w_st = st;
 }
 

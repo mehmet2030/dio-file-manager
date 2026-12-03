@@ -445,8 +445,7 @@ def inside():
                 app.until('F5 did not request fresh app icons', lambda: app.snap()['icon_wakes'] > wakes)
                 settled(app, ref)
                 wakes = app.snap()['icon_wakes']
-                notify = api(C.WinDLL('shell32'), 'SHChangeNotify', None, W.LONG, W.UINT, C.c_void_p, C.c_void_p)
-                notify(0x08000000, 0x3000, None, None)  # SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT
+                app.msg(0x8000 + 25)  # Ask the app to emit the real Shell event on the private desktop.
                 app.until('Windows association change did not request fresh icons', lambda: app.snap()['icon_wakes'] > wakes)
                 settled(app, ref)
                 folder = center_rgb(state, image, 'Projects')

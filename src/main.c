@@ -33,6 +33,7 @@
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
 #define WM_DFM_ASSOC_CHANGED (WM_APP + 24)
+#define WM_DFM_TEST_ASSOC_CHANGE (WM_APP + 25)
 static void sizes_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_SIZES, 0, 0); }
 static void watch_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_WATCH, 0, 0); }
 static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_ICON_READY, 0, 0); }
@@ -93,6 +94,11 @@ static void nav_press(int dir) {
 
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
+    if (m == WM_DFM_TEST_ASSOC_CHANGE && test_mode) {
+        /* A private test desktop has no Shell broker to relay events between processes. */
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT, NULL, NULL);
+        return 0;
+    }
     if (m == WM_DFM_ASSOC_CHANGED || (file_icons_message && m == file_icons_message)) {
         if (m == WM_DFM_ASSOC_CHANGED || A.show_app_icons != (w != 0)) {
             if (m == file_icons_message) A.show_app_icons = w != 0;
