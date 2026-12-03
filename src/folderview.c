@@ -72,6 +72,7 @@ static struct {
     volatile LONG stop, failed;
     unsigned dirty_view;
     bool dirty_folders;
+    void (*icons_saved)(bool enabled);
 } g_writer;
 
 static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c) {
@@ -655,13 +656,19 @@ static unsigned __stdcall writer_proc(void *unused) {
 
     for (;;) {
         WaitForSingleObject(g_writer.wake, INFINITE);
-        /* A slider drag updates every frame: write once, 300 ms after it stops moving (or immediately on exit). */
-        while (!InterlockedCompareExchange(&g_writer.stop, 0, 0) &&
-               WaitForSingleObject(g_writer.wake, 300) != WAIT_TIMEOUT) {}
+        /* File-icon toggles and exit skip the slider's debounce. */
+        for (;;) {
+            lock_enter();
+            bool immediate = (g_writer.dirty_view & DIRTY_ICONS) != 0;
+            lock_leave();
+            if (immediate || InterlockedCompareExchange(&g_writer.stop, 0, 0) ||
+                WaitForSingleObject(g_writer.wake, 300) != WAIT_OBJECT_0) break;
+        }
         for (;;) {
             fv_state snap_s;
             int snap_sb;
             bool snap_icons, do_folders;
+            void (*icons_saved)(bool);
             unsigned dirty;
             fv_delta_list batch = { NULL, 0, 0 };
 
@@ -671,6 +678,8 @@ static unsigned __stdcall writer_proc(void *unused) {
             snap_s = g_persisted;
             snap_sb = g_sidebar_w;
             snap_icons = g_file_icons;
+            icons_saved = g_writer.icons_saved;
+            g_writer.icons_saved = NULL;
             g_writer.dirty_view = 0;
             if (do_folders) {
                 g_writer.dirty_folders = false;
@@ -711,6 +720,7 @@ static unsigned __stdcall writer_proc(void *unused) {
                     vok = write_text_atomic(L"view.txt", view_tmp, view_buf, view_len);
                 }
                 if (!vok) ok = false;
+                else if ((dirty & DIRTY_ICONS) && icons_saved) icons_saved(snap_icons);
             }
             if (do_folders) {
                 fv_table disk;
@@ -824,10 +834,11 @@ bool fv_file_icons_enabled(void) {
     return enabled;
 }
 
-void fv_set_file_icons(bool enabled) {
+void fv_set_file_icons(bool enabled, void (*saved)(bool enabled)) {
     lock_enter();
     /* A peer window may have saved a different value since this process loaded. */
     g_file_icons = enabled;
+    g_writer.icons_saved = saved;
     g_writer.dirty_view |= DIRTY_ICONS;
     wake_writer_locked();
     lock_leave();

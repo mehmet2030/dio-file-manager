@@ -1,11 +1,13 @@
 /* File art (thumbnails + Windows Shell app icons): asks thumbs.h for visible items, uploads each
  * finished picture once as a GPU texture, and keeps separate thumbnail and icon tables. */
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ui.h"
 #include "thumbs.h"
 
 #define UPLOADS_PER_FRAME 6
+#define THUMB_TEXTURE_CAP (32u * 1024u * 1024u)
 #define SRC_THUMB 3   /* distinct from thumbs_icon_source (0..2) */
 
 typedef struct art_ent {
@@ -22,6 +24,7 @@ typedef struct art_table { art_ent *entries; int count, cap; } art_table;
 static art_ent thumb_entries[1024], icon_entries[1024];
 static art_table thumb_art = { thumb_entries, 0, (int)_countof(thumb_entries) };
 static art_table icon_art = { icon_entries, 0, (int)_countof(icon_entries) };
+static size_t thumb_bytes;
 static thumbs_cache *cache, *icon_cache;
 static void (*icon_notify_fn)(void *ctx);
 static void *icon_notify_ctx;
@@ -51,7 +54,14 @@ void ui_file_icons_set_notify(void (*notify)(void *ctx), void *ctx) {
 
 static void drop_ent(art_table *table, int i) {
     art_ent *e = &table->entries[i];
-    if (e->tex && A.ui) cui_image_destroy(A.ui, e->tex);
+    if (e->tex) {
+        if (table == &thumb_art) {
+            size_t bytes = (size_t)e->w * (size_t)e->h * 4;
+            assert(thumb_bytes >= bytes);
+            thumb_bytes -= bytes;
+        }
+        if (A.ui) cui_image_destroy(A.ui, e->tex);
+    }
     free(e->key);
     *e = table->entries[--table->count];
 }
@@ -63,19 +73,18 @@ void ui_file_icons_invalidate(void) {
 
 void ui_file_icons_shutdown(void) {
     while (thumb_art.count) drop_ent(&thumb_art, thumb_art.count - 1);
+    assert(thumb_bytes == 0);
     while (icon_art.count) drop_ent(&icon_art, icon_art.count - 1);
     if (icon_cache) { thumbs_icons_close(icon_cache); icon_cache = NULL; }
 }
 
-static bool can_insert(const art_table *table, int *evict_idx) {
-    if (table->count < table->cap) { *evict_idx = -1; return true; }
+static int oldest_unpinned(const art_table *table, bool texture_only) {
     int oldest = -1;
     const art_ent *entries = table->entries;
     for (int i = 0; i < table->count; i++)
-        if (entries[i].used < tick && (oldest < 0 || entries[i].used < entries[oldest].used)) oldest = i;
-    if (oldest < 0) return false;
-    *evict_idx = oldest;
-    return true;
+        if (entries[i].used < tick && (!texture_only || entries[i].tex) &&
+            (oldest < 0 || entries[i].used < entries[oldest].used)) oldest = i;
+    return oldest;
 }
 
 static void fill_art(const art_ent *e, ui_art *out) {
@@ -104,8 +113,11 @@ static art_ent *find_art(art_table *table, uint8_t source, const char *key, uint
 }
 
 static art_ent *reserve_art(art_table *table, uint8_t source, const char *key, uint64_t stamp, int size_key) {
-    int evict;
-    if (!can_insert(table, &evict)) return NULL;
+    int evict = -1;
+    if (table->count == table->cap) {
+        evict = oldest_unpinned(table, false);
+        if (evict < 0) return NULL;
+    }
     char *copy = _strdup(key);
     if (!copy) return NULL;
     if (evict >= 0) drop_ent(table, evict);
@@ -120,10 +132,24 @@ static bool store_art(art_ent *e, const unsigned char *rgba, int w, int h, int n
         return false;
     }
     if (uploads >= UPLOADS_PER_FRAME) { cui_request_wakeup(A.ui, 0.03f); return false; }
+    size_t bytes = 0;
+    if (e->source == SRC_THUMB) {
+        bytes = (size_t)w * (size_t)h * 4;
+        if (bytes > THUMB_TEXTURE_CAP) return false;
+        /* Entries touched this pass can already be referenced by queued draw calls. */
+        while (thumb_bytes > THUMB_TEXTURE_CAP - bytes) {
+            int evict = oldest_unpinned(&thumb_art, true);
+            if (evict < 0) return false;
+            if (e == &thumb_entries[thumb_art.count - 1]) e = &thumb_entries[evict];
+            drop_ent(&thumb_art, evict);
+        }
+    }
     cui_texture t = cui_image_create(A.ui, w, h, rgba);
     if (!t) return false;
     e->pending = false;
     uploads++;
+    thumb_bytes += bytes;
+    assert(thumb_bytes <= THUMB_TEXTURE_CAP);
     e->tex = t;
     e->w = w; e->h = h; e->native_px = native_px; e->low_res = low_res;
     fill_art(e, out);

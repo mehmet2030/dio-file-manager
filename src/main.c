@@ -46,19 +46,21 @@ static const wchar_t file_icons_message_name[] = L"DioFileManager.FileIconsChang
 static UINT file_icons_message;
 static ULONG assoc_notify;
 
-static BOOL CALLBACK notify_file_icons(HWND hwnd, LPARAM self) {
-    if (hwnd != (HWND)self && GetPropW(hwnd, file_icons_message_name))
-        PostMessageW(hwnd, file_icons_message, A.show_app_icons, 0);
+static BOOL CALLBACK notify_file_icons(HWND hwnd, LPARAM enabled) {
+    if (GetPropW(hwnd, file_icons_message_name))
+        PostMessageW(hwnd, file_icons_message, (WPARAM)enabled, 0);
     return TRUE;
+}
+
+static void file_icons_saved(bool enabled) {
+    if (file_icons_message) EnumWindows(notify_file_icons, enabled);
 }
 
 void app_toggle_file_icons(void) {
     A.show_app_icons = !A.show_app_icons;
-    fv_set_file_icons(A.show_app_icons);
-    fv_flush();
+    fv_set_file_icons(A.show_app_icons, file_icons_saved);
     ui_file_icons_invalidate();
     cui_request_redraw(A.ui);
-    if (file_icons_message) EnumWindows(notify_file_icons, (LPARAM)A.hwnd);
 }
 
 /* An inactive desktop has no physical pointer. Its automatic leave messages

@@ -23,6 +23,7 @@
 
 thumbs_icon_image thumbs_test_render_icon(HICON icon);
 int thumbs_test_file_icon_edge(const wchar_t *path, const wchar_t *ext);
+void thumbs_test_icon_resolution(thumbs_icon_image *image, const wchar_t *ico);
 HANDLE thumbs_test_thread(thumbs_cache *c);
 static wchar_t long_dir[512], long_icon[512];
 static HANDLE extract_entered, extract_continue;
@@ -44,6 +45,7 @@ static void cleanup(void) {
     DeleteFileA(SANDBOX "\\red.ico");
     DeleteFileA(SANDBOX "\\blue.ico");
     DeleteFileA(SANDBOX "\\small.ico");
+    DeleteFileA(SANDBOX "\\large.ico");
     DeleteFileA(SANDBOX "\\truncated.ico");
     DeleteFileA(SANDBOX "\\missing-target.lnk");
     DeleteFileA(SANDBOX "\\offline-target.lnk");
@@ -154,31 +156,40 @@ typedef struct icon_dib {
     BYTE mask[AND_BYTES];
 } icon_dib;
 
-static void icon_fixture(icon_dib *dib, int edge, BYTE red, BYTE blue, BYTE alpha) {
-    memset(dib, 0, sizeof(*dib));
-    dib->header = (BITMAPINFOHEADER){ sizeof(BITMAPINFOHEADER), edge, 2 * edge, 1, 32, BI_RGB };
+static void fill_icon_pixels(BYTE *pixels, int edge, BYTE red, BYTE blue, BYTE alpha) {
     /* A colored square at the upper center with a transparent surround. ICO DIBs are bottom-up. */
     for (int y = edge / 2; y < edge * 7 / 8; ++y) {
         for (int x = edge / 4; x < edge * 3 / 4; ++x) {
-            BYTE *p = dib->pixels + 4 * (y * edge + x);
+            BYTE *p = pixels + 4 * (y * edge + x);
             p[0] = blue; p[1] = 38; p[2] = red; p[3] = alpha;
         }
     }
 }
 
+static void icon_fixture(icon_dib *dib, int edge, BYTE red, BYTE blue, BYTE alpha) {
+    memset(dib, 0, sizeof(*dib));
+    dib->header = (BITMAPINFOHEADER){ sizeof(BITMAPINFOHEADER), edge, 2 * edge, 1, 32, BI_RGB };
+    fill_icon_pixels(dib->pixels, edge, red, blue, alpha);
+}
+
 static void write_ico(const wchar_t *path, BYTE edge, BYTE red, BYTE blue) {
-    icon_dib dib;
-    icon_fixture(&dib, edge, red, blue, 255);
+    BITMAPINFOHEADER header = { sizeof header, edge, 2 * edge, 1, 32, BI_RGB };
+    DWORD bytes = edge * (edge * 4 + ((edge + 31) / 32) * 4);
+    BYTE *pixels = calloc(1, bytes);
+    CHECK(pixels);
+    fill_icon_pixels(pixels, edge, red, blue, 255);
     BYTE directory[] = { 0, 0, 1, 0, 1, 0, edge, edge, 0, 0, 1, 0, 32, 0,
                          0, 0, 0, 0, 22, 0, 0, 0 };
-    DWORD size = sizeof dib.header + edge * (edge * 4 + 4);
+    DWORD size = sizeof header + bytes;
     memcpy(directory + 14, &size, sizeof size);
     HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(f != INVALID_HANDLE_VALUE);
     DWORD written;
     CHECK(WriteFile(f, directory, sizeof directory, &written, NULL) && written == sizeof directory);
-    CHECK(WriteFile(f, &dib, size, &written, NULL) && written == size);
+    CHECK(WriteFile(f, &header, sizeof header, &written, NULL) && written == sizeof header);
+    CHECK(WriteFile(f, pixels, bytes, &written, NULL) && written == bytes);
     CloseHandle(f);
+    free(pixels);
 }
 
 static void write_legacy_exe(const wchar_t *path, BYTE count) {
@@ -515,7 +526,7 @@ static void check_icon_cache(void) {
     CHECK(notices(&n) == before + 1);
     key.tier = THUMBS_ICON_JUMBO; key.target_px = 144;
     CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
-    CHECK(im.low_res && im.native_px <= 56 && im.width == im.native_px);
+    CHECK(im.low_res && im.native_px <= 48 && im.width == im.native_px);
     CHECK(pixel(&im, im.width / 2, im.height / 4)[3] > 128);
     printf("PASS per-file ICO pixels, copied path, mtime change, Jumbo legacy re-extracted at %d px\n", im.native_px);
 
@@ -525,6 +536,19 @@ static void check_icon_cache(void) {
     CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY && image_has_color(&im, true));
     CHECK(im.native_px == 24 && im.low_res == 1);
     printf("PASS 24 px ICO keeps its source edge at Jumbo (Shell bitmap %d px)\n", im.width);
+
+    wide(SANDBOX "\\large.ico", target);
+    write_ico(target, 128, 216, 32);
+    /* A real Shell list can supply a corner-tucked 48 px cell for this file. Supply a normal Jumbo bitmap. */
+    HICON jumbo_icon = LoadImageW(NULL, target, IMAGE_ICON, 256, 256, LR_LOADFROMFILE);
+    CHECK(jumbo_icon);
+    thumbs_icon_image jumbo = thumbs_test_render_icon(jumbo_icon);
+    DestroyIcon(jumbo_icon);
+    CHECK(jumbo.rgba && jumbo.native_px == 256);
+    thumbs_test_icon_resolution(&jumbo, target);
+    CHECK(jumbo.native_px == 128 && jumbo.low_res == 0);
+    free((void *)jumbo.rgba);
+    puts("PASS 128 px ICO on a normal Jumbo bitmap keeps its source edge and has no legacy frame");
 
     key = (thumbs_icon_key){ SANDBOX "\\legacy.exe", "exe", 0, THUMBS_ICON_FILE, THUMBS_ICON_EXTRALARGE, 48 };
     for (int tier = THUMBS_ICON_EXTRALARGE; tier <= THUMBS_ICON_JUMBO; ++tier) {

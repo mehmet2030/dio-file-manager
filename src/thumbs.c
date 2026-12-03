@@ -276,10 +276,14 @@ static int file_icon_edge(const wchar_t *path, const wchar_t *ext) {
     return edge;
 }
 
+static void icon_resolution(thumbs_icon_image *image, int file_edge, bool tucked) {
+    if (file_edge > 0 && file_edge < image->native_px) image->native_px = file_edge;
+    image->low_res = image->rgba && (tucked || image->native_px <= 48);
+}
+
 static void shell_icon(const wchar_t *item, UINT flags, thumbs_icon_tier tier,
                        bool link, int unassociated, int file_edge, thumbs_icon_image *image) {
     static const int sizes[] = { SHIL_SMALL, SHIL_LARGE, SHIL_EXTRALARGE, SHIL_JUMBO };
-    static const int edges[] = { 16, 32, 48, 256 };
     SHFILEINFOW sfi = {0};
     /* OVERLAYINDEX requires ICON. Keep the returned HICON for fallback. */
     UINT query = flags | SHGFI_SYSICONINDEX | SHGFI_OVERLAYINDEX | SHGFI_ICON | SHGFI_SHELLICONSIZE |
@@ -308,9 +312,7 @@ static void shell_icon(const wchar_t *item, UINT flags, thumbs_icon_tier tier,
                 }
             }
             if (!image->rgba && sfi.hIcon) icon_pixels(sfi.hIcon, image);
-            if (file_edge > 0 && file_edge < image->native_px) image->native_px = file_edge;
-            image->low_res = image->rgba && (actual != tier || (file_edge > 0 && file_edge < edges[tier]) ||
-                                             (tier == THUMBS_ICON_JUMBO && image->native_px <= 56));
+            icon_resolution(image, file_edge, actual != tier);
         }
     }
     if (sfi.hIcon) DestroyIcon(sfi.hIcon);
@@ -418,6 +420,9 @@ static void free_cache(thumbs_cache *c) {
 #ifdef DFM_TEST_WORK
 void thumbs_test_before_icon_extract(void);
 int thumbs_test_file_icon_edge(const wchar_t *path, const wchar_t *ext) { return file_icon_edge(path, ext); }
+void thumbs_test_icon_resolution(thumbs_icon_image *image, const wchar_t *ico) {
+    icon_resolution(image, file_icon_edge(ico, L".ico"), false);
+}
 thumbs_icon_image thumbs_test_render_icon(HICON icon) {
     thumbs_icon_image image = {0};
     icon_pixels(icon, &image);

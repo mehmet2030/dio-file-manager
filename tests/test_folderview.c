@@ -34,6 +34,14 @@ static void write_file(const wchar_t *path, const char *text) {
     if (f) { fwrite(text, 1, strlen(text), f); fclose(f); }
 }
 
+static HANDLE icons_saved_event;
+static bool saved_icons;
+
+static void on_icons_saved(bool enabled) {
+    saved_icons = enabled;
+    SetEvent(icons_saved_event);
+}
+
 static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
     static const char *const old_views[] = {
         "view-v1 2 4\n",
@@ -56,12 +64,15 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
         CHECK(fv_file_icons_enabled());
     }
 
-    fv_set_file_icons(false);
+    icons_saved_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    CHECK(icons_saved_event);
+    if (!icons_saved_event) return;
+    fv_set_file_icons(false, on_icons_saved);
     CHECK(!fv_file_icons_enabled());
-    fv_flush();
-    int sb = 0;
-    fv_load(&sb);
-    CHECK(!fv_file_icons_enabled() && sb == 312);
+    /* No flush: the save and its notification must beat the 300 ms debounce. */
+    DWORD notified = WaitForSingleObject(icons_saved_event, 250);
+    CHECK(notified == WAIT_OBJECT_0);
+    if (notified == WAIT_OBJECT_0) CHECK(!saved_icons);
     FILE *f = _wfopen(view, L"rb");
     CHECK(f);
     if (f) {
@@ -71,10 +82,28 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
         CHECK(fgets(line, sizeof line, f) && !strcmp(line, "file-icons 0\n"));
         fclose(f);
     }
-    fv_set_file_icons(true);
+    int sb = 0;
+    fv_load(&sb);
+    CHECK(!fv_file_icons_enabled() && sb == 312);
+    fv_set_file_icons(true, NULL);
     fv_flush();
     fv_load(NULL);
     CHECK(fv_file_icons_enabled());
+
+    /* Hold the destination open without delete sharing so every atomic replace fails. */
+    HANDLE locked_view = CreateFileW(view, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(locked_view != INVALID_HANDLE_VALUE);
+    if (locked_view != INVALID_HANDLE_VALUE) {
+        ResetEvent(icons_saved_event);
+        fv_set_file_icons(false, on_icons_saved);
+        CHECK(!fv_take_save_error()); /* the caller did not wait for the retries */
+        fv_flush();
+        CHECK(fv_take_save_error());
+        CHECK(WaitForSingleObject(icons_saved_event, 0) == WAIT_TIMEOUT);
+        CloseHandle(locked_view);
+        fv_load(NULL);
+        CHECK(fv_file_icons_enabled());
+    }
 
     /* A differently typed object with the mutex's name makes CreateMutex fail. */
     uint64_t hash = 14695981039346656037ULL;
@@ -88,13 +117,15 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
     HANDLE collision = CreateEventW(NULL, FALSE, FALSE, mutex_name);
     CHECK(collision);
     if (collision) {
-        fv_set_file_icons(false);
+        fv_set_file_icons(false, on_icons_saved);
         fv_flush();
         CHECK(fv_take_save_error());
+        CHECK(WaitForSingleObject(icons_saved_event, 0) == WAIT_TIMEOUT);
         CloseHandle(collision);
         fv_load(NULL);
         CHECK(fv_file_icons_enabled());
     }
+    CloseHandle(icons_saved_event);
 }
 
 static int run_child_save(const char *ready_name, const char *go_name, const char *path, float zv, int sb_w) {
@@ -120,7 +151,7 @@ static int run_child_save(const char *ready_name, const char *go_name, const cha
         defaults.sort_desc = true;
         fv_set_as_default(path, defaults);
     } else {
-        fv_set_file_icons(false);
+        fv_set_file_icons(false, NULL);
     }
     fv_flush();
     return fv_take_save_error() ? 4 : 0;
