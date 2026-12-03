@@ -1098,8 +1098,11 @@ static void window_frame(cui_ctx *ui, void *user) {
             char file[FS_PATH_MAX + 32];
             snprintf(file, sizeof file, "%s\\arm", dir);   /* pictures start once the test creates this file */
             if (GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES && skipped++ % (step < 1 ? 1 : step) == 0) {
-                snprintf(file, sizeof file, "%s\\strip-%02d.png", dir, strip_n++);
-                ui_window_screenshot(g_app, file);
+                snprintf(file, sizeof file, "%s\\strip-%02d.png", dir, strip_n);
+                if (ui_window_screenshot(g_app, file)) {
+                    fprintf(A.frame_log, "P %u %d\n", A.frame_no, strip_n++);
+                    fflush(A.frame_log);
+                }
             }
         }
     }

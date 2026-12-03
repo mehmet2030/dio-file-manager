@@ -62,9 +62,9 @@ void ui_motion_sync_frame(cui_ctx *ui) {
 }
 
 static float pause_stock(cui_ctx *ui) {
-    float motion = ui->theme.motion;
+    float previous = ui->theme.motion;
     ui->theme.motion = 0;
-    return motion;
+    return previous;
 }
 
 static bool popup_built(cui_ctx *ui, bool built, double duration, float dx, float dy, float a0) {
@@ -73,8 +73,17 @@ static bool popup_built(cui_ctx *ui, bool built, double duration, float dx, floa
         cui_id id = ui->nodes[i].id;
         cui_popup *p = cui__popup_get(ui, id, false);
         ui_motion *clock = cui_state(ui, id ^ 0x4D4F544Eu, sizeof *clock);
-        entrances[count++] = (entrance){.root = i, .panel = i, .layer = id, .popup = p,
-            .clock = clock, .dx = dx, .dy = dy, .a0 = a0, .duration = duration};
+        entrance *e = &entrances[count++];
+        e->root = e->panel = i;
+        e->layer = id;
+        e->popup = p;
+        e->clock = clock;
+        e->modal_frame = NULL;
+        e->dx = dx;
+        e->dy = dy;
+        e->a0 = a0;
+        e->duration = duration;
+        e->marked = false;
     }
     return built;
 }
@@ -247,8 +256,7 @@ static void discard_focus(cui_ctx *ui, cui_id layer) {
     ui->focus_count = kept;
 }
 
-bool ui_motion_finish_frame(cui_ctx *ui) {
-    int open = 0;
+static bool discard_closed(cui_ctx *ui) {
     bool discard = false;
     for (int i = 0; i < count; i++) {
         entrance *e = &entrances[i];
@@ -286,6 +294,14 @@ bool ui_motion_finish_frame(cui_ctx *ui) {
         }
         ui->float_count = kept;
     }
+    return discard;
+}
+
+bool ui_motion_finish_frame(cui_ctx *ui) {
+    /* A second press can follow the trigger's release before CUI sees an idle mouse frame. */
+    if (ui->mreleased[0] && !ui->mdown[0]) ui->active = 0;
+    bool discard = discard_closed(ui);
+    int open = 0;
     for (int i = 0; i < count; i++) {
         entrance *e = &entrances[i];
         if (e->root < 0) {

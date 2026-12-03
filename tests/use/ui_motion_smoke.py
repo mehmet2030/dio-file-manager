@@ -5,7 +5,8 @@ Use --strips DIR to save six whole-window motion strips.
 Use --slice-a to exercise the surfaces available before Slice B is integrated.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -49,7 +50,6 @@ class App(base.App):
 
     def press(self, point, right=False):
         p = self.point(*point)
-        self.msg(0x200, 0, p)
         self.msg(0x204 if right else 0x201, 2 if right else 1, p)
         self.msg(0x205 if right else 0x202, 0, p)
 
@@ -104,17 +104,47 @@ def click_first(a, trigger, point, verify):
     return first, acted
 
 
-def quiet(a):
+def modified_key(a, key, mods):
+    a.keys(mods)
+    a.tap(key)
+    a.msg(0)
+
+
+def quiet(a, seconds=.4):
+    from watch_smoke import cpu_seconds
+
     time.sleep(.85)  # let the tooltip, any startup notifications and the entrance settle
     before = a.frame_log()[-1][0]
-    time.sleep(.4)
+    started = time.monotonic()
+    cpu_before = cpu_seconds(a.proc.pid)
+    time.sleep(seconds)
     assert a.frame_log()[-1][0] == before, f'{a.name}: settled overlay still draws frames'
+    if seconds >= 20:
+        cpu = 100 * (cpu_seconds(a.proc.pid) - cpu_before) / (time.monotonic() - started)
+        print(f'{a.name}: zero extra frames, idle CPU {cpu:.4f}%', flush=True)
+        assert cpu < .10, (a.name, cpu)
 
 
 def view_button(s):
     bar = [r for r in s['chrome']['nodrag'] if r[1] > s['vh'] - 46 and r[2] <= 72]
     assert len(bar) == 3, bar
     return midpoint(max(bar))
+
+
+def main_menu(folder):
+    with app('main-open', folder, size='1280x800') as a:
+        trigger = midpoint(a.snap()['menu_button'])
+        a.click(*trigger)
+        s = wait_state(a, lambda s: s['popups'] and s['menu_rows'][0][3], 'Main Menu missing')
+        x, y, w, h = s['menu_rows'][0]
+        a.key(27)
+        click_first(a, lambda: a.press(trigger), (x + w / 2, y + h - 1), lambda s: not s['popups'])
+        opening(a, lambda: a.press(trigger))
+        assert a.snap()['popups'] == 1
+        quiet(a, seconds=20)
+        opening(a, lambda: a.tap(27))
+        assert not a.snap()['popups']
+        quiet(a, seconds=20)
 
 
 def context_and_view(folder):
@@ -138,14 +168,20 @@ def context_and_view(folder):
         a.key(27)
         quiet(a)
 
+    settings = base.WORK / 'appdata' / 'dio-file-manager' / 'view.txt'
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text('view-v2 3 3 240\nsort 1 0\n', encoding='utf-8')
     with app('narrow-view', folder, size='360x280') as a:
+        assert a.snap()['sort_key'] == 1, 'Name must change the current Size sort'
         trigger = view_button(a.snap())
         a.click(*trigger)
         s = a.snap()
         assert len(s['menu_rows']) == 6, s['menu_rows']
         x, y, w, h = s['menu_rows'][0]
         clip = s['menu_scroll']
-        point = (x + w / 2, max(y, clip[1]) + 1)
+        edge = max(y, clip[1])
+        assert edge + 1 < min(y + h, clip[1] + clip[3]), (s['menu_rows'][0], clip)
+        point = (x + w / 2, edge + 1)
         a.key(27)
         click_first(a, lambda: a.press(trigger), point, lambda s: not s['popups'] and s['sort_key'] == 0)
         a.key(27)
@@ -164,6 +200,7 @@ def sibling_swap(a, trigger):
             'Shell sibling fixture did not load')
     rows = a.snap()['cascades'][1]['rows']
     first = opening(a, lambda: a.press(midpoint(rows[0]['r'])))
+    assert a.frame_log()[-1][0] == first[0], 'Missed first cascade layout'
     last = opening(a, lambda: a.press(midpoint(rows[1]['r'])))
     assert last[1] - first[1] < .095, 'Sibling swap missed the entrance window'
     collect(lambda: len((s := a.snap())['cascades']) == 3 and s['cascades'][2]['rows'][0]['label'] == 'B loaded',
@@ -176,6 +213,14 @@ def jobs_and_dialogs(folder):
     with app('jobs', folder, DFM_TEST_COPY_DELAY_MS=400) as a, preserved_clipboard(a.hwnd):
         index = a.snap()['names'].index('copy.txt')
         a.cell(index)
+        a.key(46, (16,))
+        cancel = midpoint(wait_state(a, lambda s: s['act'] & 8 and s['action_rects'][0][3],
+                                     'Permanent Delete dialog missing')['action_rects'][0])
+        a.key(27)
+        a.keys((16,))
+        click_first(a, lambda: a.tap(46), cancel, lambda s: not (s['act'] & 8))
+        a.keys(())
+        assert (folder / 'copy.txt').is_file(), 'Cancel deleted the fixture'
         a.key(ord('C'), (17,))
         a.path(target)
 
@@ -208,64 +253,207 @@ def jobs_and_dialogs(folder):
 
 
 def capture_strips(folder, output):
-    from PIL import Image, ImageChops
-    from motion_measure import montage
+    from PIL import Image, ImageChops, ImageDraw
     from app_icons_smoke import center_rgb, icon_center
+    import ghost_smoke
 
-    scenes = (
-        ('01-wide-light-main', 'light', '1080x720', 'main'),
-        ('02-wide-dark-main', 'dark', '1080x720', 'main'),
-        ('03-narrow-bottom-view', 'light', '360x280', 'view'),
-        ('04-narrow-main', 'dark', '360x280', 'main'),
-        ('05-edge-cascade', 'dark', '1080x720', 'cascade'),
-        ('06-reduced-motion', 'light', '360x280', 'view'),
-    )
-    for name, theme, size, surface in scenes:
-        directory = output / name
+    def metadata(path, **extra):
+        with Image.open(path) as image:
+            image.verify()
+        with Image.open(path) as image:
+            w, h = image.size
+        return dict(path=path.relative_to(output).as_posix(), width=w, height=h,
+                    timestamp=datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+                    sha256=hashlib.sha256(path.read_bytes()).hexdigest(), **extra)
+
+    def capture(tag, group, theme, size, prepare, close=None, reduced=False, **env):
+        directory = output / tag
         directory.mkdir(parents=True)
-        off = name.startswith('06-')
-        with app(name, folder, theme, size, DFM_TEST_STRIP=directory,
-                 DFM_TEST_ANIMATIONS='off' if off else '', DFM_TEST_SHELL_MENU='fixture') as a:
-            s, baseline = a.picture()
-            if surface == 'cascade':
-                # The child has room on the left of the right-clamped item menu.
-                a.rclick(*a.cell_xy(s['names'].index('Projects')))
-                s = a.snap()
-                point = midpoint(next(r['r'] for r in s['cascades'][0]['rows'] if r['label'] == 'AI'))
-                action = lambda: a.press(point)
-            else:
-                point = view_button(s) if surface == 'view' else midpoint(s['menu_button'])
-                action = lambda: a.press(point)
-            (directory / 'arm').touch()
-            opening(a, action)
-            time.sleep(.30)
-            _, final = a.picture()
-            first = directory / 'strip-00.png'
-            collect(first.exists, f'{name}: first frame was not saved')
-            with Image.open(first) as image:
-                difference = ImageChops.difference(image.convert('RGB'), final).getbbox()
-            assert bool(difference) != off, f'{name}: first-versus-settled pixels did not match motion policy'
-            if name == '02-wide-dark-main':
-                # Arm a fresh close-only capture, so the first PNG after this click is the action's own frame.
-                current = sorted(directory.glob('strip-*.png'))
-                s = a.snap()
-                icons = max((r for r in s['menu_rows'] if 0 < r[1] < s['kb_item'][1]), key=lambda r: r[1])
-                expect = center_rgb(s, baseline, 'Projects')
-                px = tuple(round(v * s['chrome']['scale']) for v in icon_center(s, 'Projects'))
-                a.press(midpoint(icons))
-                close_files = collect(lambda: [p for p in sorted(directory.glob('strip-*.png')) if p not in current],
-                                      'Show App Icons close frame missing')
-                assert not a.snap()['popups']
-                with Image.open(close_files[0]) as image:
-                    assert image.convert('RGB').getpixel(px) == expect, 'Closed menu still covers the folder icon'
-            else:
-                a.key(27)
-        frames = sorted(directory.glob('strip-*.png'))
-        assert len(frames) >= (2 if off else 3), (name, len(frames))
-        image = output / f'{name}.png'
-        montage(directory, image, scale=1)
-        digest = hashlib.sha256(image.read_bytes()).hexdigest()
-        (output / f'{name}.sha256').write_text(f'{digest}  {image.name}\n')
+        with app(tag, folder, theme, size, DFM_TEST_STRIP=directory,
+                 DFM_TEST_ANIMATIONS='off' if reduced else '', **env) as a:
+            with preserved_clipboard(a.hwnd) if tag in ('file-operations', 'conflict') else nullcontext():
+                action, ready = prepare(a)
+                (directory / 'arm').touch()
+                first = opening(a, action)
+                # Run each entrance at production speed. Compare reduced motion at 160 ms.
+                time.sleep(.16)
+                s, settled = a.picture()
+                assert ready(s), (tag, 'surface missing after entrance')
+                settled_path = directory / 'settled.png'
+                settled.save(settled_path)
+                settled_frame = a.frame_log()[-1]
+                raw = sorted(directory.glob('strip-*.png'))
+                assert len(raw) >= (1 if reduced else 3), (tag, len(raw))
+                with Image.open(raw[0]) as image:
+                    changed = ImageChops.difference(image.convert('RGB'), settled).getbbox()
+                assert bool(changed) != reduced, (tag, 'first-versus-settled pixels')
+                selected = [(raw[0], 'Frame 1')]
+                if not reduced:
+                    selected.append((raw[len(raw) // 2], 'During entry'))
+                selected.append((settled_path, '160 ms' if reduced else 'Settled'))
+                if close:
+                    finish = close(a, s)
+                    cleared = collect(lambda: sorted(directory.glob('strip-*.png'))[len(raw):],
+                                      f'{tag}: close frame missing')[0]
+                    finish(cleared)
+                    selected.append((cleared, 'Close + 1 frame'))
+                frames = {int(n): t for n, t, _ in a.frame_log()}
+                captures = {int(parts[2]): int(parts[1])
+                            for line in a.base.with_suffix('.frames').read_text().splitlines()
+                            if (parts := line.split()) and parts[0] == 'P'}
+                assert captures[0] == first[0], (tag, 'capture missed first presented frame')
+                images = []
+                for path, label in selected:
+                    n, t = settled_frame[:2]
+                    if path != settled_path:
+                        n = captures[int(path.stem.removeprefix('strip-'))]
+                        t = frames[n]
+                    info = metadata(path, label=label, frame=n, time_seconds=t,
+                                    elapsed_ms=round((t - first[1]) * 1000, 1))
+                    expected = tuple(round(int(v) * s['chrome']['scale']) for v in size.split('x'))
+                    assert (info['width'], info['height']) == expected, (tag, info, expected)
+                    images.append(info)
+                group.append(dict(scene=tag, theme=theme, frames=images))
+                stamp = s['build_version'].split()[-1]
+                assert stamp == '+' + commit[:7], (tag, stamp, commit)
+
+    def menu(a):
+        s, image = a.picture()
+        baseline['state'], baseline['image'] = s, image
+        return lambda: a.press(midpoint(s['menu_button'])), lambda s: s['popups'] == 1
+
+    def close_menu(a, s):
+        icons = max((r for r in s['menu_rows'] if 0 < r[1] < s['kb_item'][1]), key=lambda r: r[1])
+        before, image = baseline['state'], baseline['image']
+        x, y, w, h = s['menu_scroll']
+        name, px = next((name, (cx, cy)) for name in before['names'] if name.startswith('Folder ')
+                        for cx, cy in [icon_center(before, name)] if x < cx < x + w and y < cy < y + h)
+        point = tuple(round(v * s['chrome']['scale']) for v in px)
+        expected = center_rgb(before, image, name)
+        _, opened = a.picture()
+        assert opened.getpixel(point) != expected, 'Folder RGB probe lies outside the visible menu'
+        a.press(midpoint(icons))
+
+        def compare(path):
+            with Image.open(path) as image:
+                assert image.convert('RGB').getpixel(point) == expected, 'Closed menu covers folder RGB'
+            state = a.snap()
+            assert not state['popups'] and not state['file_icons'], 'Show App Icons did not close and toggle'
+        return compare
+
+    def view(a):
+        s = a.snap()
+        point = view_button(s) if s['narrow'] else a.header_icon(0)
+        return lambda: a.press(point), lambda s: s['popups'] == 1
+
+    def sidebar(a):
+        r = min(r for r in a.snap()['chrome']['nodrag'] if r[1] < 46)
+        return lambda: a.press(midpoint(r)), lambda s: s['overlay']
+
+    def context(a, edge=False):
+        point = (a.snap()['vw'] - 35, a.snap()['vh'] - (54 if edge else 220))
+        return lambda: a.press(point, right=True), lambda s: len(s['cascades']) == 1
+
+    def cascade(a, sibling=False):
+        a.rclick(*a.cell_xy(a.snap()['names'].index('Projects')))
+        a.menu_choose('More Options')
+        s = wait_state(a, lambda s: len(s['cascades']) == 2 and s['cascades'][1]['rows'][0]['r'][3],
+                       'Shell cascade did not load')
+        rows = s['cascades'][1]['rows']
+        if sibling:
+            a.click(*midpoint(rows[0]['r']))
+            wait_state(a, lambda s: len(s['cascades']) == 3, 'First sibling did not open')
+        point = midpoint(rows[int(sibling)]['r'])
+        name = 'B loaded' if sibling else 'X'
+        return lambda: a.press(point), lambda s: len(s['cascades']) == 3 and s['cascades'][2]['rows'][0]['label'] == name
+
+    def job(a, conflict=False):
+        target = folder / 'target'
+        target.mkdir(exist_ok=True)
+        a.cell(a.snap()['names'].index('copy.txt'))
+        a.key(ord('C'), (17,))
+        a.path(target)
+        if conflict:
+            return lambda: modified_key(a, ord('V'), (17,)), lambda s: s['act'] & 8
+        a.key(ord('V'), (17,))
+        s = wait_state(a, lambda s: s['jobs'] and s['job_button'][3], 'File Operations button missing')
+        return lambda: a.press(midpoint(s['job_button'])), lambda s: s['job_pop']
+
+    def key(a, code, ready, selected=False, mods=()):
+        if selected:
+            a.cell(a.snap()['names'].index('copy.txt'))
+        return lambda: modified_key(a, code, mods), ready
+
+    def close_with(a, point, ready, key_code=27):
+        if point:
+            a.press(midpoint(point))
+        else:
+            a.tap(key_code)
+        return lambda _: wait_state(a, ready, 'Surface stayed open on close')
+
+    def why(a):
+        # The offer and the running status share one entrance; wait for the full answer card.
+        a.cell(a.snap()['names'].index('copy.txt'))
+        a.key(0x71)
+        a.key(27)
+        a.cell(a.snap()['names'].index('cache-x'))
+        wait_state(a, lambda s: s['ghost']['why']['state'] == 1, 'Why offer did not appear')
+        a.keys((16,))
+        return lambda: a.tap(0xBF), lambda s: s['ghost']['why']['state'] == 3
+
+    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=base.ROOT, text=True,
+                                     creationflags=subprocess.CREATE_NO_WINDOW).strip()
+    baseline = {}
+    groups = [[] for _ in range(6)]
+    dark, light, wide = 'dark', 'light', '1280x800'
+    capture('main-menu', groups[0], dark, wide, menu, close_menu)
+    capture('top-view-options', groups[0], dark, wide, view)
+    capture('bottom-view-options', groups[1], light, '360x280', view)
+    capture('narrow-sidebar-sheet', groups[1], light, '390x700', sidebar)
+    capture('right-click', groups[2], dark, wide, context)
+    for tag, sibling in (('cascade', False), ('sibling-switch', True)):
+        capture(tag, groups[2], dark, wide, lambda a: cascade(a, sibling),
+                DFM_TEST_SHELL_MENU='sibling-return')
+    capture('edge-flip', groups[2], light, '360x280', lambda a: context(a, edge=True))
+    capture('file-operations', groups[3], light, wide, job,
+            lambda a, s: close_with(a, None, lambda s: not s['job_pop']), DFM_TEST_COPY_DELAY_MS=2000)
+    capture('delete', groups[3], dark, wide, lambda a: key(a, 46, lambda s: s['act'] & 8, True, (16,)),
+            lambda a, s: close_with(a, s['action_rects'][0], lambda s: not (s['act'] & 8)))
+    capture('conflict', groups[3], dark, wide, lambda a: job(a, conflict=True),
+            lambda a, s: close_with(a, s['action_rects'][2], lambda s: not s['jobs']))
+    capture('f2-rename', groups[4], dark, wide, lambda a: key(a, 0x71, lambda s: s['act'] & 1, True))
+    capture('ctrl-f-search', groups[4], dark, wide, lambda a: key(a, ord('F'), lambda s: s['search'], mods=(17,)))
+    ghost_smoke.set_mode('why-safe')
+    ghost_smoke.choose()
+    (folder / 'cache-x').mkdir(exist_ok=True)
+    capture('why-card', groups[4], dark, wide, why,
+            DFM_TEST_AGENT=f'python -I "{ghost_smoke.STUB}"', DFM_TEST_NO_AGENTS='1',
+            DFM_STUB_MODE=ghost_smoke.MODE, DFM_STUB_PID=ghost_smoke.PID)
+    capture('reduced-motion', groups[5], dark, wide, menu, reduced=True)
+
+    strips = []
+    for index, group in enumerate(groups, 1):
+        gap, label_h = 8, 24
+        ws = [sum(frame['width'] + gap for frame in scene['frames']) + gap for scene in group]
+        hs = [max(frame['height'] for frame in scene['frames']) + label_h + gap for scene in group]
+        sheet = Image.new('RGB', (max(ws), sum(hs) + gap), (37, 39, 43))
+        draw = ImageDraw.Draw(sheet)
+        y = gap
+        for scene, h in zip(group, hs):
+            x = gap
+            for frame in scene['frames']:
+                with Image.open(output / frame['path']) as image:
+                    sheet.paste(image, (x, y + label_h))
+                draw.text((x, y + 3), f"{scene['scene']}  |  {frame['label']}  |  {frame['elapsed_ms']:.1f} ms",
+                          fill=(242, 243, 246))
+                x += frame['width'] + gap
+            y += h
+        path = output / f'strip-{index}.png'
+        sheet.save(path)
+        strips.append(metadata(path, scenes=group))
+    manifest = dict(commit=commit, exe_sha256=hashlib.sha256(base.EXE.read_bytes()).hexdigest(), strips=strips)
+    (output / 'strips-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    print(f'{len(strips)} whole-window strips verified', flush=True)
 
 
 def inside(args):
@@ -274,13 +462,17 @@ def inside(args):
     folder.mkdir(exist_ok=True)
     (folder / 'Projects').mkdir(exist_ok=True)
     (folder / 'copy.txt').write_text('Copy and conflict fixture', encoding='utf-8')
+    if args.strips:
+        for n in range(18):
+            (folder / f'Folder {n + 1:02}').mkdir(exist_ok=True)
+        capture_strips(folder, args.strips)
+        return 0
     context_and_view(folder)
+    main_menu(folder)
     with app('sibling-cascade', folder, DFM_TEST_SHELL_MENU='sibling-return') as a:
         sibling_swap(a, a.cell_xy(0))
     if not args.slice_a:
         jobs_and_dialogs(folder)
-    if args.strips:
-        capture_strips(folder, args.strips)
     print('UI motion smoke passed', flush=True)
     return 0
 
