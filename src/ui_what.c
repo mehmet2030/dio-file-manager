@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "agent.h"
 #include "dlgtext.h"
 
@@ -64,7 +65,7 @@ void ui_what_frame(void) {
     if (G.open) { cui_popover_open(ui, "what-is-this"); G.open = false; }
     float width = fminf(400, cui_viewport_size(ui).x - 32);
     cui_popover_opts opts = { .placement = CUI_PLACE_BOTTOM_START, .width = width, .pad = 16, .gap = 8 };
-    if (cui_popover_begin(ui, "what-is-this", &opts)) {
+    if (ui_motion_popover_begin(ui, "what-is-this", &opts, UI_MOTION_CTX_S, UI_MOTION_POP_DY)) {
         char name[2400], text[2800];
         dlg_break_lines(G.name, name, sizeof name, width - 32, text_width, ui, 1000);
         dlg_break_lines(G.text, text, sizeof text, width - 32, text_width, ui, 1000);

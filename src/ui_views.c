@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "dlgtext.h"
 #include "views.h"
 #include "fresh.h"
@@ -220,7 +221,7 @@ void views_frame(void) {
             if (cui_button(ui, "Cancel")) open = false;
             if (cui_button(ui, "Empty", .variant = CUI_BUTTON_DANGER)) { views_task_start(TK_EMPTY, NULL, 0); open = false; }
             cui_dialog_footer_end(ui);
-            cui_dialog_end(ui);
+            ui_motion_dialog_end(ui, open);
         }
         if (!open) V.empty_open = false;
     }

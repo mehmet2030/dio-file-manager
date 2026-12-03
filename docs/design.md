@@ -89,7 +89,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   fades in over 120 ms (the old view is not cross-faded). In the icon range the icon edge, the cell and the label
   size follow the value smoothly: 32, 64, 96 and 144 px at the values 2 to 5, a straight line between them;
   16 px in List.
-  The view-options surface is opaque, including while opening over file icons.
+  View Options opens with the shared micro-motion (120 ms cubic ease-out, 5 pt travel from its button edge, 72% to 100% opacity, unscaled rounded corners, 0 ms instant close).
 - **Sidebar rows:** Recent, Starred, Home, Desktop, Documents, Downloads, Music, Pictures, Videos,
   Trash; a hairline; each drive by its label and letter ("Local Disk (C:)"), with an eject button
   for removable drives; "Other Locations" last (all drives with their used and free space).
@@ -270,6 +270,17 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   When it has gone, a sidebar button appears at the left of the
   content header and opens it as an overlay. Back, Forward and view options move from the header into a bottom bar
   (46 px, header colours): history on the left, the view-options button (view icon and chevron) on the right. Back and Forward are never in a menu.
+- **Overlay and chrome micro-motion:** menus, popovers, modal dialogs, the narrow sidebar sheet, the Search header swap and the Why/Ghost floating bar and card share one cubic ease-out (`1 - (1 - t)^3`) entrance-only motion helper (`ui_motion.h`) with hard `cui_time` deadline snapping, zero idle redraws once settled, strict `scale = 1.0` so rounded corners never distort, and `0 ms` instant dismissal (closed or superseded overlay roots are discarded before paint so zero ghost pixels linger over file icons or swallow clicks).
+  Interactive hit targets stay at their final settled coordinates from frame 1 (rebuilt from settled layout rects and clips for translated entrances). High-floor starting opacity (`0.72`, `0.75` for child cascades) prevents bright icons from muddying panel text on frame 1:
+  - Main Menu, View Options and File Operations popover: **120 ms**, ±5 pt Y from anchor edge, `0.72 -> 1.0` opacity.
+  - Right-click root menu, Rename/New Folder, What, Growth, Agent Picker and breadcrumb sibling-folder popovers: **115 ms**, ±4 pt Y, `0.72 -> 1.0` opacity.
+  - Child cascade submenus (depth 1–5): **95 ms**, ±4 pt X in the opening direction, `0.75 -> 1.0` opacity.
+  - Modal dialogs (Delete, Conflict, Empty Trash, Update, Crash Report): **135 ms**, panel `+6 -> 0 pt` Y preserving user drag and `0.72 -> 1.0` opacity, scrim `0.0 -> 1.0` opacity.
+  - Narrow sidebar sheet (`< 683 px`): **150 ms**, slide from left edge at `1.0` opacity with scrim `0.0 -> 1.0`.
+  - Search header swap (`pathbar` <-> `searchfield`): **100 ms**, `0 pt` in-place `0.45 -> 1.0` fade so caret, IME and window-drag geometry never jitter (settled on cold startup).
+  - Why/Ghost floating bar and answer card: **130 ms**, `+6 -> 0 pt` Y rise, `0.72 -> 1.0` opacity on appearance and bar <-> card switches.
+  Row hover, selection fill, keyboard cursor, drag-drop targets, slider drag and the existing 150 ms sidebar/grid/zoom motions and 120 ms view-mode fade stay untouched.
+  Global reduced motion syncs Windows' `SPI_GETCLIENTAREAANIMATION` (including live `WM_SETTINGCHANGE`) and `DFM_TEST_ANIMATIONS=off` across CUI and app transitions so every motion snaps immediately; loading placeholders restore `!app_animations()` rather than clearing reduced motion.
 
 ## Behaviour (as in GNOME Files)
 

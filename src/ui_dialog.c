@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "ui_motion.h"
 #include "dlgtext.h"
 #include <math.h>
 #include <string.h>
@@ -27,7 +28,7 @@ static bool dialog_begin(cui_ctx *ui, const char *title, bool *open, const char 
     measure_t md = { ui, CUI_FONT_BODY, th->text_body * th->font_scale };
     dlg_break_words(title ? title : "", t, TITLE_CAP, line, measure_text, &mt);
     if (description) dlg_break_words(description, d, sizeof d, line, measure_text, &md);
-    bool shown = cui_dialog_begin(ui, permanent_delete ? "###permanent-delete" : t, open,
+    bool shown = ui_motion_dialog_begin(ui, permanent_delete ? "###permanent-delete" : t, open,
         &(cui_dialog_opts){ .description = description ? d : NULL, .width = WIDTH,
                             .persistent = persistent, .no_close_button = no_close_button });
     if (shown && permanent_delete) {
@@ -80,10 +81,10 @@ bool ui_delete_prompt(cui_ctx *ui, const char *title, bool *open, bool focus_del
     if (buttons) buttons[1] = cui_last_rect(ui);
     ui->theme.motion = motion;
     cui_dialog_footer_end(ui);
-    cui_dialog_end(ui);
-    ui_delete_prompt_discard_input(ui);
     bool confirmed = *open && !cancel && confirm;
     if (cancel || confirm) *open = false;
+    ui_motion_dialog_end(ui, *open);
+    ui_delete_prompt_discard_input(ui);
     if (!*open) ui->focus = 0;
     return confirmed;
 }

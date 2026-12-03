@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "ui_motion.h"
 #include <cui_internal.h>
 #include "update.h"
 #include "dfm-version.h"
@@ -71,7 +72,7 @@ void ui_update_frame(void) {
     else if (S.state == UP_IDLE) snprintf(caption, sizeof caption, "%s%s", DFM_VERSION, notice ? " — You're up to date" : "");
     else if (S.release.size) snprintf(caption, sizeof caption, "%s \xC2\xB7 %lu KB", DFM_VERSION, S.release.size / 1024);
     else snprintf(caption, sizeof caption, "%s", DFM_VERSION);
-    if (cui_dialog_begin(ui, title, &open, &(cui_dialog_opts){.width = 280, .description = caption, .persistent = S.state == UP_APPLYING, .no_close_button = S.state == UP_APPLYING})) {
+    if (ui_motion_dialog_begin(ui, title, &open, &(cui_dialog_opts){.width = 280, .description = caption, .persistent = S.state == UP_APPLYING, .no_close_button = S.state == UP_APPLYING})) {
         cui_column(ui, .width = CUI_FILL, .gap = 8) {
         if (S.preview) cui_text(ui, "Local update preview", .size = 12, .color = CUI_COLOR_TEXT_MUTED);
         if (S.state == UP_DOWNLOADING) {
@@ -118,7 +119,7 @@ void ui_update_frame(void) {
             }
         }
         }
-        cui_dialog_end(ui);
+        ui_motion_dialog_end(ui, open);
     }
 }
 void ui_update_snapshot(FILE *f) {

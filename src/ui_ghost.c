@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "agent.h"
 #include "update.h"
 #include "ops.h"
@@ -60,6 +61,9 @@ static struct {
     int w_verdict, wruns;
     ULONGLONG w_t0;                     /* when the selection came to rest */
     cui_rect r_why, r_off, r_done, r_trash;
+    ui_motion card_motion;
+    uint64_t card_gen;
+    int card_mode;                      /* 0 hidden, 1 floating bar, 2 Why answer card */
 } G;   /* all zero, so it stays out of the exe file; undo_toast is the toast id + 1 (0: none), last_result NULL reads as "" */
 
 static void toast_info(const char *title, const char *desc) { cui_toast(A.ui, title, .description = desc, .duration = 6); }
@@ -495,7 +499,8 @@ static void picker(void) {
     cui_ctx *ui = A.ui;
     int ca = -1, cm = -1;
     agent_choice(&ca, &cm);
-    if (cui_popover_begin(ui, "agentpick", &(cui_popover_opts){ .placement = CUI_PLACE_TOP, .width = 260, .pad = 10, .gap = 8 })) {
+    if (ui_motion_popover_begin(ui, "agentpick", &(cui_popover_opts){ .placement = CUI_PLACE_TOP, .width = 260, .pad = 10, .gap = 8 },
+                                UI_MOTION_CTX_S, UI_MOTION_POP_DY)) {
         G.pop_open = 1; G.pick_n = 0;
         cui_column(ui, .width = CUI_FILL, .gap = 2) {
             cui_text(ui, "Agent and model", .font = CUI_FONT_MEDIUM, .size = 15);
@@ -525,7 +530,7 @@ static void picker(void) {
         }
         cui_popover_end(ui);
         G.pick_frames++;
-        cui_request_wakeup(ui, 0.0f);
+        if (G.pick_frames <= 1) cui_request_wakeup(ui, 0.0f);
     } else G.pop_open = 0;
     if (!cui_popover_is_open(ui, "agentpick") && G.pick_frames > 1) { G.picking = false; G.after_pick = false; G.after_fn = NULL; G.pick_frames = 0; }
 }
@@ -548,6 +553,7 @@ static void why_card(void) {   /* the answer: the verdict first, then who made i
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_START, .justify = CUI_JUSTIFY_END, .pad = 16) {
         cui_column(ui, .id = "ghostbar", .width = CUI_PX(420), .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                    .elevation = CUI_ELEVATION_FLOATING, .pad = 16, .gap = 12) {
+            ui_motion_inline_begin(ui, &G.card_motion, G.card_gen, UI_MOTION_CARD_S, UI_MOTION_PANEL_A0, 0.0f, UI_MOTION_DIALOG_DY);
             cui_column(ui, .gap = 4) {
                 cui_text(ui, word[v], .font = CUI_FONT_MEDIUM, .size = 24, .color = v == 0 ? CUI_COLOR_SUCCESS : v == 1 ? CUI_COLOR_WARNING : CUI_COLOR_DANGER);
                 cui_text(ui, nm, .color = CUI_COLOR_TEXT_MUTED, .size = 12, .nowrap = true);
@@ -595,8 +601,13 @@ void ui_ghost_frame(void) {
     G.r_why = G.r_off = G.r_done = G.r_trash = (cui_rect){ 0 };
     if (!G.picking) G.pop_open = 0;
     bool running = G.job != NULL, show = G.picking || running || G.n > 0 || G.why;
+    int mode = !show ? 0 : (G.why == W_ANSWER && !G.picking) ? 2 : 1;
+    if (mode != G.card_mode) {
+        G.card_mode = mode;
+        if (mode != 0) G.card_gen++;
+    }
     if (!show) return;
-    if (G.why == W_ANSWER && !G.picking) { why_card(); return; }
+    if (mode == 2) { why_card(); return; }
     char chip[96], status[96];
     agent_choice_text(chip, sizeof chip);
     if (!chip[0]) snprintf(chip, sizeof chip, "Choose an agent");
@@ -608,6 +619,7 @@ void ui_ghost_frame(void) {
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_START, .justify = CUI_JUSTIFY_END, .pad = 16) {
         cui_row(ui, .id = "ghostbar", .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                 .elevation = CUI_ELEVATION_FLOATING, .pad_x = 12, .pad_y = 7, .gap = 8, .align = CUI_ALIGN_CENTER) {
+            ui_motion_inline_begin(ui, &G.card_motion, G.card_gen, UI_MOTION_CARD_S, UI_MOTION_PANEL_A0, 0.0f, UI_MOTION_DIALOG_DY);
             cui_icon(ui, CUI_ICON_SPARKLES, 16, cui_color_of(ui, CUI_COLOR_ACCENT));
             if (G.why == W_OFFER && !G.picking && !running && !G.n) {
                 if (cui_button(ui, "Why is this here?", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY)) ui_ghost_why();
