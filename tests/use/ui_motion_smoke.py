@@ -182,10 +182,13 @@ def context_and_view(folder):
         x, y, w, h = rows['Select All']
         click_first(a, lambda: a.press(point, right=True), (x + w / 2, y + h - 1),
                     lambda s: not s['cascades'] and len(s['selection']) == s['count'])
+        # A motion marker can still belong to the previous input.
         opening(a, lambda: a.press(point, right=True))
+        wait_state(a, lambda s: s['cascades'], 'Context menu did not open')
         opening(a, lambda: a.tap(27))
+        wait_state(a, lambda s: not s['cascades'], 'Esc did not close the context menu')
         opening(a, lambda: a.press(point, right=True))
-        assert a.snap()['cascades'], 'Rapid reopen lost the context menu'
+        wait_state(a, lambda s: s['cascades'], 'Rapid reopen lost the context menu')
         a.key(27)
         quiet(a)
 
