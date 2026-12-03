@@ -923,7 +923,14 @@ static void parse_args(options *o) {
         else if (!wcscmp(a, L"--loc") && more) { ++i; o->loc = !wcscmp(argv[i], L"recent") ? LOC_RECENT : !wcscmp(argv[i], L"starred") ? LOC_STARRED : !wcscmp(argv[i], L"trash") ? LOC_TRASH : !wcscmp(argv[i], L"other") ? LOC_OTHER : !wcscmp(argv[i], L"fresh") ? LOC_FRESH : 0; }
         else if (!wcscmp(a, L"--select") && more) arg_u8(argv[++i], o->select, sizeof o->select);
         else if (!wcscmp(a, L"--search") && more) arg_u8(argv[++i], o->search, sizeof o->search);
-        else if (!wcscmp(a, L"--act") && more) { ++i; o->act = !wcscmp(argv[i], L"menu") ? 1 : !wcscmp(argv[i], L"bgmenu") ? 2 : !wcscmp(argv[i], L"rename") ? 3 : !wcscmp(argv[i], L"newdir") ? 4 : !wcscmp(argv[i], L"listmenu") ? 5 : !wcscmp(argv[i], L"listbg") ? 6 : 0; }
+        else if (!wcscmp(a, L"--act") && more) {
+            static const wchar_t names[][9] = {L"menu", L"bgmenu", L"rename", L"newdir", L"listmenu", L"listbg"};
+            const wchar_t *name = argv[++i];
+            o->act = 0;
+            for (int j = 0; j < sizeof names / sizeof *names; j++) {
+                if (!wcscmp(name, names[j])) { o->act = j + 1; break; }
+            }
+        }
         else if (!wcscmp(a, L"--view") && more) { ++i; o->view = !wcscmp(argv[i], L"list") ? VIEW_LIST : !wcscmp(argv[i], L"grid") ? VIEW_GRID : -1; if (!wcscmp(argv[i], L"tree")) o->tree = true; }
         else if (!wcscmp(a, L"--inactive")) o->inactive = true;
         else if (!wcscmp(a, L"--zoom") && more) o->zoomv = (float)_wtof(argv[++i]);
@@ -1140,14 +1147,11 @@ static void shot_action(const options *o, int k) {
     HWND w = (HWND)A.hwnd;
     float scale = (float)GetDpiForWindow(w) / 96.0f;
     LPARAM at = (LPARAM)((int)(x * scale) | ((int)(y * scale) << 16));
-    if (o->act >= 5) {
+    if (o->act <= 2 || o->act >= 5) {
         if (k == 3) SendMessageW(w, WM_MOUSEMOVE, 0, at);
         if (k == 6) SendMessageW(w, WM_RBUTTONDOWN, MK_RBUTTON, at);
         if (k == 7) SendMessageW(w, WM_RBUTTONUP, 0, at);
     }
-    if ((o->act == 1 || o->act == 2) && k == 3) SendMessageW(w, WM_MOUSEMOVE, 0, at);
-    if ((o->act == 1 || o->act == 2) && k == 6) SendMessageW(w, WM_RBUTTONDOWN, MK_RBUTTON, at);
-    if ((o->act == 1 || o->act == 2) && k == 7) SendMessageW(w, WM_RBUTTONUP, 0, at);
     if (o->act == 3 && k == 3) act_rename();
     if (o->act == 4 && k == 3) act_new_folder();
 }
@@ -1244,7 +1248,7 @@ int main(void) {
     test_window_proc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)test_input_proc);
     memset(&A, 0, sizeof A);
     A.ui = cui_app_ui(g_app);
-    ui_motion_init(A.ui, test_mode);
+    ui_motion_init(A.ui);
     A.hwnd = cui_app_native_window(g_app);
     file_icons_message = RegisterWindowMessageW(file_icons_message_name);
     if (file_icons_message) SetPropW(hwnd, file_icons_message_name, (HANDLE)1);

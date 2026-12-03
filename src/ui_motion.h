@@ -50,7 +50,7 @@ ui_motion_sample ui_motion_step(ui_motion *m, uint64_t opening, double now,
                                 bool enabled);
 
 /* Global reduced-motion policy (SPI_GETCLIENTAREAANIMATION + DFM_TEST_ANIMATIONS=off). */
-void ui_motion_init(cui_ctx *ui, bool test_mode);
+void ui_motion_init(cui_ctx *ui);
 void ui_motion_settings_changed(cui_ctx *ui);
 void ui_motion_sync_frame(cui_ctx *ui);
 bool app_animations(void);
@@ -76,11 +76,11 @@ bool ui_motion_sheet_begin(cui_ctx *ui, const char *id, bool *open,
 void ui_motion_sheet_end(cui_ctx *ui, bool open);
 
 /* Inline / non-overlay entrance helper (Search header fade, Why/Ghost card rise+fade).
- * Applies opacity & optional paint-only (dx, dy) to the current CUI node via ui_motion_step
- * and requests a redraw while active. When dx/dy is nonzero, registers hit un-shift for
+ * Applies opacity & optional paint-only Y offset to the current CUI node via ui_motion_step
+ * and requests a redraw while active. When dy is nonzero, registers hit un-shift for
  * the node's hit layer if needed. */
-ui_motion_sample ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t opening,
-                                        double duration, float a0, float dx, float dy);
+void ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t opening,
+                            double duration, float a0, float dy);
 /* Discard a completed inline subtree that is the only child of its wrapper. */
 void ui_motion_discard_only_child(cui_ctx *ui, int focus_start);
 

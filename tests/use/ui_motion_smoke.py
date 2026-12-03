@@ -299,9 +299,9 @@ def close_edges(folder):
         replay(a, lambda: menu_action(a, 1), lambda s: s['update']['open'], 135)
 
     crash = subprocess.run([str(base.EXE), '--path', str(folder), '--test-state', str(base.WORK / 'crash-fixture')],
-                           env=dict(os.environ, APPDATA=str(base.WORK / 'appdata'), DFM_TEST_CRASH='startup'),
+                           env=dict(os.environ, APPDATA=str(base.WORK / 'appdata'), DFM_TEST_CRASH='ui'),
                            creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
-    assert crash.returncode != 0, 'Crash fixture did not produce a report'
+    assert crash.returncode & 0xFFFFFFFF == 0xC0000005, 'Crash fixture did not produce a report'
     with app('crash-close', folder, size='520x700') as a:
         assert a.snap()['crash']['available'], 'Crash fixture report was not loaded'
         replay(a, lambda: menu_action(a, 2), lambda s: s['crash']['open'], 135)

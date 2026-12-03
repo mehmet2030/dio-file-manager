@@ -30,8 +30,7 @@ void ui_motion_settings_changed(cui_ctx *ui) {
     cui_request_redraw(ui);
 }
 
-void ui_motion_init(cui_ctx *ui, bool test_mode) {
-    (void)test_mode;
+void ui_motion_init(cui_ctx *ui) {
     char value[4];
     forced_off = GetEnvironmentVariableA("DFM_TEST_ANIMATIONS", value, sizeof value) == 3 && !strcmp(value, "off");
     ui_motion_settings_changed(ui);
@@ -67,19 +66,25 @@ static float pause_stock(cui_ctx *ui) {
     return previous;
 }
 
+static entrance *new_entrance(int root, int panel, float dx, float dy) {
+    entrance *e = &entrances[count++];
+    e->root = root;
+    e->panel = panel;
+    e->dx = dx;
+    e->dy = dy;
+    e->modal_frame = NULL;
+    e->marked = false;
+    return e;
+}
+
 static void popup_built(cui_ctx *ui, int i, double duration, float dx, float dy, float a0) {
     cui_id id = ui->nodes[i].id;
-    entrance *e = &entrances[count++];
-    e->root = e->panel = i;
+    entrance *e = new_entrance(i, i, dx, dy);
     e->layer = id;
     e->popup = cui__popup_get(ui, id, false);
     e->clock = cui_state(ui, id ^ 0x4D4F544Eu, sizeof *e->clock);
-    e->modal_frame = NULL;
-    e->dx = dx;
-    e->dy = dy;
     e->a0 = a0;
     e->duration = duration;
-    e->marked = false;
 }
 
 bool ui_motion_menu_begin(cui_ctx *ui, const char *label, const cui_menu_opts *opts) {
@@ -116,7 +121,7 @@ cui_path_bar_result ui_motion_path_bar(cui_ctx *ui, const char *id, const char *
     cui_popup *p = cui__popup_get(ui, popup, false);
     float motion = ui->theme.motion;
     if ((p && p->open) || ui->mreleased[CUI_MOUSE_LEFT] ||
-        cui_key_pressed(ui, CUI_KEY_ENTER) || cui_key_pressed(ui, CUI_KEY_SPACE))
+        ui->kpressed[CUI_KEY_ENTER] || ui->kpressed[CUI_KEY_SPACE])
         ui->theme.motion = 0;
     int before = ui->float_count;
     cui_path_bar_result result = cui_path_bar_ex(ui, id, segments, n, opts);
@@ -146,10 +151,14 @@ static bool modal_begin(cui_ctx *ui, const char *id, bool *open, const void *opt
     state->frame = built && *open ? ui->frame : 0;
     if (built) {
         int root = ui->float_roots[ui->float_count - 1], panel = ui->nodes[root].first;
-        entrances[count++] = (entrance){.root = root, .panel = panel, .layer = layer, .clock = &state->clock,
-            .modal_frame = &state->frame, .dx = sheet ? -ui->nodes[panel].w.value : 0,
-            .dy = sheet ? 0 : UI_MOTION_DIALOG_DY, .a0 = sheet ? 1 : UI_MOTION_PANEL_A0,
-            .duration = sheet ? UI_MOTION_SHEET_S : UI_MOTION_DIALOG_S};
+        entrance *e = new_entrance(root, panel, sheet ? -ui->nodes[panel].w.value : 0,
+                                   sheet ? 0 : UI_MOTION_DIALOG_DY);
+        e->layer = layer;
+        e->popup = NULL;
+        e->clock = &state->clock;
+        e->modal_frame = &state->frame;
+        e->a0 = sheet ? 1 : UI_MOTION_PANEL_A0;
+        e->duration = sheet ? UI_MOTION_SHEET_S : UI_MOTION_DIALOG_S;
     }
     return built;
 }
@@ -231,17 +240,28 @@ static ui_motion_sample sample(cui_ctx *ui, ui_motion *m, uint64_t opening, doub
     return s;
 }
 
-ui_motion_sample ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t opening,
-                                        double duration, float a0, float dx, float dy) {
+void ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t opening,
+                            double duration, float a0, float dy) {
     ui_motion_sample s = sample(ui, m, opening, duration, a0);
     int i = cui__current(ui);
     ui->nodes[i].opacity = s.alpha;
     ui->nodes[i].scale = 1;
-    if (s.active && (dx || dy)) {
-        entrance *e = &entrances[count++];
-        *e = (entrance){.root = -1, .panel = i, .dx = dx * s.offset, .dy = dy * s.offset};
+    if (s.active && dy) new_entrance(-1, i, 0, dy * s.offset)->popup = NULL;
+}
+
+static void discard_focus(cui_ctx *ui, int start, cui_id layer, bool by_layer) {
+    int kept = start;
+    for (int i = start; i < ui->focus_count; i++) {
+        cui_id id = ui->focus_order[i];
+        if (!by_layer || ui->focus_layers[i] == layer) {
+            if (ui->focus == id) { ui->focus = 0; ui->edit = NULL; }
+            if (ui->active == id) ui->active = 0;
+        } else {
+            ui->focus_layers[kept] = ui->focus_layers[i];
+            ui->focus_order[kept++] = id;
+        }
     }
-    return s;
+    ui->focus_count = kept;
 }
 
 void ui_motion_discard_only_child(cui_ctx *ui, int focus_start) {
@@ -249,12 +269,7 @@ void ui_motion_discard_only_child(cui_ctx *ui, int focus_start) {
     cui_node *parent = &ui->nodes[child->parent];
     parent->first = parent->last = -1;
     parent->child_count = 0;
-    for (int i = focus_start; i < ui->focus_count; i++) {
-        cui_id id = ui->focus_order[i];
-        if (ui->focus == id) { ui->focus = 0; ui->edit = NULL; }
-        if (ui->active == id) ui->active = 0;
-    }
-    ui->focus_count = focus_start;
+    discard_focus(ui, focus_start, 0, false);
     strip = true;
 }
 
@@ -269,21 +284,6 @@ static void orient_popups(cui_ctx *ui, cui_node *root, void *data) {
         bool above = e->popup->at_mouse ? n->rect.y + .5f < n->fy : n->rect.y + .5f < anchor.y;
         if (above) n->ty = -n->ty;
     }
-}
-
-static void discard_focus(cui_ctx *ui, cui_id layer) {
-    int kept = 0;
-    for (int i = 0; i < ui->focus_count; i++) {
-        cui_id id = ui->focus_order[i];
-        if (ui->focus_layers[i] == layer) {
-            if (ui->focus == id) { ui->focus = 0; ui->edit = NULL; }
-            if (ui->active == id) ui->active = 0;
-        } else {
-            ui->focus_layers[kept] = ui->focus_layers[i];
-            ui->focus_order[kept++] = id;
-        }
-    }
-    ui->focus_count = kept;
 }
 
 static bool discard_closed(cui_ctx *ui) {
@@ -318,7 +318,7 @@ static bool discard_closed(cui_ctx *ui) {
             cui_popup *p = cui__popup_get(ui, layer, false);
             if (!p || !p->open || p->z == n->z) {
                 if (p) { p->open = false; p->s = (cui_spring){0}; }
-                discard_focus(ui, layer);
+                discard_focus(ui, 0, layer, true);
             }
             n->z = INT_MIN;
         }
@@ -427,8 +427,9 @@ void ui_motion_frame_log(cui_ctx *ui, FILE *log, unsigned frame) {
         entrance *e = &entrances[i];
         if (e->root < 0 || ui->nodes[e->root].z == INT_MIN) continue;
         cui_node *n = &ui->nodes[e->panel];
-        cui_rect r = n->rect;
-        fprintf(log, "E %u %.0f %.3f %.3f %.2f %.2f %.2f %.2f %.2f %.2f\n", frame, e->duration * 1000,
-                n->scale, n->opacity, n->tx, n->ty, r.x, r.y, r.w, r.h);
+        float values[] = {n->scale, n->opacity, n->tx, n->ty, n->rect.x, n->rect.y, n->rect.w, n->rect.h};
+        fprintf(log, "E %u %.0f", frame, e->duration * 1000);
+        for (int j = 0; j < sizeof values / sizeof *values; j++) fprintf(log, " %.3f", values[j]);
+        fputc('\n', log);
     }
 }

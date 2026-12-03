@@ -39,7 +39,7 @@ static void edge_hit(cui_ctx *ui) {
     cui__open(ui, clip);
     int panel = cui__absolute(ui, 2, 0, 0, 40, 10);
     cui__open(ui, panel);
-    ui_motion_inline_begin(ui, &m, 1, .125, .72f, 0, 6);
+    ui_motion_inline_begin(ui, &m, 1, .125, .72f, 6);
     int row = cui__absolute(ui, 3, 0, 7, 40, 2);
     cui__mark_interactive(ui, row, 0);
     cui__close(ui);

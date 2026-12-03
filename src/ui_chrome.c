@@ -668,7 +668,7 @@ void ui_content_header(void) {
          * window by, and shrink first when the header is tight (plan_header keeps the window buttons inside the window). */
         cui_row(ui, .width = CUI_PX(hp.path_w), .gap = 4) {
         if (search_hdr.gen)
-            ui_motion_inline_begin(ui, &search_hdr.motion, search_hdr.gen, UI_MOTION_SEARCH_S, UI_MOTION_SEARCH_A0, 0.0f, 0.0f);
+            ui_motion_inline_begin(ui, &search_hdr.motion, search_hdr.gen, UI_MOTION_SEARCH_S, UI_MOTION_SEARCH_A0, 0);
         if (A.search_open) {   /* the search field takes the place of the path bar */
             if (A.search_focus) { ui_search_focus(); A.search_focus = false; }
             int f = cui_search(ui, "searchfield", A.search, sizeof A.search, .placeholder = "Search Current Folder", .width = CUI_FILL, .autofocus = true, .clearable = true);
