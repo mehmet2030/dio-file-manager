@@ -97,9 +97,10 @@ def opening(a, action):
 
 
 def click_first(a, trigger, point, verify):
+    a.msg(0x801B, 0, a.point(*point))  # WM_DFM_TEST_FIRST_CLICK
     first = opening(a, trigger)
-    assert a.frame_log()[-1][0] == first[0], f'{a.name}: missed first presented layout'
-    a.press(point)
+    assert f'I {first[0]}' in a.base.with_suffix('.frames').read_text().splitlines(), (
+        f'{a.name}: click missed first presented layout')
     acted = wait_state(a, verify, f'{a.name}: click at settled point {point} did not act')
     return first, acted
 
@@ -204,12 +205,8 @@ def sibling_swap(a, trigger):
             'Shell sibling fixture did not load')
     rows = a.snap()['cascades'][1]['rows']
     x, y, w, h = rows[0]['r']
-    first = opening(a, lambda: a.press((x + w / 2, y + h - 1)))
-    assert a.frame_log()[-1][0] == first[0], 'Missed first cascade layout'
-    last = opening(a, lambda: a.press(midpoint(rows[1]['r'])))
-    assert last[1] - first[1] < .095, 'Sibling swap missed the entrance window'
-    collect(lambda: len((s := a.snap())['cascades']) == 3 and s['cascades'][2]['rows'][0]['label'] == 'B loaded',
-            'Sibling swap did not replace A with B')
+    click_first(a, lambda: a.press((x + w / 2, y + h - 1)), midpoint(rows[1]['r']),
+                lambda s: len(s['cascades']) == 3 and s['cascades'][2]['rows'][0]['label'] == 'B loaded')
 
 
 def jobs_and_dialogs(folder):

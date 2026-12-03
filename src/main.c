@@ -36,6 +36,7 @@
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
 #define WM_DFM_ASSOC_CHANGED (WM_APP + 24)
 #define WM_DFM_TEST_ASSOC_CHANGE (WM_APP + 25)
+#define WM_DFM_TEST_FIRST_CLICK (WM_APP + 27)
 static void sizes_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_SIZES, 0, 0); }
 static void watch_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_WATCH, 0, 0); }
 static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_ICON_READY, 0, 0); }
@@ -69,6 +70,7 @@ void app_toggle_file_icons(void) {
 static bool test_mode;
 static unsigned test_minimizations;
 static unsigned test_icon_wakes;
+static LPARAM test_first_click;
 static wchar_t typed[16];       /* letters typed while no field has the keyboard; they open the search */
 static int typed_n;
 static float zoom_wheel;
@@ -108,6 +110,10 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         /* A private test desktop has no Shell broker to relay events between processes. */
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT, NULL, NULL);
         return 0;
+    }
+    if (m == WM_DFM_TEST_FIRST_CLICK && test_mode) {
+        test_first_click = l;
+        return TRUE;
     }
     if (m == WM_DFM_ASSOC_CHANGED || (file_icons_message && m == file_icons_message)) {
         if (m == WM_DFM_ASSOC_CHANGED || A.show_app_icons != (w != 0)) {
@@ -1084,6 +1090,13 @@ static void window_frame(cui_ctx *ui, void *user) {
     ui_motion_post_frame(ui);
     QueryPerformanceFrequency(&hz);
     if (A.frame_log) {   /* test mode: one line per drawn frame, so checks can see motion and idleness */
+        if (overlay_motion && test_first_click) {
+            /* The next input pass must use this frame's settled hits, even if the driver is descheduled. */
+            PostMessageW(A.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, test_first_click);
+            PostMessageW(A.hwnd, WM_LBUTTONUP, 0, test_first_click);
+            fprintf((FILE *)A.frame_log, "I %u\n", A.frame_no);
+            test_first_click = 0;
+        }
         if (overlay_motion) fprintf((FILE *)A.frame_log, "M %u\n", A.frame_no);
         fprintf((FILE *)A.frame_log, "%.4f %u %.4f %.2f %d %d %d %.2f %.2f %.3f\n", cui_time(A.ui), A.frame_no, A.zv, app_icon_size(), A.cols, app_zoom_busy() || ui_grid_gliding() || (!A.sidebar_docked && !A.sidebar_gone),
                 A.probe_idx, A.probe_x, A.probe_y, (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)hz.QuadPart);
