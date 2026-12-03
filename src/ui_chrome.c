@@ -169,10 +169,11 @@ static void main_menu(const header_plan *hp) {
     int action = 0;
     bool search = hp->tier >= 1;   /* a narrow window is at tier 0: search stays in its header */
     cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(36), .height = CUI_PX(36)) {
+        int trigger = ui->node_count;   /* CUI adds the trigger before the popup replaces last_node. */
         bool menu_open = ui_motion_menu_begin(ui, "Main Menu", &(cui_menu_opts){ .icon = CUI_ICON_MENU, .icon_only = true });
         dfm_menu.button = cui_last_rect(ui);
         if (menu_open) {
-            ui->nodes[ui->last_node].bg = CUI_C(ui, ACTIVE);
+            ui->nodes[trigger].bg = CUI_C(ui, ACTIVE);
             if (!dfm_menu.was_open) dfm_menu.on = app_default_fm();   /* read again each time the menu opens */
             /* The menu grows when actions move into it: it scrolls where the window is too short for it, and follows the keyboard. */
             menu_rows_begin("menu-scroll");
