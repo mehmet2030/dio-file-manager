@@ -53,7 +53,9 @@ def desktop(tid):
     return name.value
 
 
-if '--inside' in sys.argv and desktop(K.GetCurrentThreadId()).startswith('correct-hidden-'):
+def init_idle_text_services():
+    if not desktop(K.GetCurrentThreadId()).startswith('correct-hidden-'):
+        return
     # On a fresh desktop Windows makes its first GUI app host the desktop's text services.
     # The driver owns the desktop, just as the interactive session already owns these services.
     text_services = C.OleDLL('MsCtfMonitor.dll')

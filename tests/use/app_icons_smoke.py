@@ -430,6 +430,8 @@ def check_two_windows(app, reference):
 
 def inside():
     make_fixture()
+    # Unrelated drive writes can redraw the Just Made badge during the icon idle sample.
+    os.environ['DFM_TEST_FRESH_ONLY'] = str(FIXTURE)
     ole = C.WinDLL('ole32')
     assert ole.CoInitializeEx(None, 2) >= 0
     try:
@@ -519,6 +521,7 @@ def inside():
 
 def main():
     if '--inside' in sys.argv:
+        base.init_idle_text_services()
         return inside()
     for d in (WORK / 'tmp', WORK / 'appdata', CAPTURES):
         d.mkdir(parents=True, exist_ok=True)

@@ -206,6 +206,7 @@ def main():
         (WORK / d).mkdir(parents=True, exist_ok=True)
     base.set_test_temp()
     if '--inside' in sys.argv:
+        base.init_idle_text_services()
         r = inside()
         return 0 if all(x['result'] == 'passed' for x in r) else 1
     gaming = r'C:\Users\Omid\.agents\tools\gaming.py'
