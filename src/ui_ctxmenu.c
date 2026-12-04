@@ -4,7 +4,6 @@
  * The custom cascade uses the pinned CUI popup and input internals. */
 #include <cui_internal.h>
 #include <platform/cui_platform.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -785,17 +784,13 @@ void ui_pop_alpha(void) { cui__pop_xform(A.ui); }
 #define DFM_NOINLINE
 #endif
 
-static cui_xform current_xf(const cui_ctx *ui) {
-    const cui_draw_list *dl = &ui->dl;
-    return dl->xform_depth > 0 ? dl->xform_stack[dl->xform_depth - 1]
-                               : (cui_xform){ 1, 0, 0, 1, 0, 0 };
-}
-
-DFM_NOINLINE float ui_current_alpha(void) { return current_xf(A.ui).alpha; }
+/* CUI seeds both drawing stacks before any of these paint helpers run. */
+#define DRAW_XFORM(ui) ((ui)->dl.xform_stack[(ui)->dl.xform_depth - 1])
+DFM_NOINLINE float ui_current_alpha(void) { return DRAW_XFORM(A.ui).alpha; }
 
 DFM_NOINLINE void ui_push_abs_alpha(float a) {
     cui_draw_list *dl = &A.ui->dl;
-    if (dl->xform_depth <= 0 || dl->xform_depth >= 32) return;
+    if (dl->xform_depth >= 32) return;
     cui_xform n = dl->xform_stack[dl->xform_depth - 1];
     n.alpha = a;
     dl->xform_stack[dl->xform_depth++] = n;
@@ -803,20 +798,20 @@ DFM_NOINLINE void ui_push_abs_alpha(float a) {
 
 DFM_NOINLINE int ui_snap_y_px(float y, float *out_y) {
     cui_ctx *ui = A.ui;
-    cui_xform x = current_xf(ui);
-    float s = ui->scale * x.scale;
-    int py = (int)floorf(y * s + x.oy + 0.5f);
-    if (out_y) *out_y = s > 0 ? ((float)py - x.oy) / s : y;
+    const cui_xform *x = &DRAW_XFORM(ui);
+    float s = ui->scale * x->scale;
+    int py = (int)floorf(y * s + x->oy + 0.5f);
+    if (s > 0) *out_y = ((float)py - x->oy) / s;
     return py;
 }
 
 DFM_NOINLINE void ui_push_clip_px_y(int y0, int y1) {
     cui_draw_list *dl = &A.ui->dl;
-    if (dl->clip_depth <= 0 || dl->clip_depth >= 64) return;
+    if (dl->clip_depth >= 64) return;
     cui_rect cur = dl->clip_stack[dl->clip_depth - 1];
     float top = cur.y, bot = cur.y + cur.h;
-    if (y0 > INT_MIN && (float)y0 > top) top = (float)y0;
-    if (y1 < INT_MAX && (float)y1 < bot) bot = (float)y1;
+    if ((float)y0 > top) top = (float)y0;
+    if ((float)y1 < bot) bot = (float)y1;
     if (bot < top) bot = top;
     dl->clip_stack[dl->clip_depth++] = (cui_rect){ cur.x, top, cur.w, bot - top };
 }
@@ -827,42 +822,45 @@ static cui_color trans_of(cui_color c) {
     return c;
 }
 
-DFM_NOINLINE static cui_color spandrel_cov(cui_color col, float d_px, float eff_a) {
-    float f = 0.5f - d_px;
+DFM_NOINLINE static cui_color spandrel_cov(cui_color col, float f, float eff_a, cui_color tr) {
     if (f <= 0.0f) return col;
-    if (f >= 1.0f) return trans_of(col);
+    if (f >= 1.0f) return tr;
     float s = (1.0f - f) / (1.0f - eff_a * f);
     cui_color c = cui_alpha(col, s);
-    return c.a ? c : trans_of(col);
+    return c.a ? c : tr;
 }
 
 /* Outer quarter-circle spandrel for a rounded corner centered at (cx, cy) toward (cx + rx, cy + ry).
  * Uses complementary AA coverage s = (1 - f) / (1 - eff_a * f) along the curve so blending a rounded
  * rect on top matches group-composited alpha with no bright/dark ring. */
 DFM_NOINLINE void ui_draw_corner_spandrel(cui_ctx *ui, float cx, float cy, float rx, float ry, cui_color col, float eff_a) {
-    enum { SEG = 8, RING = SEG + 1 };
+    /* cos(i*pi/16); read backwards for sin, keeping the original eight segments. */
+    static const float arc[] = { 1, .9807853f, .9238795f, .8314696f, .7071068f,
+                                 .5555702f, .3826834f, .1950903f, 0 };
+    enum { RING = sizeof arc / sizeof arc[0], SEG = RING - 1 };
     col = cui_color_of(ui, col);
     float r = fabsf(rx);
     if (r <= 0.0f || col.a == 0) return;
-    cui_xform x = current_xf(ui);
-    float ps = ui->scale * x.scale;
+    float ps = ui->scale * DRAW_XFORM(ui).scale;
     float hp = ps > 0 ? 0.5f / ps : 0.5f;
     float k_out = (r + hp) / r;
     float k_in = r > hp ? (r - hp) / r : 0.0f;
-    cui_color mid_c = spandrel_cov(col, 0.0f, eff_a);
     cui_color tr = trans_of(col);
+    cui_color mid_c = spandrel_cov(col, 0.5f, eff_a, tr);
     cui_cvert v[1 + RING * 3];
     uint32_t idx[SEG * 15];
-    v[0] = (cui_cvert){ cx + rx, cy + ry, spandrel_cov(col, (sqrtf(rx * rx + ry * ry) - r) * ps, eff_a) };
+    v[0] = (cui_cvert){ cx + rx, cy + ry, spandrel_cov(col, 0.5f - r * .41421356f * ps, eff_a, tr) };
     for (int i = 0; i < RING; i++) {
-        float t = (1.57079632f * (float)i) / (float)SEG;
-        float cs = cosf(t), sn = sinf(t);
-        float ox = cx + rx * k_out * cs, oy = cy + ry * k_out * sn;
-        if (rx < 0 ? ox < cx + rx : ox > cx + rx) ox = cx + rx;
-        if (ry < 0 ? oy < cy + ry : oy > cy + ry) oy = cy + ry;
-        float dx = ox - cx, dy = oy - cy;
-        float d_px = (sqrtf(dx * dx + dy * dy) - r) * ps;
-        v[1 + i]            = (cui_cvert){ ox, oy, spandrel_cov(col, d_px, eff_a) };
+        float cs = arc[i], sn = arc[SEG - i];
+        float ox = k_out * cs, oy = k_out * sn;
+        cui_color outer = col;
+        if (ox > 1 || oy > 1) {
+            if (ox > 1) ox = 1;
+            if (oy > 1) oy = 1;
+            float coverage = 0.5f - (sqrtf(ox * ox + oy * oy) - 1) * r * ps;
+            outer = spandrel_cov(col, coverage, eff_a, tr);
+        }
+        v[1 + i]            = (cui_cvert){ cx + rx * ox, cy + ry * oy, outer };
         v[1 + RING + i]     = (cui_cvert){ cx + rx * cs, cy + ry * sn, mid_c };
         v[1 + RING * 2 + i] = (cui_cvert){ cx + rx * k_in * cs, cy + ry * k_in * sn, tr };
     }
@@ -880,47 +878,36 @@ DFM_NOINLINE void ui_draw_corner_spandrel(cui_ctx *ui, float cx, float cy, float
     cui__draw_triangles(ui, v, 1 + RING * 3, idx, k);
 }
 
-/* Star-shaped polygon as a single non-overlapping center fan with an outer 1-px AA skirt. */
-DFM_NOINLINE void ui_draw_fan_aa(cui_ctx *ui, cui_vec2 center, const cui_vec2 *pts, int n, cui_color col) {
+/* The five tips and five valleys each share a radial miter for the half-pixel inset and outset. */
+DFM_NOINLINE void ui_draw_star(cui_ctx *ui, float cx, float cy, float r, cui_color col) {
+    static const cui_vec2 dir[] = {
+        {0, -1}, {.58778525f, -.809017f}, {.95105652f, -.309017f},
+        {.95105652f, .309017f}, {.58778525f, .809017f}, {0, 1},
+        {-.58778525f, .809017f}, {-.95105652f, .309017f},
+        {-.95105652f, -.309017f}, {-.58778525f, -.809017f}
+    };
+    enum { N = sizeof dir / sizeof dir[0] };
     col = cui_color_of(ui, col);
-    if (n < 3 || n > 16 || col.a == 0) return;
-    cui_xform x = current_xf(ui);
-    float ps = ui->scale * x.scale;
+    if (col.a == 0) return;
+    float ps = ui->scale * DRAW_XFORM(ui).scale;
     float hw = ps > 0 ? 0.5f / ps : 0.5f;
-    float area = 0;
-    for (int i = 0; i < n; i++) {
-        int j = (i + 1) % n;
-        area += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
-    }
-    float sign = area < 0 ? -1.0f : 1.0f;
-    cui_vec2 nrm[16];
-    for (int i = 0; i < n; i++) {
-        int j = (i + 1) % n;
-        float dx = pts[j].x - pts[i].x, dy = pts[j].y - pts[i].y;
-        float l = sqrtf(dx * dx + dy * dy);
-        if (l > 0) { dx /= l; dy /= l; }
-        nrm[i] = (cui_vec2){ dy * sign, -dx * sign };
-    }
+    float rad[] = { r, r * .42f };
+    float miter[] = { hw * 2.855184f, hw * 1.199177f };
     cui_color tr = trans_of(col);
-    cui_cvert v[1 + 32];
-    uint32_t idx[16 * 9];
-    v[0] = (cui_cvert){ center.x, center.y, col };
-    for (int i = 0; i < n; i++) {
-        cui_vec2 na = nrm[(i - 1 + n) % n], nb = nrm[i];
-        float mx = (na.x + nb.x) * 0.5f, my = (na.y + nb.y) * 0.5f;
-        float d2 = mx * mx + my * my;
-        if (d2 > 0.000001f) { float inv = 1.0f / d2; if (inv > 9.0f) inv = 9.0f; mx *= inv; my *= inv; }
-        v[1 + i * 2 + 0] = (cui_cvert){ pts[i].x - mx * hw, pts[i].y - my * hw, col };
-        v[1 + i * 2 + 1] = (cui_cvert){ pts[i].x + mx * hw, pts[i].y + my * hw, tr };
-    }
+    cui_cvert v[1 + 2 * N];
+    uint32_t idx[N * 9];
+    v[0] = (cui_cvert){ cx, cy, col };
     int k = 0;
-    for (int i = 0; i < n; i++) {
-        uint32_t a = (uint32_t)(1 + i * 2), b = (uint32_t)(1 + ((i + 1) % n) * 2);
+    for (int i = 0; i < N; i++) {
+        float inner = rad[i & 1] - miter[i & 1], outer = rad[i & 1] + miter[i & 1];
+        uint32_t a = 1 + i * 2, b = i == N - 1 ? 1 : a + 2;
+        v[a]     = (cui_cvert){ cx + dir[i].x * inner, cy + dir[i].y * inner, col };
+        v[a + 1] = (cui_cvert){ cx + dir[i].x * outer, cy + dir[i].y * outer, tr };
         idx[k++] = 0; idx[k++] = a;     idx[k++] = b;
         idx[k++] = a; idx[k++] = a + 1; idx[k++] = b + 1;
         idx[k++] = a; idx[k++] = b + 1; idx[k++] = b;
     }
-    cui__draw_triangles(ui, v, 1 + n * 2, idx, k);
+    cui__draw_triangles(ui, v, 1 + N * 2, idx, k);
 }
 
 static void (*overlay_fn)(cui_ctx *, cui_rect, cui_vec2);

@@ -58,8 +58,7 @@ target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 u
 set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
 target_compile_options(dio-file-manager PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob2> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
 # These inlining levels keep the MinSizeRel image within the UI motion budget.
-set_property(SOURCE src/main.c APPEND PROPERTY COMPILE_OPTIONS $<$<CONFIG:MinSizeRel>:/Ob1>)
-set_property(SOURCE src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $<$<CONFIG:MinSizeRel>:/Ob0>)
+set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $<$<CONFIG:MinSizeRel>:/Ob0>)
 target_compile_options(cui PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob0> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
 target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/DEBUG:FULL> $<$<CONFIG:MinSizeRel>:/PDBALTPATH:dio-file-manager.pdb> $<$<CONFIG:MinSizeRel>:/NOCOFFGRPINFO> $<$<CONFIG:MinSizeRel>:/EMITTOOLVERSIONINFO:NO> $<$<CONFIG:MinSizeRel>:/INCREMENTAL:NO> $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF=5>)
 cui_app_target(dio-file-manager)

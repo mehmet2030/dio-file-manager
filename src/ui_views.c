@@ -1,5 +1,4 @@
 /* The Starred, Trash and Other Locations parts of the window: stars, the Trash bar and its dialogs, the drive list. */
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,22 +9,7 @@
 #include "fresh.h"
 #include "starred.h"
 
-static const float PI_F = 3.14159265f;
-
 /* ---- stars ---- */
-
-#ifdef _MSC_VER
-__declspec(noinline)
-#endif
-void ui_draw_star(cui_ctx *ui, float cx, float cy, float r, cui_color c) {
-    cui_vec2 p[10];
-    for (int i = 0; i < 5; i++) {
-        float a = -PI_F / 2 + (float)i * 2 * PI_F / 5, b = a + PI_F / 5;
-        p[i * 2]     = (cui_vec2){ cx + r * cosf(a), cy + r * sinf(a) };
-        p[i * 2 + 1] = (cui_vec2){ cx + r * 0.42f * cosf(b), cy + r * 0.42f * sinf(b) };
-    }
-    ui_draw_fan_aa(ui, (cui_vec2){ cx, cy }, p, 10, c);
-}
 
 bool app_is_starred(int vis) {
     char p[FS_PATH_MAX];

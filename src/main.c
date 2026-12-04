@@ -46,7 +46,7 @@ app_t A;
 static cui_app *g_app;
 static WNDPROC test_window_proc;
 static bool in_size_move;
-static UINT size_move_timer;   /* 0 is off, 1 is fast (12 ms), or the wakeup interval in ms */
+static UINT size_move_timer;   /* 0 is off, 1 is redraw-driven, otherwise the wakeup interval in ms */
 static const wchar_t file_icons_message_name[] = L"DioFileManager.FileIconsChanged";
 static UINT file_icons_message;
 static ULONG assoc_notify;
@@ -124,20 +124,18 @@ static void update_size_move_timer(HWND h, bool tick) {
         UINT delay = redraw ? 1 : (UINT)(wake * 1000.0f + 1.0f);
         if (!redraw && delay < 12) delay = 12;
         /* SetTimer resets the deadline, so leave a fast timer alone while the user resizes. */
-        if (!size_move_timer || delay < size_move_timer || (size_move_timer == 1 && delay != 1)) {
-            if (SetTimer(h, TIMER_SIZEMOVE, delay < 12 ? 12 : delay, NULL)) size_move_timer = delay;
-            else stop_size_move_timer(h);
+        if (!size_move_timer || delay < size_move_timer || (size_move_timer == 1 && !redraw)) {
+            if (!SetTimer(h, TIMER_SIZEMOVE, redraw ? 12 : delay, NULL)) break;
+            size_move_timer = delay;
         }
         return;
     }
     stop_size_move_timer(h);
 }
 
-static void sync_size_move_timer(HWND h) { update_size_move_timer(h, false); }
-
 static void request_window_redraw(HWND h) {
     if (A.ui) cui_request_redraw(A.ui);
-    if (in_size_move) sync_size_move_timer(h);
+    if (in_size_move) update_size_move_timer(h, false);
 }
 
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -267,7 +265,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_SETTINGCHANGE && A.ui) {
         if (A.theme_pref == 0) app_set_theme(0);
         ui_motion_settings_changed(A.ui);
-        if (in_size_move) sync_size_move_timer(h);
+        if (in_size_move) update_size_move_timer(h, false);
     }
     /* Preserve Ctrl at event time, even if it is released before the next frame. */
     if (m == WM_MOUSEWHEEL && (LOWORD(w) & MK_CONTROL) && A.ui) {
@@ -311,7 +309,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (w == VK_SUBTRACT) w = VK_OEM_MINUS;
     }
     LRESULT result = CallWindowProcW(test_window_proc, h, m, w, l);
-    if (sync_after && in_size_move) sync_size_move_timer(h);
+    if (sync_after && in_size_move) update_size_move_timer(h, false);
     return result;
 }
 

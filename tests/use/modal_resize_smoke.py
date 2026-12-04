@@ -1,14 +1,16 @@
-"""Exercise sizing messages while a native Win32 modal loop owns dispatch.
+"""Regression for the resize timer while Win32's system menu owns dispatch.
 
-The native system menu supplies the nested message loop. We send the app the
-sizing notifications and change its width directly because the native sizing
-command can move the shared pointer even from a hidden desktop.
+The test replays sizing notifications and changes the client width by one pixel
+at a time. Windows delivers the resulting size messages. Its real border-drag
+loop can move the shared pointer even on the hidden desktop, so that loop needs
+a physical drag to verify. See test_pointer_safe.py.
 """
 import ctypes as C
 from ctypes import wintypes as W
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import time
@@ -24,8 +26,9 @@ WORK = base.WORK
 WM_SYSCOMMAND, SC_KEYMENU = 0x112, 0xF100
 WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE = 0x231, 0x232
 WM_CANCELMODE = 0x1F
-GUI_INMENUMODE = 0x0004
+GUI_INMOVESIZE, GUI_INMENUMODE = 0x0002, 0x0004
 SWP_KEEP_POSITION = 0x001E  # NOMOVE | NOZORDER | NOREDRAW | NOACTIVATE
+CAPTURES = Path(os.environ.get('DFM_MODAL_CAPTURES', WORK / 'captures'))
 
 
 class GuiThreadInfo(C.Structure):
@@ -40,6 +43,7 @@ U.GetGUIThreadInfo.restype = W.BOOL
 def in_menu_loop(a):
     info = GuiThreadInfo(size=C.sizeof(GuiThreadInfo))
     assert U.GetGUIThreadInfo(a.tid, C.byref(info)), C.WinError(C.get_last_error())
+    assert not info.flags & GUI_INMOVESIZE, 'Unexpected native sizing loop'
     return bool(info.flags & GUI_INMENUMODE)
 
 
@@ -99,7 +103,26 @@ def glide(rows):
     return dict(intermediate_frames=intermediate, settle_ms=round(elapsed, 1))
 
 
-def check(a, animated):
+def save_glide_strip(a, strip_dir, rows):
+    from PIL import Image
+
+    frames_in_hold = {row['n'] for row in rows if row['glide']}
+    paths = []
+    CAPTURES.mkdir(parents=True, exist_ok=True)
+    for line in a.base.with_suffix('.frames').read_text(encoding='utf-8').splitlines():
+        parts = line.split()
+        if parts[0] != 'P' or int(parts[1]) not in frames_in_hold:
+            continue
+        data = (strip_dir / f'strip-{int(parts[2]):02d}.rgba').read_bytes()
+        width, height = struct.unpack_from('<ii', data)
+        path = CAPTURES / f'modal-replay-frame-{int(parts[1]):04d}.png'
+        Image.frombytes('RGBA', (width, height), data[8:]).convert('RGB').save(path)
+        paths.append(str(path))
+    assert len(paths) >= 3, 'Expected a frame strip from the held size replay'
+    return paths
+
+
+def check(a, animated, strip_dir):
     scale = U.GetDpiForWindow(a.hwnd) / 96
     wide = round(948 * scale)
     resize_client(a, wide)
@@ -111,14 +134,28 @@ def check(a, animated):
     wait_menu_loop(a, True)
     a.msg(WM_ENTERSIZEMOVE)
     time.sleep(.4)
-    mark = len(frames(a))
-    resize_client(a, round(940 * scale))
-    width = client_width(a) / scale
+    if animated:
+        (strip_dir / 'arm').touch()
+    before_px = client_width(a)
+    for after_px in range(before_px - 1, round(940 * scale) - 1, -1):
+        assert in_menu_loop(a)
+        mark = len(frames(a))
+        resize_client(a, after_px)
+        # This is the frame drawn by the app's normal size handler, with no snapshot request.
+        first = frames(a)[mark]
+        if first['cols'] == 5:
+            break
+        assert first['cols'] == 6, first
+        before_px = after_px
+    else:
+        raise AssertionError('No one-pixel step crossed the grid column threshold')
+    width = after_px / scale
     assert in_menu_loop(a)
+    # No input, invalidation, or app state request until the glide has settled and gone idle.
     time.sleep(.4)
-    assert in_menu_loop(a) and client_width(a) / scale == width
-    rows = [row for row in frames(a)[mark:] if row['cols'] == 5]
-    assert rows, 'No frame crossed the grid column threshold'
+    assert in_menu_loop(a) and client_width(a) == after_px
+    rows = frames(a)[mark:]
+    assert all(row['cols'] == 5 for row in rows), rows
     if animated:
         result = glide(rows)
         first_settled = next(row for row in rows if not row['glide'])
@@ -128,7 +165,9 @@ def check(a, animated):
         first_settled = rows[0]
     result.update(settled(first_settled, initial, width, 5))
     label = 'grid' if animated else 'reduced motion'
-    result.update(idle_frames=idle(a, True, label))
+    result.update(idle_frames=idle(a, True, label), width_step_px=[before_px, after_px])
+    if animated:
+        result['captures'] = save_glide_strip(a, strip_dir, rows)
     print(json.dumps({label: result}), flush=True)
 
     if animated:
@@ -180,12 +219,20 @@ def inside():
     fixture = WORK / 'fixture'
     fixture.mkdir(exist_ok=True)
     for i in range(200):
-        (fixture / f'file-{i:03}.txt').touch()
+        if i < 12:
+            (fixture / f'Folder {i:02}').mkdir(exist_ok=True)
+        else:
+            (fixture / f'file-{i:03}.txt').touch(exist_ok=True)
+    strip_dir = WORK / 'raw-strips'
+    strip_dir.mkdir(exist_ok=True)
+    arm = strip_dir / 'arm'
+    arm.unlink(missing_ok=True)
+    os.environ.update(DFM_TEST_STRIP=str(strip_dir), DFM_TEST_STRIP_RAW='1')
     for name, mode in [('animated', ''), ('reduced', 'off')]:
         os.environ['DFM_TEST_ANIMATIONS'] = mode
         a = base.App(name, fixture, extra=('--size', '948x720'))
         try:
-            check(a, animated=not mode)
+            check(a, animated=not mode, strip_dir=strip_dir)
         finally:
             if a.proc.poll() is None and in_menu_loop(a):
                 a.msg(WM_EXITSIZEMOVE)

@@ -138,7 +138,6 @@ void ui_push_abs_alpha(float a);                      /* draw until ui_pop_alpha
 int ui_snap_y_px(float y, float *out_y);              /* snap logical y to nearest device pixel; writes snapped logical y */
 void ui_push_clip_px_y(int y0, int y1);               /* intersect clip stack with device-pixel rows [y0, y1) (pop with cui_pop_clip) */
 void ui_draw_corner_spandrel(cui_ctx *ui, float cx, float cy, float rx, float ry, cui_color col, float eff_a);
-void ui_draw_fan_aa(cui_ctx *ui, cui_vec2 center, const cui_vec2 *pts, int n, cui_color col);
 void ui_node_opacity(float o);                        /* the open container's opacity */
 void ui_overlay_set(void (*fn)(cui_ctx *ui, cui_rect view, cui_vec2 scroll));   /* paint over the file view's scroll area, this frame */
 void app_load_view(void);
