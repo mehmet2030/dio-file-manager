@@ -37,6 +37,7 @@
 #define WM_DFM_ASSOC_CHANGED (WM_APP + 24)
 #define WM_DFM_TEST_ASSOC_CHANGE (WM_APP + 25)
 #define WM_DFM_TEST_FIRST_CLICK (WM_APP + 27)
+#define TIMER_SIZEMOVE 0xDF01
 static void sizes_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_SIZES, 0, 0); }
 static void watch_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_WATCH, 0, 0); }
 static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_ICON_READY, 0, 0); }
@@ -44,6 +45,8 @@ static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_IC
 app_t A;
 static cui_app *g_app;
 static WNDPROC test_window_proc;
+static bool in_size_move;
+static UINT size_move_timer;   /* 0 is off, 1 is fast (12 ms), or the wakeup interval in ms */
 static const wchar_t file_icons_message_name[] = L"DioFileManager.FileIconsChanged";
 static UINT file_icons_message;
 static ULONG assoc_notify;
@@ -99,11 +102,86 @@ static void nav_press(int dir) {
     if (A.ui) cui_request_redraw(A.ui);
 }
 
+static void stop_size_move_timer(HWND h) {
+    if (size_move_timer) {
+        KillTimer(h, TIMER_SIZEMOVE);
+        size_move_timer = 0;
+    }
+}
+
+static void update_size_move_timer(HWND h, bool tick) {
+    RECT r;
+    while (in_size_move && A.ui && g_app && !IsIconic(h) &&
+           GetClientRect(h, &r) && r.right > 0 && r.bottom > 0) {
+        bool redraw = cui_needs_redraw(A.ui);
+        float wake = cui_next_wakeup(A.ui);
+        if (!redraw && !(wake >= 0)) break;
+        if (tick) {
+            ui_live_frame();
+            tick = false;
+            continue;
+        }
+        UINT delay = redraw ? 1 : (UINT)(wake * 1000.0f + 1.0f);
+        if (!redraw && delay < 12) delay = 12;
+        /* SetTimer resets the deadline, so leave a fast timer alone while the user resizes. */
+        if (!size_move_timer || delay < size_move_timer || (size_move_timer == 1 && delay != 1)) {
+            if (SetTimer(h, TIMER_SIZEMOVE, delay < 12 ? 12 : delay, NULL)) size_move_timer = delay;
+            else stop_size_move_timer(h);
+        }
+        return;
+    }
+    stop_size_move_timer(h);
+}
+
+static void sync_size_move_timer(HWND h) { update_size_move_timer(h, false); }
+
+static void request_window_redraw(HWND h) {
+    if (A.ui) cui_request_redraw(A.ui);
+    if (in_size_move) sync_size_move_timer(h);
+}
+
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
-    if (m == WM_DFM_TRASH_COUNT) {
+    bool sync_after = false;
+    switch (m) {
+    case WM_ENTERSIZEMOVE:
+        in_size_move = true;
+        sync_after = true;
+        break;
+    case WM_PAINT:
+        sync_after = true;
+        break;
+    case WM_EXITSIZEMOVE: case WM_CLOSE: case WM_DESTROY:
+        in_size_move = false;
+        stop_size_move_timer(h);
+        break;
+    case WM_SIZE:
+        if (A.ui) ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
+        sync_after = w != SIZE_MINIMIZED && LOWORD(l) && HIWORD(l);
+        if (!sync_after) {
+            if (A.ui && test_mode) test_minimizations++;
+            stop_size_move_timer(h);
+        }
+        break;
+    case WM_TIMER:
+        if (w == TIMER_SIZEMOVE) {
+            if (size_move_timer) update_size_move_timer(h, true);
+            return 0;
+        }
+        break;
+    case WM_DFM_TRASH_COUNT:
         A.trash_n = (int)w;
-        if (A.ui) cui_request_redraw(A.ui);
+        request_window_redraw(h);
+        return 0;
+    case WM_DFM_UPDATE:
+        if (w == 1) { defaultfm_sync(); ui_crash_arm(); }
+        request_window_redraw(h);
+        return 0;
+    case WM_APP_ICON_READY:
+        if (test_mode) test_icon_wakes++;
+        /* fall through */
+    case WM_DFM_SIZES: case WM_DFM_WATCH: case WM_DFM_SHELLMENU:
+        request_window_redraw(h);
         return 0;
     }
     if (m == WM_DFM_TEST_ASSOC_CHANGE && test_mode) {
@@ -119,7 +197,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (m == WM_DFM_ASSOC_CHANGED || A.show_app_icons != (w != 0)) {
             if (m == file_icons_message) A.show_app_icons = w != 0;
             ui_file_icons_invalidate();
-            if (A.ui) cui_request_redraw(A.ui);
+            request_window_redraw(h);
         }
         return 0;
     }
@@ -127,13 +205,6 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (assoc_notify) { SHChangeNotifyDeregister(assoc_notify); assoc_notify = 0; }
         RemovePropW(h, file_icons_message_name);
     }
-    if (m == WM_SIZE && A.ui) {
-        ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
-        if (test_mode && (w == SIZE_MINIMIZED || !LOWORD(l) || !HIWORD(l))) test_minimizations++;
-    }
-    if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
-    if (m == WM_APP_ICON_READY && test_mode) test_icon_wakes++;
-    if (m == WM_DFM_SIZES || m == WM_DFM_WATCH || m == WM_DFM_SHELLMENU || m == WM_APP_ICON_READY) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
     if (m == WM_DFM_TERMINAL) { act_terminal_failed((void *)l); return 0; }
@@ -196,6 +267,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_SETTINGCHANGE && A.ui) {
         if (A.theme_pref == 0) app_set_theme(0);
         ui_motion_settings_changed(A.ui);
+        if (in_size_move) sync_size_move_timer(h);
     }
     /* Preserve Ctrl at event time, even if it is released before the next frame. */
     if (m == WM_MOUSEWHEEL && (LOWORD(w) & MK_CONTROL) && A.ui) {
@@ -238,7 +310,9 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_ADD) w = VK_OEM_PLUS;
         else if (w == VK_SUBTRACT) w = VK_OEM_MINUS;
     }
-    return CallWindowProcW(test_window_proc, h, m, w, l);
+    LRESULT result = CallWindowProcW(test_window_proc, h, m, w, l);
+    if (sync_after && in_size_move) sync_size_move_timer(h);
+    return result;
 }
 
 /* ---- small helpers ---- */
