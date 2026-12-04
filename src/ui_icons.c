@@ -1,5 +1,6 @@
 /* Drawn file and folder icons for the grid view (not outline icons) and small helpers for the list. */
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 #include "ui.h"
@@ -91,22 +92,47 @@ cui_color ui_kind_color(int kind) {
 }
 
 /* A folder as in GNOME Files: a back flap with a tab, and a lighter front, in the accent colour. */
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
 void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, float op) {
     cui_color accent = cui_color_of(ui, CUI_COLOR_ACCENT);
     cui_color fg = cui_color_of(ui, CUI_COLOR_FOREGROUND);
     cui_color back = cui_mix(accent, fg, 0.22f);
     cui_color top = cui_mix(accent, CUI_RGB(0xFFFFFF), 0.12f);
-    if (op < 0.999f) {
+    bool fading = ui_current_alpha() < 0.999f;
+    bool push_op = fading && op < 0.999f;
+    if (push_op) ui_push_alpha(op);
+    else if (!fading && op < 0.999f) {
         back = dim_over(bg, back, op);
         top = dim_over(bg, top, op);
         accent = dim_over(bg, accent, op);
     }
-    float x = cx - s * 0.5f, y = cy - s * 0.5f;
-    float r = s * 0.08f;
-    cui_draw_rect(ui, (cui_rect){ x + s * 0.05f, y + s * 0.16f, s * 0.38f, s * 0.2f },
+    float x = cx - s * 0.5f, y = cy - s * 0.5f, r = s * 0.08f;
+    float lx = x + s * 0.05f, w = s * 0.9f, yb = y + s * 0.24f, yf = y + s * 0.36f;
+    int yb_px = 0, yf_px = 0;
+    if (fading) {
+        yb_px = ui_snap_y_px(yb, &yb);
+        yf_px = ui_snap_y_px(yf, &yf);
+        ui_push_clip_px_y(INT_MIN, yb_px);
+    }
+    cui_draw_rect(ui, (cui_rect){ lx, y + s * 0.16f, s * 0.38f, s * 0.2f },
                   (cui_corners){ r, r * 1.6f, 0, 0 }, back);
-    cui_draw_rect(ui, (cui_rect){ x + s * 0.05f, y + s * 0.24f, s * 0.9f, s * 0.24f }, CUI_CORNERS(r), back);
-    cui_draw_rect_gradient(ui, (cui_rect){ x + s * 0.05f, y + s * 0.36f, s * 0.9f, s * 0.5f }, CUI_CORNERS(r), top, accent);
+    if (fading) { cui_pop_clip(ui); ui_push_clip_px_y(yb_px, yf_px); }
+    cui_draw_rect(ui, (cui_rect){ lx, yb, w, s * 0.24f },
+                  fading ? (cui_corners){ 0, r, 0, 0 } : CUI_CORNERS(r), back);
+    if (fading) {
+        cui_pop_clip(ui);
+        ui_push_clip_px_y(yf_px, INT_MAX);
+        if (r > 0.5f) {
+            float eff_a = ui_current_alpha();
+            ui_draw_corner_spandrel(ui, lx + r, yf + r, -r, -r, back, eff_a);
+            ui_draw_corner_spandrel(ui, lx + w - r, yf + r, r, -r, back, eff_a);
+        }
+    }
+    cui_draw_rect_gradient(ui, (cui_rect){ lx, yf, w, (y + s * 0.86f) - yf }, CUI_CORNERS(r), top, accent);
+    if (fading) cui_pop_clip(ui);
+    if (push_op) ui_pop_alpha();
 }
 
 /* Page silhouette (body + folded corner + shadow), shared by ui_draw_file and low-res Shell icon framing. */
@@ -117,13 +143,13 @@ static void draw_file_frame_ex(cui_ctx *ui, float cx, float cy, float s, int kin
                                cui_color *out_edge, cui_color *out_tone) {
     float w = s * 0.68f, h = s * 0.9f, f = s * 0.24f;
     float x0 = cx - w * 0.5f, y0 = cy - h * 0.5f, x1 = x0 + w, y1 = y0 + h;
-    bool small = s < 40, dim = op < 0.999f;
+    float xf_a = ui_current_alpha();
+    bool small = s < 40, dim = op < 0.999f, fading = xf_a < 0.999f;
     cui_color page = cui_color_of(ui, CUI_COLOR_SURFACE_RAISED);
     cui_color edge = small ? ui_icon_ink(ui, CUI_COLOR_TEXT_SECONDARY, 4.5f) : cui_color_of(ui, CUI_COLOR_BORDER_STRONG);
     cui_color tone = small ? ui_icon_ink(ui, ui_kind_color(kind), 4.5f) : cui_color_of(ui, ui_kind_color(kind));
-    cui_color fold_c = small ? tone : cui_alpha(tone, 0.28f);
-    if (dim) {
-        fold_c = small ? tone : ui_blend_rgb(page, tone, 0.28f);
+    cui_color fold_c = small ? tone : (fading || dim ? ui_blend_rgb(page, tone, 0.28f) : cui_alpha(tone, 0.28f));
+    if (dim && !fading) {
         page = dim_over(bg, page, op);
         /* Keep the page outline readable as a quieter border on the dimmed page itself. */
         if (edge.a < 255) edge = ui_blend_rgb(page, edge, (edge.a / 255.0f) * 0.55f);
@@ -132,24 +158,34 @@ static void draw_file_frame_ex(cui_ctx *ui, float cx, float cy, float s, int kin
         fold_c = dim_over(bg, fold_c, op);
     }
     cui_vec2 body[5] = { { x0, y0 }, { x1 - f, y0 }, { x1, y0 + f }, { x1, y1 }, { x0, y1 } };
+    cui_vec2 lbody[6] = { { x0, y1 }, { x0, y0 }, { x1 - f, y0 }, { x1 - f, y0 + f }, { x1, y0 + f }, { x1, y1 } };
+    cui_vec2 fold[3] = { { x1 - f, y0 }, { x1 - f, y0 + f }, { x1, y0 + f } };
     if (!dim)
         cui_draw_shadow(ui, (cui_rect){ x0, y0 + s * 0.02f, w, h }, CUI_CORNERS(s * 0.05f), s * 0.05f, 0, (cui_vec2){ 0, s * 0.02f },
-                        cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.10f));
-    cui_draw_polygon(ui, body, 5, page);
-    cui_draw_polyline(ui, body, 5, small ? 1.25f : 1.0f, edge, true);
-    cui_vec2 fold[3] = { { x1 - f, y0 }, { x1 - f, y0 + f }, { x1, y0 + f } };
+                        cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.10f * xf_a));
+    float sw = small ? 1.25f : 1.0f;
+    cui_draw_polygon(ui, fading ? lbody : body, fading ? 6 : 5, page);
     cui_draw_polygon(ui, fold, 3, fold_c);
-    cui_draw_polyline(ui, fold, 3, small ? 1.25f : 1.0f, edge, true);
+    cui_draw_polyline(ui, body, 5, sw, edge, true);
+    cui_draw_polyline(ui, fold, 3, sw, edge, !fading);
     if (out_edge) *out_edge = edge;
     if (out_tone) *out_tone = tone;
 }
 
 void ui_draw_file_frame(cui_ctx *ui, float cx, float cy, float s, int kind, cui_color bg, float op) {
+    bool push_op = op < 0.999f && ui_current_alpha() < 0.999f;
+    if (push_op) ui_push_alpha(op);
     draw_file_frame_ex(ui, cx, cy, s, kind, bg, op, NULL, NULL);
+    if (push_op) ui_pop_alpha();
 }
 
 /* A page with a folded corner and a small type label. */
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
 void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op) {
+    bool push_op = op < 0.999f && ui_current_alpha() < 0.999f;
+    if (push_op) ui_push_alpha(op);
     cui_color edge, tone;
     draw_file_frame_ex(ui, cx, cy, s, kind, bg, op, &edge, &tone);
     float w = s * 0.68f, h = s * 0.9f;
@@ -172,4 +208,5 @@ void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, in
         }
         cui_draw_rect(ui, (cui_rect){ x0 + w * 0.2f, y0 + h * 0.32f, w * 0.6f, s * 0.03f }, CUI_CORNERS(s * 0.015f), cui_alpha(edge, 1.0f));
     }
+    if (push_op) ui_pop_alpha();
 }

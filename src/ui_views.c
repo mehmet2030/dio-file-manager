@@ -14,18 +14,17 @@ static const float PI_F = 3.14159265f;
 
 /* ---- stars ---- */
 
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
 void ui_draw_star(cui_ctx *ui, float cx, float cy, float r, cui_color c) {
-    cui_vec2 o[5], in[5];
+    cui_vec2 p[10];
     for (int i = 0; i < 5; i++) {
         float a = -PI_F / 2 + (float)i * 2 * PI_F / 5, b = a + PI_F / 5;
-        o[i] = (cui_vec2){ cx + r * cosf(a), cy + r * sinf(a) };
-        in[i] = (cui_vec2){ cx + r * 0.42f * cosf(b), cy + r * 0.42f * sinf(b) };
+        p[i * 2]     = (cui_vec2){ cx + r * cosf(a), cy + r * sinf(a) };
+        p[i * 2 + 1] = (cui_vec2){ cx + r * 0.42f * cosf(b), cy + r * 0.42f * sinf(b) };
     }
-    cui_draw_polygon(ui, in, 5, c);
-    for (int i = 0; i < 5; i++) {
-        cui_vec2 t[3] = { in[(i + 4) % 5], o[i], in[i] };
-        cui_draw_polygon(ui, t, 3, c);
-    }
+    ui_draw_fan_aa(ui, (cui_vec2){ cx, cy }, p, 10, c);
 }
 
 bool app_is_starred(int vis) {

@@ -504,7 +504,7 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
             float rad = icon * 0.09f;
             if (ia >= 0.999f)
                 cui_draw_shadow(ui, (cui_rect){ pr.x, pr.y + 1, pr.w, pr.h }, CUI_CORNERS(rad), icon * 0.05f, 0, (cui_vec2){ 0, 1 },
-                                cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.18f));
+                                cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.18f * ui_current_alpha()));
             if (ia < 0.999f) ui_push_alpha(ia);
             cui_draw_image(ui, art->tex, pr, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(rad), (cui_color){ 0 });
             if (ia < 0.999f) ui_pop_alpha();
@@ -522,12 +522,15 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
         else ui_draw_file(ui, cx, icy, icon, name, e->kind, bg, ia);
         if (A.loc != LOC_TRASH && app_is_starred(i)) {
             cui_vec2 sp = { ib.x + ib.w - 8, ib.y + 12 };
+            if (ia < 0.999f) ui_push_alpha(ia);
             cui_draw_circle(ui, sp, 10, CUI_COLOR_SURFACE_RAISED);
             ui_draw_star(ui, sp.x, sp.y + 0.5f, 7.5f, CUI_COLOR_WARNING);
+            if (ia < 0.999f) ui_pop_alpha();
         }
         if (G.label_cut > .99f) break;
         bool lfx = G.label_cut > .001f;
         if (lfx) ui_push_alpha(1 - G.label_cut);
+        float la = ui_current_alpha();
         name_lines nl;
         layout_name(ui, name, cw - 10, &nl);
         float ty = top + box + 4;
@@ -540,8 +543,14 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
             cui_color tc = sel ? CUI_COLOR_ACCENT_FOREGROUND : cui_color_of(ui, CUI_COLOR_FOREGROUND);
             if (sel) cui_draw_rect(ui, (cui_rect){ p.x - 6, p.y - 1, w + 12, LINE_H }, CUI_CORNERS(9), CUI_COLOR_ACCENT);
             else if (ta < 0.999f) tc = cui_alpha(tc, ta);
+            bool boost = sel && la < 0.999f;
+            if (boost) {
+                tc = ui_blend_rgb(cui_color_of(ui, CUI_COLOR_SURFACE), cui_color_of(ui, CUI_COLOR_ACCENT_FOREGROUND), la);
+                ui_push_abs_alpha(1.0f);
+            }
             if (rtl_cont) cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
             else ui_draw_text_ltr(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
+            if (boost) ui_pop_alpha();
         }
         const char *gh = ui_ghost_for(name);
         if (gh) ghost_line(ui, gh, cx, ty + nl.n * LINE_H, cw - 10, true);
