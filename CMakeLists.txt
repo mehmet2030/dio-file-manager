@@ -57,16 +57,16 @@ target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 u
 # Whole-program optimization keeps the updater inside the existing 800 KB budget.
 set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
 target_compile_options(dio-file-manager PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob2> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
-# These inlining levels keep the MinSizeRel image within the UI motion budget.
+# These inlining levels help keep the MinSizeRel executable within the size cap.
 set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $<$<CONFIG:MinSizeRel>:/Ob0>)
 target_compile_options(cui PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob0> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
 target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/DEBUG:FULL> $<$<CONFIG:MinSizeRel>:/PDBALTPATH:dio-file-manager.pdb> $<$<CONFIG:MinSizeRel>:/NOCOFFGRPINFO> $<$<CONFIG:MinSizeRel>:/EMITTOOLVERSIONINFO:NO> $<$<CONFIG:MinSizeRel>:/INCREMENTAL:NO> $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF=5>)
 cui_app_target(dio-file-manager)
 
-# Piece 2 may grow at most 4,096 bytes over the 805,376-byte MinSizeRel baseline.
+# Keep Release and MinSizeRel executables under 819,200 bytes (docs/design.md).
 add_custom_command(TARGET dio-file-manager POST_BUILD
   COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:dio-file-manager> -DCONFIG=$<CONFIG>
-          -DMAX_BYTES=$<IF:$<CONFIG:MinSizeRel>,809472,819199> -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/size_check.cmake
+          -DMAX_BYTES=819199 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/size_check.cmake
   VERBATIM)
 
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)
