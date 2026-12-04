@@ -593,12 +593,11 @@ def capture_zsmall_settled(theme: str, renderer: str, folder: Path):
                 os.environ[k] = v
 
 
-def inside():
+def inside(renderers):
     base.init_idle_text_services()
     base.set_test_temp()
     CAPTURES.mkdir(parents=True, exist_ok=True)
     folder = WORK / 'fixture'
-    renderers = [r.strip() for r in os.environ.get('DFM_FADE_RENDERERS', 'software,opengl').split(',') if r.strip()]
     results = []
     for renderer in renderers:
         for theme in ('dark', 'light'):
@@ -611,11 +610,16 @@ def inside():
 
 
 def main():
+    renderers = os.environ.get('DFM_FADE_RENDERERS', 'software,opengl').split(',')
+    renderers = [renderer.strip() for renderer in renderers]
+    for renderer in renderers:
+        if renderer not in ('software', 'opengl'):
+            raise ValueError(f'Unsupported fade renderer: {renderer!r}')
     (WORK / 'tmp').mkdir(parents=True, exist_ok=True)
     (WORK / 'appdata').mkdir(parents=True, exist_ok=True)
     os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
     if '--inside' in sys.argv:
-        return inside()
+        return inside(renderers)
     rc = subprocess.run([sys.executable, GAMING, 'check'], creationflags=subprocess.CREATE_NO_WINDOW).returncode
     if rc == 3:
         subprocess.run([sys.executable, GAMING, 'wait', '--cap', '60'], check=True,

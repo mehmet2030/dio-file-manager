@@ -110,6 +110,7 @@ static void stop_size_move_timer(HWND h) {
 }
 
 static void update_size_move_timer(HWND h, bool tick) {
+    bool fired = tick;
     RECT r;
     while (in_size_move && A.ui && g_app && !IsIconic(h) &&
            GetClientRect(h, &r) && r.right > 0 && r.bottom > 0) {
@@ -123,8 +124,8 @@ static void update_size_move_timer(HWND h, bool tick) {
         }
         UINT delay = redraw ? 1 : (UINT)(wake * 1000.0f + 1.0f);
         if (!redraw && delay < 12) delay = 12;
-        /* SetTimer resets the deadline, so leave a fast timer alone while the user resizes. */
-        if (!size_move_timer || delay < size_move_timer || (size_move_timer == 1 && !redraw)) {
+        /* Between ticks, SetTimer may only bring an existing deadline forward. */
+        if (!size_move_timer || delay < size_move_timer || (fired && delay != size_move_timer)) {
             if (!SetTimer(h, TIMER_SIZEMOVE, redraw ? 12 : delay, NULL)) break;
             size_move_timer = delay;
         }

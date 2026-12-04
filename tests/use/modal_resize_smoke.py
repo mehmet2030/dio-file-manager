@@ -214,6 +214,31 @@ def check(a, animated, strip_dir):
     print(json.dumps(dict(case=label, after_exit_idle_frames=idle(a, False, 'after exit'))), flush=True)
 
 
+def check_caret(a):
+    a.key(ord('L'), (17,))
+    a.until('Address bar did not take the keyboard', lambda: a.snap()['typing'])
+    post(a, WM_SYSCOMMAND, SC_KEYMENU, ord(' '))
+    wait_menu_loop(a, True)
+    a.msg(WM_ENTERSIZEMOVE)
+    resize_client(a, client_width(a) - 3)
+    time.sleep(.4)
+    start = len(frames(a))
+    time.sleep(2.1)
+    held = len(frames(a)) - start
+    assert in_menu_loop(a)
+
+    a.msg(WM_EXITSIZEMOVE)
+    post(a, WM_CANCELMODE)
+    wait_menu_loop(a, False)
+    time.sleep(.4)
+    start = len(frames(a))
+    time.sleep(2.1)
+    after_exit = len(frames(a)) - start
+    print(json.dumps(dict(caret_hold_frames=held, caret_after_exit_frames=after_exit)), flush=True)
+    assert a.snap()['typing'], 'Address bar lost focus during the resize replay'
+    assert 2 <= held <= 12 and 2 <= after_exit <= 12, f'Caret over 2.1 s: {held} frames held, {after_exit} after exit'
+
+
 def inside():
     assert base.desktop(base.K.GetCurrentThreadId()).startswith('correct-hidden-')
     fixture = WORK / 'fixture'
@@ -233,6 +258,8 @@ def inside():
         a = base.App(name, fixture, extra=('--size', '948x720'))
         try:
             check(a, animated=not mode, strip_dir=strip_dir)
+            if not mode:
+                check_caret(a)
         finally:
             if a.proc.poll() is None and in_menu_loop(a):
                 a.msg(WM_EXITSIZEMOVE)
