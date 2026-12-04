@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -253,6 +254,15 @@ def measure_label_contrast(im, view_x: float, view_y: float, lb, scale: float):
     return best, pill
 
 
+def open_strip_frame(path: Path):
+    from PIL import Image
+
+    data = path.read_bytes()
+    width, height = struct.unpack_from('<ii', data)
+    assert width > 0 and height > 0 and len(data) == 8 + width * height * 4, path
+    return Image.frombytes('RGBA', (width, height), data[8:]).convert('RGB')
+
+
 def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
     from PIL import Image
     strip_dir = WORK / f'strip-{theme}-{renderer}'
@@ -262,8 +272,11 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
 
     env_overrides = {
         'CUI_RENDERER': renderer,
-        'DFM_TEST_GLIDE_MS': '1000',
+        'DFM_TEST_GLIDE_MS': '1200',
         'DFM_TEST_STRIP': str(strip_dir),
+        # PNG encoding stalls the draw loop and can skip the mid-fade interval.
+        'DFM_TEST_STRIP_RAW': '1',
+        # Space the bounded strip across the glide.
         'DFM_TEST_STRIP_EVERY': '3',
     }
     saved_env = {k: os.environ.get(k) for k in env_overrides}
@@ -339,14 +352,14 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
         # Resize to 740x760 (3 cols) and wait for glide to settle completely.
         resize_logical(app, 740, 760)
         wait_cols(app, 3)
-        time.sleep(1.35)
+        time.sleep(1.55)
         s3 = app.snap()
         assert s3['cols'] == 3, s3
 
-        # Arm strip capture, then expand 740 -> 1080 (3 cols -> 5 cols) for slowed 1000ms reflow!
+        # Arm strip capture, then expand 740 -> 1080 (3 cols -> 5 cols).
         (strip_dir / 'arm').write_text('go', encoding='utf-8')
         resize_logical(app, 1080, 760)
-        time.sleep(1.55)
+        time.sleep(1.75)
         s_end = wait_cols(app, 5)
         app.snap(f'after-reflow-{theme}-{renderer}')
 
@@ -363,7 +376,7 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
     # Collect paired strip frames with their draw copy lists.
     paired = []
     for fno, sn in strips:
-        pfile = strip_dir / f'strip-{sn:02d}.png'
+        pfile = strip_dir / f'strip-{sn:02d}.rgba'
         if fno in draws and pfile.exists():
             meta = draws[fno]
             # Estimate progress from arrival alpha of idx 3 (chapar-delivery-test-20261023).
@@ -376,7 +389,7 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
     mid_frames = [f for f in paired if 0.25 <= f['a'] <= 0.70]
     assert mid_frames, f'No mid-fade frames in [0.25, 0.70]; alphas={[round(f["a"], 3) for f in paired]}'
     mid = min(mid_frames, key=lambda f: abs(f['a'] - 0.45))
-    im_mid = Image.open(mid['path']).convert('RGB')
+    im_mid = open_strip_frame(mid['path'])
     mid_copies = mid['meta']['copies']
 
     # 1, 2, 3: Non-overlapping mid-fade normal folder (prefer chapar-delivery-test-20261023, Contacts, or Persian folder).
@@ -470,7 +483,7 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
                     ov_best = (score, f, g, m, m_ref, (ox0, oy0, ox1, oy1))
     assert ov_best is not None, f'{theme}/{renderer} no frame with overlapping ghost folder + arrival folder'
     _, ov_f, g4_c, m6_c, m3_c, (ox0, oy0, ox1, oy1) = ov_best
-    im_ov = Image.open(ov_f['path']).convert('RGB')
+    im_ov = open_strip_frame(ov_f['path'])
     m3_g = cell_icon_geom(view_x, view_y, m3_c, icon_px)
     ov_px = sample_avg(im_ov, int(round((ox0 + ox1) * 0.5 * scale)) - 2, int(round((oy0 + oy1) * 0.5 * scale)) - 2,
                        int(round((ox0 + ox1) * 0.5 * scale)) + 2, int(round((oy0 + oy1) * 0.5 * scale)) + 2)
@@ -505,12 +518,12 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
     # Check 6: Selected fading item label pill contrast >= 0.30 * full_contrast at alpha ~ 0.4.
     sel_cands = []
     for f in paired:
-        c7 = [c for c in f['meta']['copies'] if not c['ghost'] and c['idx'] == idx_dl and 0.28 <= c['la'] <= 0.55]
+        c7 = [c for c in f['meta']['copies'] if not c['ghost'] and c['idx'] == idx_dl and 0.25 <= c['la'] <= 0.60]
         if c7:
             sel_cands.append((abs(c7[0]['la'] - 0.40), f, c7[0]))
     assert sel_cands, f'{theme}/{renderer} no mid-fade selected label frame near alpha 0.4'
     _, sel_f, sel_c = min(sel_cands, key=lambda t: t[0])
-    im_sel = Image.open(sel_f['path']).convert('RGB')
+    im_sel = open_strip_frame(sel_f['path'])
     sel_contrast, sel_pill = measure_label_contrast(im_sel, view_x, view_y, sel_c['lb'], scale)
     contrast_ratio = sel_contrast / full_contrast
     min_ratio = max(0.30, 0.72 * sel_c['la']) if sel_c['la'] >= 0.38 else 0.72 * sel_c['la']
@@ -531,7 +544,7 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
         chosen.sort(key=lambda f: f['sn'])
         for k, f in enumerate(chosen, 1):
             dst = CAPTURES / f'reflow-{theme}-{renderer}-f{k:02d}-a{int(round(f["a"] * 100)):03d}.png'
-            shutil.copyfile(f['path'], dst)
+            open_strip_frame(f['path']).save(dst)
             saved_paths.append(str(dst))
         # Append final settled 1.00 frame (whole window) to span through p = 1.00.
         dst_end = CAPTURES / f'reflow-{theme}-{renderer}-f{len(chosen) + 1:02d}-a100.png'
