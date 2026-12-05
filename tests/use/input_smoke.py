@@ -3,6 +3,7 @@ Run from the repo: python tests/use/input_smoke.py
 DFM_USE_WORK and DFM_EXE select isolated artifacts and the executable.
 Requires the shared correct/hidden.py.
 """
+import atexit
 import ctypes as C
 from contextlib import contextmanager
 from ctypes import wintypes as W
@@ -41,11 +42,35 @@ U.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 U.GetWindowRect.argtypes = [W.HWND, C.POINTER(W.RECT)]
 U.GetClientRect.argtypes = [W.HWND, C.POINTER(W.RECT)]
 U.InvalidateRect.argtypes = [W.HWND, C.c_void_p, W.BOOL]
+U.GetThreadDesktop.argtypes = [W.DWORD]
+U.GetThreadDesktop.restype = W.HANDLE
+U.GetUserObjectInformationW.argtypes = [W.HANDLE, C.c_int, C.c_void_p, W.DWORD, C.POINTER(W.DWORD)]
 
+
+def desktop(tid):
+    name = C.create_unicode_buffer(256)
+    assert U.GetUserObjectInformationW(U.GetThreadDesktop(tid), 2, name, C.sizeof(name), None)
+    return name.value
+
+
+def init_idle_text_services():
+    if not desktop(K.GetCurrentThreadId()).startswith('correct-hidden-'):
+        return
+    # On a fresh desktop Windows makes its first GUI app host the desktop's text services.
+    # The driver owns the desktop, just as the interactive session already owns these services.
+    text_services = C.OleDLL('MsCtfMonitor.dll')
+    text_services.InitLocalMsCtfMonitor(2)  # ILMCM_LANGUAGEBAROFF
+    atexit.register(text_services.UninitLocalMsCtfMonitor)
 
 
 class FlapInterrupted(Exception):
     pass
+
+
+def set_test_temp():
+    # A suite can put all fixture and capture writes under one excluded TEMP root.
+    path = os.environ.get('DFM_TEST_TEMP', str(WORK / 'tmp'))
+    os.environ.update(TEMP=path, TMP=path)
 
 
 class App:
@@ -907,7 +932,7 @@ def main():
     WORK.mkdir(parents=True,exist_ok=True)
     (WORK/'tmp').mkdir(exist_ok=True)
     (WORK/'appdata').mkdir(exist_ok=True)
-    os.environ.update(TEMP=str(WORK/'tmp'),TMP=str(WORK/'tmp'))
+    set_test_temp()
     if '--inside' in sys.argv:
         return inside()
     gaming = Path(r'C:\Users\Omid\.agents\tools\gaming.py')

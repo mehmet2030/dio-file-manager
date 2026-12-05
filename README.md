@@ -127,9 +127,9 @@ Releases are automatic. A push to `main` that changes `src/`, `CMakeLists.txt`, 
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). SignPath Foundation enrollment is currently in progress; until signing is active in the release workflow, published releases remain unsigned.
+Published releases are currently unsigned. [SignPath Foundation](https://signpath.org/) declined the application for free open-source code signing for now because, in their view, the project is not yet large or established enough to qualify. The plan is to reapply once the project grows.
 
-Omid Saadat (@omid3098) is the committer, reviewer and approver. GitHub Actions builds official release binaries from this repository using the [release workflow](.github/workflows/release.yml). Omid approves each build before signing.
+Omid Saadat (@omid3098) is the committer, reviewer and approver. GitHub Actions builds official release binaries from this repository using the [release workflow](.github/workflows/release.yml).
 
 Dio File Manager does not collect telemetry, analytics or personal data. The app itself never connects to the network. Only install.ps1 downloads the executable and `SHA256SUMS.txt` from GitHub Releases when you run it. If you explicitly invoke an optional local AI assistant, that assistant may connect to its provider under its own privacy terms. See the data policies for [Claude Code](https://code.claude.com/docs/en/data-usage), [Codex](https://openai.com/policies/privacy-policy/), [Gemini CLI](https://geminicli.com/docs/resources/tos-privacy/) and [Ollama](https://ollama.com/privacy).
 

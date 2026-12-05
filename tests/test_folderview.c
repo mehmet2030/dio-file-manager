@@ -34,6 +34,100 @@ static void write_file(const wchar_t *path, const char *text) {
     if (f) { fwrite(text, 1, strlen(text), f); fclose(f); }
 }
 
+static HANDLE icons_saved_event;
+static bool saved_icons;
+
+static void on_icons_saved(bool enabled) {
+    saved_icons = enabled;
+    SetEvent(icons_saved_event);
+}
+
+static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
+    static const char *const old_views[] = {
+        "view-v1 2 4\n",
+        "view-v2 4.500 4.500 312\nsort 2 1\n",
+        "view-v2 4.500 4.500 312\nsort 2 1\nfile-icons 2\n",
+        "view-v2 4.500 4.500 312\nsort 2 1\nfile-icons 0 junk\n",
+    };
+    for (size_t i = 0; i < _countof(old_views); ++i) {
+        write_file(view, old_views[i]);
+        fv_load(NULL);
+        CHECK(fv_file_icons_enabled());
+    }
+    static const char malformed[] = "view-v2 4.500 4.500 312\nsort 2 1\nfile-icons 0\0junk";
+    FILE *invalid = _wfopen(view, L"wb");
+    CHECK(invalid);
+    if (invalid) {
+        CHECK(fwrite(malformed, 1, sizeof malformed - 1, invalid) == sizeof malformed - 1);
+        fclose(invalid);
+        fv_load(NULL);
+        CHECK(fv_file_icons_enabled());
+    }
+
+    icons_saved_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    CHECK(icons_saved_event);
+    if (!icons_saved_event) return;
+    fv_set_file_icons(false, on_icons_saved);
+    CHECK(!fv_file_icons_enabled());
+    /* No flush: the save and its notification must beat the 300 ms debounce. */
+    DWORD notified = WaitForSingleObject(icons_saved_event, 250);
+    CHECK(notified == WAIT_OBJECT_0);
+    if (notified == WAIT_OBJECT_0) CHECK(!saved_icons);
+    FILE *f = _wfopen(view, L"rb");
+    CHECK(f);
+    if (f) {
+        char line[128];
+        CHECK(fgets(line, sizeof line, f) && !strcmp(line, "view-v2 4.500 4.500 312\n"));
+        CHECK(fgets(line, sizeof line, f) && !strcmp(line, "sort 2 1\n"));
+        CHECK(fgets(line, sizeof line, f) && !strcmp(line, "file-icons 0\n"));
+        fclose(f);
+    }
+    int sb = 0;
+    fv_load(&sb);
+    CHECK(!fv_file_icons_enabled() && sb == 312);
+    fv_set_file_icons(true, NULL);
+    fv_flush();
+    fv_load(NULL);
+    CHECK(fv_file_icons_enabled());
+
+    /* Hold the destination open without delete sharing so every atomic replace fails. */
+    HANDLE locked_view = CreateFileW(view, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(locked_view != INVALID_HANDLE_VALUE);
+    if (locked_view != INVALID_HANDLE_VALUE) {
+        ResetEvent(icons_saved_event);
+        fv_set_file_icons(false, on_icons_saved);
+        CHECK(!fv_take_save_error()); /* the caller did not wait for the retries */
+        fv_flush();
+        CHECK(fv_take_save_error());
+        CHECK(WaitForSingleObject(icons_saved_event, 0) == WAIT_TIMEOUT);
+        CloseHandle(locked_view);
+        fv_load(NULL);
+        CHECK(fv_file_icons_enabled());
+    }
+
+    /* A differently typed object with the mutex's name makes CreateMutex fail. */
+    uint64_t hash = 14695981039346656037ULL;
+    for (const wchar_t *p = appdata; *p; ++p) {
+        wchar_t ch = *p;
+        if (ch >= L'A' && ch <= L'Z') ch = (wchar_t)(ch - L'A' + L'a');
+        hash = (hash ^ ch) * 1099511628211ULL;
+    }
+    wchar_t mutex_name[64];
+    swprintf_s(mutex_name, _countof(mutex_name), L"Local\\DFM-FV-%016llx", (unsigned long long)hash);
+    HANDLE collision = CreateEventW(NULL, FALSE, FALSE, mutex_name);
+    CHECK(collision);
+    if (collision) {
+        fv_set_file_icons(false, on_icons_saved);
+        fv_flush();
+        CHECK(fv_take_save_error());
+        CHECK(WaitForSingleObject(icons_saved_event, 0) == WAIT_TIMEOUT);
+        CloseHandle(collision);
+        fv_load(NULL);
+        CHECK(fv_file_icons_enabled());
+    }
+    CloseHandle(icons_saved_event);
+}
+
 static int run_child_save(const char *ready_name, const char *go_name, const char *path, float zv, int sb_w) {
     int sb = 0;
     fv_load(&sb);
@@ -50,7 +144,15 @@ static int run_child_save(const char *ready_name, const char *go_name, const cha
     CloseHandle(go);
     if (w != WAIT_OBJECT_0) return 3;
     fv_set_view(path, zv, zv >= 2.0f ? zv : 3.0f);
-    if (sb_w > 0) fv_set_sidebar_w(sb_w);
+    if (sb_w > 0) {
+        fv_set_sidebar_w(sb_w);
+        fv_state defaults = fv_defaults();
+        defaults.sort_key = FS_SORT_MODIFIED;
+        defaults.sort_desc = true;
+        fv_set_as_default(path, defaults);
+    } else {
+        fv_set_file_icons(false, NULL);
+    }
     fv_flush();
     return fv_take_save_error() ? 4 : 0;
 }
@@ -72,6 +174,56 @@ static HANDLE spawn_child(const wchar_t *exe, const char *ready_name, const char
     return pi.hProcess;
 }
 
+static void check_writer_merge(const wchar_t *vpath, const wchar_t *fpath, bool icons_first) {
+    fv_clear_all();
+    DeleteFileW(vpath);
+    DeleteFileW(fpath);
+    wchar_t exe[FS_WPATH_MAX];
+    CHECK(GetModuleFileNameW(NULL, exe, FS_WPATH_MAX) > 0);
+    unsigned long pid = (unsigned long)GetCurrentProcessId();
+    char ra_name[64], ga_name[64], rb_name[64], gb_name[64];
+    snprintf(ra_name, sizeof ra_name, "Local\\dfm-fv-ra-%lu", pid);
+    snprintf(ga_name, sizeof ga_name, "Local\\dfm-fv-ga-%lu", pid);
+    snprintf(rb_name, sizeof rb_name, "Local\\dfm-fv-rb-%lu", pid);
+    snprintf(gb_name, sizeof gb_name, "Local\\dfm-fv-gb-%lu", pid);
+    HANDLE ra = CreateEventA(NULL, TRUE, FALSE, ra_name);
+    HANDLE ga = CreateEventA(NULL, TRUE, FALSE, ga_name);
+    HANDLE rb = CreateEventA(NULL, TRUE, FALSE, rb_name);
+    HANDLE gb = CreateEventA(NULL, TRUE, FALSE, gb_name);
+    CHECK(ra && ga && rb && gb);
+    HANDLE pa = spawn_child(exe, ra_name, ga_name, "C:\\ProcA\\Pictures", "4.0", 0);
+    HANDLE pb = spawn_child(exe, rb_name, gb_name, "C:\\ProcB\\Projects", "5.0", 296);
+    CHECK(pa != NULL && pb != NULL);
+    if (pa && pb) {
+        CHECK(WaitForSingleObject(ra, 15000) == WAIT_OBJECT_0);
+        CHECK(WaitForSingleObject(rb, 15000) == WAIT_OBJECT_0);
+        HANDLE go[] = { icons_first ? ga : gb, icons_first ? gb : ga };
+        HANDLE proc[] = { icons_first ? pa : pb, icons_first ? pb : pa };
+        for (int i = 0; i < 2; ++i) {
+            SetEvent(go[i]);
+            CHECK(WaitForSingleObject(proc[i], 15000) == WAIT_OBJECT_0);
+            DWORD status = 1;
+            CHECK(GetExitCodeProcess(proc[i], &status) && status == 0);
+        }
+    }
+    if (pa) CloseHandle(pa);
+    if (pb) CloseHandle(pb);
+    if (ra) CloseHandle(ra);
+    if (ga) CloseHandle(ga);
+    if (rb) CloseHandle(rb);
+    if (gb) CloseHandle(gb);
+    int sb = 0;
+    fv_load(&sb);
+    CHECK(sb == 296);
+    CHECK(!fv_file_icons_enabled());
+    CHECK(fv_defaults().sort_key == FS_SORT_MODIFIED && fv_defaults().sort_desc);
+    fv_resolved r = fv_resolve("C:\\ProcA\\Pictures");
+    CHECK(r.own_view && CLOSE_F(r.state.zv, 4.0f));
+    r = fv_resolve("C:\\ProcB\\Projects");
+    CHECK(r.own_view && CLOSE_F(r.state.zv, 5.0f));
+    fv_flush();
+}
+
 int main(int argc, char **argv) {
     if (argc == 7 && strcmp(argv[1], "--child-save") == 0)
         return run_child_save(argv[2], argv[3], argv[4], (float)atof(argv[5]), atoi(argv[6]));
@@ -88,6 +240,7 @@ int main(int argc, char **argv) {
     int sb = 0;
     fv_load(&sb);
     CHECK(sb == 240);
+    CHECK(fv_file_icons_enabled());
     fv_resolved r = fv_resolve("C:\\Work\\Proj");
     CHECK(CLOSE_F(r.state.zv, 3.0f) && CLOSE_F(r.state.last_icon_v, 3.0f));
     CHECK(r.state.sort_key == FS_SORT_NAME && !r.state.sort_desc);
@@ -278,56 +431,15 @@ int main(int argc, char **argv) {
     CHECK(fv_resolve("C:\\Sat\\f0001").own_view);
     CHECK(fv_resolve("C:\\Sat\\f0512").own_view);
 
-    /* 10. Two separate processes sharing empty APPDATA merge their writes without clobbering each other */
-    fv_clear_all();
-    DeleteFileW(vpath);
-    DeleteFileW(fpath);
-    wchar_t exe[FS_WPATH_MAX];
-    CHECK(GetModuleFileNameW(NULL, exe, FS_WPATH_MAX) > 0);
-    unsigned long pid = (unsigned long)GetCurrentProcessId();
-    char ra_name[64], ga_name[64], rb_name[64], gb_name[64];
-    snprintf(ra_name, sizeof ra_name, "Local\\dfm-fv-ra-%lu", pid);
-    snprintf(ga_name, sizeof ga_name, "Local\\dfm-fv-ga-%lu", pid);
-    snprintf(rb_name, sizeof rb_name, "Local\\dfm-fv-rb-%lu", pid);
-    snprintf(gb_name, sizeof gb_name, "Local\\dfm-fv-gb-%lu", pid);
-    HANDLE ra = CreateEventA(NULL, TRUE, FALSE, ra_name);
-    HANDLE ga = CreateEventA(NULL, TRUE, FALSE, ga_name);
-    HANDLE rb = CreateEventA(NULL, TRUE, FALSE, rb_name);
-    HANDLE gb = CreateEventA(NULL, TRUE, FALSE, gb_name);
-    CHECK(ra && ga && rb && gb);
-    HANDLE pa = spawn_child(exe, ra_name, ga_name, "C:\\ProcA\\Pictures", "4.0", 296);
-    HANDLE pb = spawn_child(exe, rb_name, gb_name, "C:\\ProcB\\Projects", "5.0", 0);
-    CHECK(pa != NULL && pb != NULL);
-    if (pa && pb) {
-        /* Both processes load empty APPDATA before either writes */
-        CHECK(WaitForSingleObject(ra, 15000) == WAIT_OBJECT_0);
-        CHECK(WaitForSingleObject(rb, 15000) == WAIT_OBJECT_0);
-        SetEvent(ga);
-        CHECK(WaitForSingleObject(pa, 15000) == WAIT_OBJECT_0);
-        DWORD eca = 1, ecb = 1;
-        GetExitCodeProcess(pa, &eca);
-        CHECK(eca == 0);
-        SetEvent(gb);
-        CHECK(WaitForSingleObject(pb, 15000) == WAIT_OBJECT_0);
-        GetExitCodeProcess(pb, &ecb);
-        CHECK(ecb == 0);
-        CloseHandle(pa);
-        CloseHandle(pb);
-    }
-    if (ra) CloseHandle(ra);
-    if (ga) CloseHandle(ga);
-    if (rb) CloseHandle(rb);
-    if (gb) CloseHandle(gb);
-    fv_load(&sb);
-    CHECK(sb == 296);
-    r = fv_resolve("C:\\ProcA\\Pictures");
-    CHECK(r.own_view && CLOSE_F(r.state.zv, 4.0f));
-    r = fv_resolve("C:\\ProcB\\Projects");
-    CHECK(r.own_view && CLOSE_F(r.state.zv, 5.0f));
-    fv_flush();
+    check_icon_settings(vpath, appdata);
+
+    /* 10. Both processes load empty APPDATA before either writes. Each order
+       proves the second writer preserves the other process's fields. */
+    check_writer_merge(vpath, fpath, false);
+    check_writer_merge(vpath, fpath, true);
 
     rm_tree(appdata);
     if (fails) { fprintf(stderr, "%d checks failed\n", fails); return 1; }
-    puts("PASS folderview: defaults, per-folder view/sort, inheritance, prefix bounds, Reset, Set as Default, Persian, CLI override, malformed/NaN lines, LRU revisit, two-process merge");
+    puts("PASS folderview: defaults, per-folder view/sort, inheritance, Reset, Persian, CLI override, LRU, file icon persistence and mutex failure, two-process merge in both orders");
     return 0;
 }

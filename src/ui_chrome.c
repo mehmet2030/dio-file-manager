@@ -6,10 +6,12 @@
 #include <string.h>
 #include <cui_internal.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "fresh.h"
 #include "dlgtext.h"
 #include "watch.h"
 #include "sidebar.h"
+#include "folderview.h"
 #include "dfm-version.h"
 
 static const char *const PLACE_LABEL[7] = { "Home", "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos" };
@@ -167,9 +169,11 @@ static void main_menu(const header_plan *hp) {
     int action = 0;
     bool search = hp->tier >= 1;   /* a narrow window is at tier 0: search stays in its header */
     cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(36), .height = CUI_PX(36)) {
-        bool menu_open = cui_menu_begin(ui, "Main Menu", &(cui_menu_opts){ .icon = CUI_ICON_MENU, .icon_only = true });
+        int trigger = ui->node_count;   /* CUI adds the trigger before the popup replaces last_node. */
+        bool menu_open = ui_motion_menu_begin(ui, "Main Menu", &(cui_menu_opts){ .icon = CUI_ICON_MENU, .icon_only = true });
         dfm_menu.button = cui_last_rect(ui);
         if (menu_open) {
+            ui->nodes[trigger].bg = CUI_C(ui, ACTIVE);
             if (!dfm_menu.was_open) dfm_menu.on = app_default_fm();   /* read again each time the menu opens */
             /* The menu grows when actions move into it: it scrolls where the window is too short for it, and follows the keyboard. */
             menu_rows_begin("menu-scroll");
@@ -186,6 +190,7 @@ static void main_menu(const header_plan *hp) {
                 if (ROW("Show Hidden Files", .icon = CUI_ICON_EYE, .checked = A.show_hidden, .shortcut = "Ctrl H")) {
                     action = 5;
                 }
+                if (ROW("Show App Icons", .icon = CUI_ICON_GRID_3X3, .checked = A.show_app_icons)) action = 10;
                 if (ROW("Match Across Keyboards", .icon = CUI_ICON_KEYBOARD, .checked = fsearch_cross())) action = 6;
                 dfm_menu.kb_item = cui_get_rect(ui, cui_make_id(ui, "Match Across Keyboards"));
                 cui_menu_separator(ui);
@@ -209,6 +214,7 @@ static void main_menu(const header_plan *hp) {
     case 6: fsearch_set_cross(!fsearch_cross()); break;
     case 7: app_toggle_default_fm(); dfm_menu.on = app_default_fm(); break;
     case 9: ui_crash_open(); break;
+    case 10: app_toggle_file_icons(); break;
     }
 }
 
@@ -541,7 +547,10 @@ static void view_options_menu(cui_placement where) {
     bool clicked = cui_button(ui, "", .variant = CUI_BUTTON_GHOST, .icon = A.zoom <= Z_LIST ? CUI_ICON_LIST : CUI_ICON_GRID_3X3, .icon_right = CUI_ICON_CHEVRON_DOWN,
                               .tooltip = "View options", .selected = open, .color = chrome_icon_color());
     cui_pop_id(ui);
-    if (clicked) cui_popover_toggle(ui, "view-options");
+    if (clicked) {
+        cui_popover_toggle(ui, "view-options");
+        if (!open) ui->nodes[ui->last_node].bg = CUI_C(ui, ACTIVE);
+    }
     chrome_nodrag_last();
     /* A menu popup, so the arrow keys move a highlight through its rows; the rows scroll in a window too short for all of them. */
     if (!popover_menu_begin(ui, "view-options", where, 300, 12, 4)) return;
@@ -619,9 +628,33 @@ void ui_bottom_bar(void) {
     }
 }
 
+/* Matches pinned CUI 1.4.0 cui__pb_state in cui_treetable.c so breadcrumb sibling menus use ui_motion_popup_begin. */
+typedef struct {
+    bool editing, start_edit;
+    int menu_seg;
+    cui_id menu_anchor, prev_focus;
+    float hover;
+    bool init;
+    char buf[1024];
+} path_bar_state;
+
+static bool path_bar_menu_begin(cui_ctx *ui, const char *id_str, int *segment) {
+    cui_id id = cui_make_id(ui, id_str);
+    path_bar_state *st = cui_state(ui, id ^ 0x9A7B0u, sizeof *st);
+    if (!st->init || st->menu_seg < 0 || st->editing) return false;
+    if (!ui_motion_popup_begin(ui, id ^ 0x5E9A0u, st->menu_anchor, CUI_PLACE_BOTTOM_START,
+                               0, 6, 0, true, UI_MOTION_CTX_S, 0.0f, UI_MOTION_POP_DY, UI_MOTION_PANEL_A0))
+        return false;
+    if (segment) *segment = st->menu_seg;
+    return true;
+}
+
 void ui_content_header(void) {
     cui_ctx *ui = A.ui;
     header_plan hp = plan_header();
+    static struct { bool init, was_open; uint64_t gen; ui_motion motion; } search_hdr;
+    if (!search_hdr.init) { search_hdr.init = true; search_hdr.was_open = A.search_open; }
+    else if (search_hdr.was_open != A.search_open) { search_hdr.was_open = A.search_open; search_hdr.gen++; }
     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(HEADER_H), .pad_x = 8, .gap = 4) {
         cui_color dim = chrome_icon_color();
         if (app_is_narrow()) {
@@ -634,6 +667,8 @@ void ui_content_header(void) {
         /* The path bar and the search field take the width between Forward and the actions, less some empty header to drag the
          * window by, and shrink first when the header is tight (plan_header keeps the window buttons inside the window). */
         cui_row(ui, .width = CUI_PX(hp.path_w), .gap = 4) {
+        if (search_hdr.gen)
+            ui_motion_inline_begin(ui, &search_hdr.motion, search_hdr.gen, UI_MOTION_SEARCH_S, UI_MOTION_SEARCH_A0, 0);
         if (A.search_open) {   /* the search field takes the place of the path bar */
             if (A.search_focus) { ui_search_focus(); A.search_focus = false; }
             int f = cui_search(ui, "searchfield", A.search, sizeof A.search, .placeholder = "Search Current Folder", .width = CUI_FILL, .autofocus = true, .clearable = true);
@@ -643,8 +678,9 @@ void ui_content_header(void) {
         } else {
         const char *segs[32];
         for (int i = 0; i < n; i++) segs[i] = seg_label[i];
-        cui_path_bar_result pr = cui_path_bar(ui, "pathbar", segs, n, .icon = home_first ? CUI_ICON_HOUSE : NULL, .width = CUI_PX(hp.path_w),
-                                              .menus = A.loc == LOC_FOLDER, .no_edit = A.loc != LOC_FOLDER, .text = A.path);
+        cui_path_bar_result pr = ui_motion_path_bar(ui, "pathbar", segs, n, &(cui_path_bar_opts){
+            .icon = home_first ? CUI_ICON_HOUSE : NULL, .width = CUI_PX(hp.path_w),
+            .menus = A.loc == LOC_FOLDER, .no_edit = A.loc != LOC_FOLDER, .text = A.path });
         if (n >= 2) {
             cui_push_id(ui, "pathbar"); cui_push_id_int(ui, n - 2);
             dfm_menu.path_sep = cui_get_rect(ui, cui_make_id(ui, "sep"));
@@ -666,7 +702,7 @@ void ui_content_header(void) {
                 }
             }
             int seg;
-            if (cui_path_bar_menu_begin(ui, "pathbar", &seg)) {
+            if (path_bar_menu_begin(ui, "pathbar", &seg)) {
                 static char names[24][128];
                 char picked[FS_PATH_MAX] = "";
                 int m = (seg >= 0 && seg < n) ? fs_subdirs(seg_path[seg], names, 24) : 0;
@@ -718,12 +754,12 @@ bool ui_state_view(const char *icon, const char *title, const char *detail, cons
 /* ---- loading placeholders ----
  * A listing that has run for 200 ms shows shapes in the form of the view that will replace them; a quicker one never flashes.
  * Windows' "Animation effects" off (or DFM_TEST_ANIMATIONS=off) leaves the shapes still: CUI's reduced motion holds the shine
- * for as long as they are on screen, and the next frame gives it back. */
+ * while animations are off, and the next frame restores !app_animations() without clobbering global reduced motion. */
 #define LOAD_SHOW_S 0.2
 static bool skel_still;
 
 void ui_loading_frame_begin(void) {
-    if (skel_still) { cui_set_reduced_motion(A.ui, false); skel_still = false; }
+    if (skel_still) { cui_set_reduced_motion(A.ui, !app_animations()); skel_still = false; }
 }
 
 void ui_loading_view(void) {

@@ -1,5 +1,5 @@
 /* Global default view/sort and per-folder overrides with nearest-ancestor inheritance.
- * Stored in %APPDATA%\dio-file-manager\view.txt (global defaults + sidebar width)
+ * Stored in %APPDATA%\dio-file-manager\view.txt (global defaults, sidebar width and file icons)
  * and %APPDATA%\dio-file-manager\folder-views.txt (per-folder overrides; never writes into user folders). */
 #ifndef DFM_FOLDERVIEW_H
 #define DFM_FOLDERVIEW_H
@@ -25,6 +25,9 @@ void fv_flush(void);
 
 fv_state fv_defaults(void);
 void fv_set_sidebar_w(int w);
+bool fv_file_icons_enabled(void);
+/* saved runs on the writer after a successful write, in save order. */
+void fv_set_file_icons(bool enabled, void (*saved)(bool enabled));
 void fv_override_default(float zv, float last_icon_v);   /* CLI --view / --zoom: in-memory default only */
 
 fv_resolved fv_resolve(const char *loc_key);

@@ -389,8 +389,9 @@ def inside():
 def main():
     for d in ('tmp', 'appdata'):
         (WORK / d).mkdir(parents=True, exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    base.set_test_temp()
     if '--inside' in sys.argv:
+        base.init_idle_text_services()
         return inside()
     gaming = r'C:\Users\Omid\.agents\tools\gaming.py'
     rc = subprocess.run([sys.executable, gaming, 'check'], creationflags=subprocess.CREATE_NO_WINDOW).returncode

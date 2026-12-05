@@ -52,7 +52,7 @@ typedef struct app_t {
     int probe_idx;                   /* test mode: the last built item and where it is drawn (document px) */
     float probe_x, probe_y;
     int sort_key;
-    bool sort_desc, show_hidden;
+    bool sort_desc, show_hidden, show_app_icons;
     bool view_own, view_diff_default;          /* this location has its own saved view/sort, or differs from the default */
     bool search_open, searching, search_focus; /* focus again when reopening the cached field */
     char search[256], search_applied[256];
@@ -84,7 +84,6 @@ typedef struct app_t {
     bool ctx_item;                   /* the last right click was on an item */
     void *hwnd;                      /* the native window, for shell calls */
     int trash_n;                     /* items in the Recycle Bin, for the sidebar */
-    double trash_check_t;
 } app_t;
 
 extern app_t A;
@@ -134,6 +133,11 @@ void ui_scroll_jump(const char *id, float y);        /* set offset and target at
 bool ui_wheel_scrolling(void);                        /* wheel input is scrolling this frame */
 void ui_push_alpha(float a);                          /* draw everything until ui_pop_alpha at this opacity */
 void ui_pop_alpha(void);
+float ui_current_alpha(void);                         /* current effective transform opacity */
+void ui_push_abs_alpha(float a);                      /* draw until ui_pop_alpha at exact opacity a */
+int ui_snap_y_px(float y, float *out_y);              /* snap logical y to nearest device pixel; writes snapped logical y */
+void ui_push_clip_px_y(int y0, int y1);               /* intersect clip stack with device-pixel rows [y0, y1) (pop with cui_pop_clip) */
+void ui_draw_corner_spandrel(cui_ctx *ui, float cx, float cy, float rx, float ry, cui_color col, float eff_a);
 void ui_node_opacity(float o);                        /* the open container's opacity */
 void ui_overlay_set(void (*fn)(cui_ctx *ui, cui_rect view, cui_vec2 scroll));   /* paint over the file view's scroll area, this frame */
 void app_load_view(void);
@@ -151,7 +155,8 @@ void ui_popup_snapshot(FILE *f);
 bool ui_popup_open_any(cui_ctx *ui);
 bool ui_toast_alive(cui_ctx *ui, int id);
 void ui_popups_close_all(cui_ctx *ui);
-void app_path_of(int vis_index, char *out, size_t cap);
+bool app_path_of(int vis_index, char *out, size_t cap);
+void app_toggle_file_icons(void);
 bool app_is_narrow(void);
 void app_set_theme(int pref);              /* 0 system, 1 light, 2 dark */
 void app_set_search_open(bool open);
@@ -271,7 +276,7 @@ void act_reselect(const char *name);
 /* ui_ctxmenu.c */
 void ui_anchor_passthrough(cui_ctx *ui);
 void ui_window_callback(cui_app *app, void (*frame)(cui_ctx *, void *), void *user);
-bool ui_window_screenshot(cui_app *app, const char *path);
+bool ui_window_screenshot(cui_app *app, const char *path, bool raw);
 cui_rect ctxmenu_row_rect(cui_ctx *ui);
 bool ctxmenu_row_hovered(cui_ctx *ui);       /* call immediately after cui_data_grid_row */
 bool ctxmenu_begin(cui_ctx *ui, const char *id, bool open_here);
@@ -338,12 +343,29 @@ void ui_growth_snapshot(FILE *f);
 void ui_growth_test_log(const char *path);
 
 /* ui_thumbs.c */
+#define WM_APP_ICON_READY (WM_APP + 23)
 typedef struct ui_thumb { cui_texture tex; int w, h; } ui_thumb;
+typedef enum ui_art_kind {
+    UI_ART_DRAWN = 0,   /* Draw Dio built-in file icon (ui_draw_file / ui_kind_icon) */
+    UI_ART_THUMB = 1,   /* Real photo/video/PDF thumbnail (rounded corners + shadow in Grid) */
+    UI_ART_ICON  = 2,   /* Windows Shell file icon (0.88*icon in Grid >=32, 16px in Details/List, CUI_CORNERS(0), no shadow) */
+} ui_art_kind;
+typedef struct ui_art {
+    cui_texture tex;
+    int w, h;
+    int native_px;
+    bool low_res;
+} ui_art;
 bool ui_thumb_wanted(const fs_entry *e, const char *name);
 int ui_thumb_px(float icon);
 void ui_thumb_begin(void);
 bool ui_thumb_lookup(const char *path, uint64_t mtime, int px, ui_thumb *out);
 void ui_thumb_end(void);
+void ui_file_icons_set_notify(void (*notify)(void *ctx), void *ctx);
+void ui_file_icons_invalidate(void);
+void ui_file_icons_shutdown(void);
+ui_art_kind ui_file_art_lookup(int vis_index, float logical_px, bool allow_thumbnail, ui_art *out);
+void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha);
 
 /* ui_compare.c: Blink Compare, two selected pictures over each other */
 bool cmp_open(void);
@@ -379,6 +401,7 @@ void theme_load_fonts(cui_ctx *ui);
 /* ui_icons.c */
 cui_color ui_blend_rgb(cui_color bg, cui_color fg, float a);       /* opaque per-channel RGB source-over matching renderer alpha blending */
 void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, float op);
+void ui_draw_file_frame(cui_ctx *ui, float cx, float cy, float s, int kind, cui_color bg, float op);
 void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op);
 const char *ui_kind_icon(int kind);
 cui_color ui_kind_color(int kind);

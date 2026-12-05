@@ -1,14 +1,14 @@
 /* The context menu at the pointer, with a width of its own. CUI's cui_context_menu_begin takes the width of the
  * element it opens on, so in the list view and in an empty folder it spanned the whole view. This is the same
  * popup, opened at the pointer with no anchor element, so it is as narrow as the menu in the grid view.
- * It uses CUI's internal popup calls (CUI is pinned to one commit); it is kept in a file of its own for that, and it is the
- * only file that includes CUI's private header: every cui__ call of the app is here. */
+ * The custom cascade uses the pinned CUI popup and input internals. */
 #include <cui_internal.h>
 #include <platform/cui_platform.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "clip.h"
 #include "dlgtext.h"
 
@@ -83,13 +83,15 @@ static bool cascade_begin(cui_ctx *ui, int d, cui_id id) {
     cui_popup *p = cui__popup_get(ui, id, false);
     if (!p || !p->open) return false;
     bool escape = ui->kpressed[CUI_KEY_ESCAPE]; ui->kpressed[CUI_KEY_ESCAPE] = 0;
-    bool shown = cui__popup_begin(ui, id, 0, CUI_PLACE_RIGHT_START, CUI_MIN(280, ui->vw - 24), 6, 0, false);
+    bool shown = ui_motion_popup_begin(ui, id, 0, CUI_PLACE_RIGHT_START, CUI_MIN(280, ui->vw - 24), 6, 0, false,
+        d ? UI_MOTION_CASCADE_S : UI_MOTION_CTX_S, d ? -UI_MOTION_CASCADE_DX * cascade[d].dir : 0,
+        d ? 0 : UI_MOTION_POP_DY, d ? UI_MOTION_CASCADE_A0 : UI_MOTION_PANEL_A0);
     ui->kpressed[CUI_KEY_ESCAPE] = escape;
     if (!shown) return false;
     cascade_depth = d;
     cascade_level *l = cascade + d;
     l->id = id; l->count = 0; l->icons = true; l->rect = cui_get_rect(ui, id);
-    cui_node *n = &ui->nodes[cui__current(ui)]; n->scale = n->opacity = 1; n->ty = 0; n->max_h = CUI_MIN(420, ui->vh - 16);
+    ui->nodes[cui__current(ui)].max_h = CUI_MIN(420, ui->vh - 16);
     cui_box box = {.width = CUI_FILL, .height = CUI_FIT};
     int scroll = cui__scroll_begin_ex(ui, cascade_scroll(d), &box, false);
     ui->nodes[scroll].max_h = CUI_MIN(408, ui->vh - 28); l->view = cui_get_rect(ui, cascade_scroll(d));
@@ -536,13 +538,23 @@ void ui_scroll_by(const char *id, float dx, float dy) {
     st->tx = clampf(st->tx + dx, 0, CUI_MAX(0, st->content_w - st->view_w));
 }
 
-bool ui_window_screenshot(cui_app *app, const char *path) {
+bool ui_window_screenshot(cui_app *app, const char *path, bool raw) {
     /* Finish layout before sizing the buffer: a resize changes the draw size. */
     cui__app_render(app);
     const cui_draw_data *dd = cui_get_draw_data(app->ui);
     int w = dd->width_px, h = dd->height_px;
     unsigned char *px = malloc((size_t)w * (size_t)h * 4);
-    bool ok = px && cui_app_screenshot(app, px, w, h) && cui_write_png(path, px, w, h, w * 4);
+    bool ok = px && cui_app_screenshot(app, px, w, h);
+    if (ok && raw) {
+        /* Strip capture encodes PNGs after the animation so compression cannot delay frames. */
+        FILE *f = fopen(path, "wb");
+        int size[] = {w, h};
+        size_t bytes = (size_t)w * h * 4;
+        ok = f && fwrite(size, sizeof size, 1, f) == 1 && fwrite(px, 1, bytes, f) == bytes;
+        if (f && fclose(f)) ok = false;
+    } else if (ok) {
+        ok = cui_write_png(path, px, w, h, w * 4);
+    }
     free(px);
     return ok;
 }
@@ -592,7 +604,8 @@ bool popover_menu_begin(cui_ctx *ui, const char *id, int placement, float width,
     cui_popup *p = cui__popup_get(ui, pid, false);
     if (!p) return false;
     if (!p->anchor || p->opened_frame + 1 >= ui->frame) p->anchor = ui->last_id;
-    return cui__popup_begin(ui, pid, p->anchor, placement, width, pad, gap, true);
+    return ui_motion_popup_begin(ui, pid, p->anchor, placement, width, pad, gap, true,
+        UI_MOTION_MENU_S, 0, UI_MOTION_PANEL_DY, UI_MOTION_PANEL_A0);
 }
 
 void ctxmenu_end(cui_ctx *ui) {
@@ -620,7 +633,6 @@ void ui_menu_eat_activation(void) { A.ui->kpressed[CUI_KEY_ENTER] = A.ui->kpress
 
 void ui_view_options_surface(void) {
     cui_node *n = &A.ui->nodes[cui__current(A.ui)];
-    n->opacity = 1; n->scale = 1; n->ty = 0;
     float room = A.ui->vh - 64.0f;
     n->max_h = room > 520.0f ? 520.0f : (room > 160.0f ? room : 160.0f);
 }
@@ -767,6 +779,138 @@ bool ui_wheel_scrolling(void) { return A.ui->scroll_dy != 0 || A.ui->scroll_dx !
 void ui_node_opacity(float o) { A.ui->nodes[cui__current(A.ui)].opacity = o; }
 void ui_push_alpha(float a) { cui__push_xform(A.ui, 1, 0, 0, a, 0, 0); }
 void ui_pop_alpha(void) { cui__pop_xform(A.ui); }
+
+#ifdef _MSC_VER
+#define DFM_NOINLINE __declspec(noinline)
+#else
+#define DFM_NOINLINE
+#endif
+
+/* CUI seeds both drawing stacks before any of these paint helpers run. */
+#define DRAW_XFORM(ui) ((ui)->dl.xform_stack[(ui)->dl.xform_depth - 1])
+DFM_NOINLINE float ui_current_alpha(void) { return DRAW_XFORM(A.ui).alpha; }
+
+DFM_NOINLINE void ui_push_abs_alpha(float a) {
+    cui_draw_list *dl = &A.ui->dl;
+    if (dl->xform_depth >= 32) return;
+    cui_xform n = dl->xform_stack[dl->xform_depth - 1];
+    n.alpha = a;
+    dl->xform_stack[dl->xform_depth++] = n;
+}
+
+DFM_NOINLINE int ui_snap_y_px(float y, float *out_y) {
+    cui_ctx *ui = A.ui;
+    const cui_xform *x = &DRAW_XFORM(ui);
+    float s = ui->scale * x->scale;
+    int py = (int)floorf(y * s + x->oy + 0.5f);
+    if (s > 0) *out_y = ((float)py - x->oy) / s;
+    return py;
+}
+
+DFM_NOINLINE void ui_push_clip_px_y(int y0, int y1) {
+    cui_draw_list *dl = &A.ui->dl;
+    if (dl->clip_depth >= 64) return;
+    cui_rect cur = dl->clip_stack[dl->clip_depth - 1];
+    float top = cur.y, bot = cur.y + cur.h;
+    if ((float)y0 > top) top = (float)y0;
+    if ((float)y1 < bot) bot = (float)y1;
+    if (bot < top) bot = top;
+    dl->clip_stack[dl->clip_depth++] = (cui_rect){ cur.x, top, cur.w, bot - top };
+}
+
+static cui_color trans_of(cui_color c) {
+    c.a = 0;
+    if (cui__is_token(c)) c.b ^= 1;
+    return c;
+}
+
+DFM_NOINLINE static cui_color spandrel_cov(cui_color col, float f, float eff_a, cui_color tr) {
+    if (f <= 0.0f) return col;
+    if (f >= 1.0f) return tr;
+    float s = (1.0f - f) / (1.0f - eff_a * f);
+    cui_color c = cui_alpha(col, s);
+    return c.a ? c : tr;
+}
+
+/* Outer quarter-circle spandrel for a rounded corner centered at (cx, cy) toward (cx + rx, cy + ry).
+ * Uses complementary AA coverage s = (1 - f) / (1 - eff_a * f) along the curve so blending a rounded
+ * rect on top matches group-composited alpha with no bright/dark ring. */
+DFM_NOINLINE void ui_draw_corner_spandrel(cui_ctx *ui, float cx, float cy, float rx, float ry, cui_color col, float eff_a) {
+    /* cos(i*pi/16); read backwards for sin, keeping the original eight segments. */
+    static const float arc[] = { 1, .9807853f, .9238795f, .8314696f, .7071068f,
+                                 .5555702f, .3826834f, .1950903f, 0 };
+    enum { RING = sizeof arc / sizeof arc[0], SEG = RING - 1 };
+    col = cui_color_of(ui, col);
+    float r = fabsf(rx);
+    if (r <= 0.0f || col.a == 0) return;
+    float ps = ui->scale * DRAW_XFORM(ui).scale;
+    float hp = ps > 0 ? 0.5f / ps : 0.5f;
+    float k_out = (r + hp) / r;
+    float k_in = r > hp ? (r - hp) / r : 0.0f;
+    cui_color tr = trans_of(col);
+    cui_color mid_c = spandrel_cov(col, 0.5f, eff_a, tr);
+    cui_cvert v[1 + RING * 3];
+    uint32_t idx[SEG * 15];
+    v[0] = (cui_cvert){ cx + rx, cy + ry, spandrel_cov(col, 0.5f - r * .41421356f * ps, eff_a, tr) };
+    for (int i = 0; i < RING; i++) {
+        float cs = arc[i], sn = arc[SEG - i];
+        float ox = k_out * cs, oy = k_out * sn;
+        cui_color outer = col;
+        if (ox > 1 || oy > 1) {
+            if (ox > 1) ox = 1;
+            if (oy > 1) oy = 1;
+            float coverage = 0.5f - (sqrtf(ox * ox + oy * oy) - 1) * r * ps;
+            outer = spandrel_cov(col, coverage, eff_a, tr);
+        }
+        v[1 + i]            = (cui_cvert){ cx + rx * ox, cy + ry * oy, outer };
+        v[1 + RING + i]     = (cui_cvert){ cx + rx * cs, cy + ry * sn, mid_c };
+        v[1 + RING * 2 + i] = (cui_cvert){ cx + rx * k_in * cs, cy + ry * k_in * sn, tr };
+    }
+    int k = 0;
+    for (int i = 0; i < SEG; i++) {
+        uint32_t o0 = (uint32_t)(1 + i), o1 = o0 + 1;
+        uint32_t m0 = o0 + RING, m1 = o1 + RING;
+        uint32_t n0 = m0 + RING, n1 = m1 + RING;
+        idx[k++] = 0;  idx[k++] = o0; idx[k++] = o1;
+        idx[k++] = o0; idx[k++] = m0; idx[k++] = m1;
+        idx[k++] = o0; idx[k++] = m1; idx[k++] = o1;
+        idx[k++] = m0; idx[k++] = n0; idx[k++] = n1;
+        idx[k++] = m0; idx[k++] = n1; idx[k++] = m1;
+    }
+    cui__draw_triangles(ui, v, 1 + RING * 3, idx, k);
+}
+
+/* The five tips and five valleys each share a radial miter for the half-pixel inset and outset. */
+DFM_NOINLINE void ui_draw_star(cui_ctx *ui, float cx, float cy, float r, cui_color col) {
+    static const cui_vec2 dir[] = {
+        {0, -1}, {.58778525f, -.809017f}, {.95105652f, -.309017f},
+        {.95105652f, .309017f}, {.58778525f, .809017f}, {0, 1},
+        {-.58778525f, .809017f}, {-.95105652f, .309017f},
+        {-.95105652f, -.309017f}, {-.58778525f, -.809017f}
+    };
+    enum { N = sizeof dir / sizeof dir[0] };
+    col = cui_color_of(ui, col);
+    if (col.a == 0) return;
+    float ps = ui->scale * DRAW_XFORM(ui).scale;
+    float hw = ps > 0 ? 0.5f / ps : 0.5f;
+    float rad[] = { r, r * .42f };
+    float miter[] = { hw * 2.855184f, hw * 1.199177f };
+    cui_color tr = trans_of(col);
+    cui_cvert v[1 + 2 * N];
+    uint32_t idx[N * 9];
+    v[0] = (cui_cvert){ cx, cy, col };
+    int k = 0;
+    for (int i = 0; i < N; i++) {
+        float inner = rad[i & 1] - miter[i & 1], outer = rad[i & 1] + miter[i & 1];
+        uint32_t a = 1 + i * 2, b = i == N - 1 ? 1 : a + 2;
+        v[a]     = (cui_cvert){ cx + dir[i].x * inner, cy + dir[i].y * inner, col };
+        v[a + 1] = (cui_cvert){ cx + dir[i].x * outer, cy + dir[i].y * outer, tr };
+        idx[k++] = 0; idx[k++] = a;     idx[k++] = b;
+        idx[k++] = a; idx[k++] = a + 1; idx[k++] = b + 1;
+        idx[k++] = a; idx[k++] = b + 1; idx[k++] = b;
+    }
+    cui__draw_triangles(ui, v, 1 + N * 2, idx, k);
+}
 
 static void (*overlay_fn)(cui_ctx *, cui_rect, cui_vec2);
 

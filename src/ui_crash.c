@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "ui_motion.h"
 #include "crash.h"
 #include "clip.h"
 #include "shell.h"
@@ -56,7 +57,7 @@ void ui_crash_frame(void) {
     if (pending) cui_request_wakeup(ui, 0.05f);
     if (!open) return;
     int action = 0;
-    if (cui_dialog_begin(ui, "Crash Report", &open, &(cui_dialog_opts){.width = 304,
+    if (ui_motion_dialog_begin(ui, "Crash Report", &open, &(cui_dialog_opts){.width = 304,
         .description = "Saved on this PC. No file names or paths are included."})) {
         cui_column(ui, .width = CUI_FILL, .gap = 8) {
             cui_text(ui, summary, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = false);
@@ -66,15 +67,18 @@ void ui_crash_frame(void) {
                 if (cui_button(ui, "Dismiss", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) action = 3; dismiss_rect = cui_last_rect(ui);
             }
         }
-        cui_dialog_end(ui);
+        bool copied = false;
+        if (action == 1) { copied = copy_report(); if (copied) dismiss(); }
+        else if (action == 3) dismiss();
+        ui_motion_dialog_end(ui, open);
+        if (action == 1) {
+            if (copied) cui_toast(ui, "Crash report copied", .tone = CUI_TONE_SUCCESS, .duration = 4);
+            else cui_toast(ui, "Could not copy. Try again.", .tone = CUI_TONE_WARNING, .duration = 4);
+        } else if (action == 2) {
+            char path[FS_PATH_MAX];
+            if (!fs_w_to_u8(report.path, path, sizeof path) || FAILED(shell_open((HWND)A.hwnd, path))) cui_toast(ui, "Could not open the report", .tone = CUI_TONE_WARNING);
+        }
     }
-    if (action == 1) {
-        if (copy_report()) { dismiss(); cui_toast(ui, "Crash report copied", .tone = CUI_TONE_SUCCESS, .duration = 4); }
-        else cui_toast(ui, "Could not copy. Try again.", .tone = CUI_TONE_WARNING, .duration = 4);
-    } else if (action == 2) {
-        char path[FS_PATH_MAX];
-        if (!fs_w_to_u8(report.path, path, sizeof path) || FAILED(shell_open((HWND)A.hwnd, path))) cui_toast(ui, "Could not open the report", .tone = CUI_TONE_WARNING);
-    } else if (action == 3) dismiss();
 }
 void ui_crash_snapshot(FILE *f) {
     fprintf(f, ",\"crash\":{\"available\":%d,\"open\":%d,\"toast\":%d,\"summary\":\"%s\"", available, open, toast >= 0, available ? summary : "");

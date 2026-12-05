@@ -109,7 +109,7 @@ int ui_grid_label_lines(int idx, char out[][UI_NAME_BYTES]) {
 
 /* ---- painting ---- */
 
-typedef struct row_data { int idx; ui_thumb thumb; bool has_thumb; } row_data;
+typedef struct row_data { int idx; ui_art art; ui_art_kind kind; } row_data;
 
 /* ---- reflow glide (150 ms) ----
  * When the column count changes, an item that stays in its row glides to its new place (cubic ease-out), and its width
@@ -189,10 +189,7 @@ cui_rect ui_grid_item_rect(int i, float width) {
 
 static row_data make_data(int idx) {
     row_data d = { idx };
-    if (idx < A.vis_n && ui_thumb_wanted(app_item(idx), app_item_name(idx))) {
-        char path[FS_PATH_MAX]; app_path_of(idx, path, sizeof path);
-        d.has_thumb = ui_thumb_lookup(path, app_item(idx)->mtime, ui_thumb_px(icon_size()), &d.thumb);
-    }
+    if (idx < A.vis_n) d.kind = ui_file_art_lookup(idx, icon_size(), true, &d.art);
     return d;
 }
 
@@ -343,7 +340,7 @@ static void glide_plan(cui_ctx *ui, int cols) {
     if (G.anchor_frames > 0) { ui_scroll_jump("grid", G.anchor_ty); cur_ty = G.anchor_ty; G.anchor_frames--; jumped = true; }
     if (G.on) {
         double t = (now - G.t0) / app_glide_seconds();
-        if (t >= 1) G.on = false; else glide_shape((float)t);
+        if (t >= 1 || !app_animations()) G.on = false; else glide_shape((float)t);
     }
     if (kind) G.on = false;
     if (cols != G.cols && !kind && A.vis_n > 0 && app_animations()) {
@@ -440,13 +437,11 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     cui_color bg = tile_bg(ui, sel, hov);
     float cx = r.x + 12 + icon * 0.5f;
     if (e->flags & FS_DIR) ui_draw_folder(ui, cx, cy, icon, bg, ia);
-    else if (d->has_thumb && d->thumb.w && d->thumb.h) {
-        float scale = icon / (float)(d->thumb.w > d->thumb.h ? d->thumb.w : d->thumb.h);
-        float w = d->thumb.w * scale, h = d->thumb.h * scale;
-        if (ia < 0.999f) ui_push_alpha(ia);
-        cui_draw_image(ui, d->thumb.tex, (cui_rect){ cx - w/2, cy - h/2, w, h }, (cui_rect){0,0,1,1}, CUI_CORNERS(2), (cui_color){0});
-        if (ia < 0.999f) ui_pop_alpha();
-    } else ui_draw_file(ui, cx, cy, icon, app_item_name(i), e->kind, bg, ia);
+    else if (d->kind == UI_ART_THUMB && d->art.tex && d->art.w > 0 && d->art.h > 0)
+        ui_draw_art_fit(ui, &d->art, cx, cy, icon, 2, ia);
+    else if (d->kind == UI_ART_ICON && d->art.tex && d->art.w > 0 && d->art.h > 0)
+        ui_draw_art_fit(ui, &d->art, cx, cy, icon >= 32.0f ? icon * 0.88f : icon, 0, ia);
+    else ui_draw_file(ui, cx, cy, icon, app_item_name(i), e->kind, bg, ia);
     char name[UI_NAME_BYTES];
     const char *full = app_item_name(i);
     float width = r.w - icon - 36;
@@ -496,32 +491,46 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
         if (sel) cui_draw_rect(ui, ib, CUI_CORNERS(14), CUI_TOKEN_COLOR(CUI_TOKEN_ACTIVE));
         else if (hov) cui_draw_rect(ui, ib, CUI_CORNERS(14), CUI_COLOR_HOVER);
         float icy = top + box * 0.5f;
-        const ui_thumb *th = &((row_data *)user)->thumb;
+        const row_data *rd = user;
+        const ui_art *art = &rd->art;
         float ia = ui_icon_alpha(e->flags), ta = ui_text_alpha(e->flags, sel);
         cui_color bg = tile_bg(ui, sel, hov);
         if (e->flags & FS_DIR) ui_draw_folder(ui, cx, icy, icon, bg, ia);
-        else if (((row_data *)user)->has_thumb && th->w > 0 && th->h > 0) {
+        else if (rd->kind == UI_ART_THUMB && art->tex && art->w > 0 && art->h > 0) {
             /* the picture, with its aspect, inside the icon's box */
-            float k = icon / (float)(th->w > th->h ? th->w : th->h);
-            float dw = (float)th->w * k, dh = (float)th->h * k;
+            float k = icon / (float)(art->w > art->h ? art->w : art->h);
+            float dw = (float)art->w * k, dh = (float)art->h * k;
             cui_rect pr = { cx - dw * 0.5f, icy - dh * 0.5f, dw, dh };
             float rad = icon * 0.09f;
             if (ia >= 0.999f)
                 cui_draw_shadow(ui, (cui_rect){ pr.x, pr.y + 1, pr.w, pr.h }, CUI_CORNERS(rad), icon * 0.05f, 0, (cui_vec2){ 0, 1 },
-                                cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.18f));
+                                cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.18f * ui_current_alpha()));
             if (ia < 0.999f) ui_push_alpha(ia);
-            cui_draw_image(ui, th->tex, pr, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(rad), (cui_color){ 0 });
+            cui_draw_image(ui, art->tex, pr, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(rad), (cui_color){ 0 });
             if (ia < 0.999f) ui_pop_alpha();
+        } else if (rd->kind == UI_ART_ICON && art->tex && art->w > 0 && art->h > 0) {
+            float dpi = cui_dpi_scale(ui);
+            float fit = icon * 0.88f;
+            if (art->low_res && art->native_px > 0 && fit * dpi > (float)art->native_px * 1.5f) {
+                ui_draw_file_frame(ui, cx, icy, icon, e->kind, bg, ia);
+                float cap = ((float)art->native_px * 1.25f) / (dpi > 0 ? dpi : 1.0f);
+                fit = icon * 0.50f;
+                if (cap < fit) fit = cap;
+            }
+            ui_draw_art_fit(ui, art, cx, icy, fit, 0, ia);
         }
         else ui_draw_file(ui, cx, icy, icon, name, e->kind, bg, ia);
         if (A.loc != LOC_TRASH && app_is_starred(i)) {
             cui_vec2 sp = { ib.x + ib.w - 8, ib.y + 12 };
+            if (ia < 0.999f) ui_push_alpha(ia);
             cui_draw_circle(ui, sp, 10, CUI_COLOR_SURFACE_RAISED);
             ui_draw_star(ui, sp.x, sp.y + 0.5f, 7.5f, CUI_COLOR_WARNING);
+            if (ia < 0.999f) ui_pop_alpha();
         }
         if (G.label_cut > .99f) break;
         bool lfx = G.label_cut > .001f;
         if (lfx) ui_push_alpha(1 - G.label_cut);
+        float la = ui_current_alpha();
         name_lines nl;
         layout_name(ui, name, cw - 10, &nl);
         float ty = top + box + 4;
@@ -534,8 +543,14 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
             cui_color tc = sel ? CUI_COLOR_ACCENT_FOREGROUND : cui_color_of(ui, CUI_COLOR_FOREGROUND);
             if (sel) cui_draw_rect(ui, (cui_rect){ p.x - 6, p.y - 1, w + 12, LINE_H }, CUI_CORNERS(9), CUI_COLOR_ACCENT);
             else if (ta < 0.999f) tc = cui_alpha(tc, ta);
+            bool boost = sel && la < 0.999f;
+            if (boost) {
+                tc = ui_blend_rgb(cui_color_of(ui, CUI_COLOR_SURFACE), cui_color_of(ui, CUI_COLOR_ACCENT_FOREGROUND), la);
+                ui_push_abs_alpha(1.0f);
+            }
             if (rtl_cont) cui_draw_text(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
             else ui_draw_text_ltr(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
+            if (boost) ui_pop_alpha();
         }
         const char *gh = ui_ghost_for(name);
         if (gh) ghost_line(ui, gh, cx, ty + nl.n * LINE_H, cw - 10, true);

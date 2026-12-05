@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "fresh.h"
 #include "dlgtext.h"
 #include "ops.h"
@@ -245,7 +246,7 @@ static void job_done(file_job *j) {
         else if ((kind == OPS_COPY || kind == OPS_MOVE) && A.loc == LOC_FOLDER && !A.searching && A.list && fs_list_state(A.list) != FS_FAILED) app_reload_after_job();   /* the open folder stays as it is while it takes the new list */
         else app_reload();
     }
-    A.trash_check_t = -100;
+    views_refresh_trash_count(A.hwnd);
 }
 
 /* ---- commands ---- */
@@ -776,7 +777,8 @@ static void name_popover(void) {
     }
     if (G.pop == POP_NONE) return;
     bool close = false;   /* closed after the popover ends: inside it the id "actpop" names another popup, so a close there does nothing */
-    if (cui_popover_begin(ui, "actpop", &(cui_popover_opts){ .placement = CUI_PLACE_BOTTOM, .width = 320, .pad = 14, .gap = 6 })) {
+    if (ui_motion_popover_begin(ui, "actpop", &(cui_popover_opts){ .placement = CUI_PLACE_BOTTOM, .width = 320, .pad = 14, .gap = 6 },
+                                UI_MOTION_CTX_S, UI_MOTION_POP_DY)) {
         bool rename = G.pop == POP_RENAME;
         cui_column(ui, .width = CUI_FILL, .gap = 10) {
             cui_text(ui, rename ? "Rename" : "New Folder", .font = CUI_FONT_MEDIUM, .size = 15);
@@ -820,7 +822,7 @@ static void name_popover(void) {
         cui_popover_end(ui);
         if (close) cui_popover_close(ui, "actpop");
         G.pop_frames++;
-        cui_request_wakeup(ui, 0.0f);
+        if (!close && G.pop_frames <= 1) cui_request_wakeup(ui, 0.0f);
     }
     if (!cui_popover_is_open(ui, "actpop") && G.pop_frames > 0) G.pop = POP_NONE;
 }
@@ -846,7 +848,7 @@ static void conflict_dialog(void) {
             if (G.conflict && cui_button(ui, "Delete", .variant = CUI_BUTTON_DANGER)) ans = OPS_DELETE_NOW;
             G.conflict_buttons[2] = cui_last_rect(ui);
             cui_dialog_footer_end(ui);
-            cui_dialog_end(ui);
+            ui_motion_dialog_end(ui, shown && G.conflict_open && ans < 0);
             if (ans >= 0 && G.conflict) { ops_resolve(G.conflict->job, (ops_answer)ans, G.apply_all); G.conflict_open = false; G.conflict = NULL; }
         }
         return;
@@ -870,7 +872,7 @@ static void conflict_dialog(void) {
         if (cui_button(ui, "Replace", .variant = CUI_BUTTON_DANGER)) ans = OPS_REPLACE;
         G.conflict_buttons[2] = cui_last_rect(ui);
         cui_dialog_footer_end(ui);
-        cui_dialog_end(ui);
+        ui_motion_dialog_end(ui, open && (int)ans < 0);
         if ((int)ans >= 0) { ops_resolve(G.conflict->job, ans, G.apply_all); G.conflict_open = false; G.conflict = NULL; }
     }
 }
@@ -935,9 +937,9 @@ void act_job_button(void) {
         clicked |= ring.clicked;
         cui_tooltip(ui, "File Operations");
     }
-    if (clicked) G.job_pop_open = !G.job_pop_open;
-    if (G.job_pop_open) cui_popover_open(ui, "jobpop");
-    if (cui_popover_begin(ui, "jobpop", &(cui_popover_opts){ .placement = CUI_PLACE_BOTTOM_END, .width = 340, .pad = 16 })) {
+    if (clicked) cui_popover_toggle(ui, "jobpop");
+    if (ui_motion_popover_begin(ui, "jobpop", &(cui_popover_opts){ .placement = CUI_PLACE_BOTTOM_END, .width = 340, .pad = 16 },
+                                UI_MOTION_MENU_S, UI_MOTION_PANEL_DY)) {
         cui_column(ui, .width = CUI_FILL, .height = count > 4 ? CUI_PX(400) : CUI_FIT, .gap = 16, .scroll_y = true) {
             for (file_job *j = G.jobs; j; j = j->next) {
                 cui_push_id_int(ui, j->id);
@@ -957,10 +959,10 @@ void act_job_button(void) {
         }
         cui_popover_end(ui);
     }
-    if (!cui_popover_is_open(ui, "jobpop")) G.job_pop_open = false;
+    G.job_pop_open = cui_popover_is_open(ui, "jobpop");
 }
 
-/* A side-button press closes every popup, the operations popover too: its flag reopens it every frame, so the flag goes with it. */
+/* Also clear the ring's selected state on a side-button press. */
 void act_dismiss_popups(void) {
     G.job_pop_open = false;
     cui_popover_close(A.ui, "jobpop");
@@ -1042,7 +1044,7 @@ void act_frame(void) {
         InterlockedExchange(&G.undo_state, 0);
         if (FAILED(G.undo_hr)) toast_error("Could not undo", (DWORD)G.undo_hr, NULL);
         if (A.loc != LOC_OTHER) app_reload();
-        A.trash_check_t = -100;
+        views_refresh_trash_count(A.hwnd);
     }
     /* the anchor of the popovers: a hairline just under the row of the selected item */
     float below = 0, ah = 1;

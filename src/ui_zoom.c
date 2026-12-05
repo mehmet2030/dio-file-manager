@@ -24,14 +24,6 @@ float app_icon_size(void) {
     return px[i] + (px[i + 1] - px[i]) * (v - (float)(Z_SMALL + i));
 }
 
-bool app_animations(void) {
-    char t[16];
-    if (A.frame_log && GetEnvironmentVariableA("DFM_TEST_ANIMATIONS", t, sizeof t) && !strcmp(t, "off")) return false;
-    BOOL on = TRUE;
-    if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0)) return true;
-    return on != FALSE;
-}
-
 /* Just Made shows its columns (the folder, where it is, how many files) whatever the saved zoom is; A.zv is not touched and comes
  * back on leaving. Applied after every change of A.zoom: a zoom key, the glide's steps and the menu all end in set_value or the tick. */
 static bool fresh_forced;
@@ -103,7 +95,7 @@ double app_glide_seconds(void) {
 float app_view_fade(void) {
     if (A.fade_t <= 0) return 1;
     double t = (cui_time(A.ui) - A.fade_t) / FADE_S;
-    if (t >= 1) { A.fade_t = 0; return 1; }
+    if (t >= 1 || !app_animations()) { A.fade_t = 0; return 1; }
     cui_request_redraw(A.ui);
     return 0.15f + 0.85f * (float)t;
 }
@@ -132,7 +124,7 @@ void app_set_zoomv(float v, bool animate) {
 static void glide_step(void) {
     if (!glide.on) return;
     double t = (cui_time(A.ui) - glide.t0) / app_glide_seconds();
-    if (t >= 1) { glide.on = false; set_value(glide.to, false); return; }
+    if (t >= 1 || !app_animations()) { glide.on = false; set_value(glide.to, false); return; }
     float e = 1.0f - (float)((1 - t) * (1 - t) * (1 - t));
     set_value(glide.from + (glide.to - glide.from) * e, false);
     cui_request_redraw(A.ui);

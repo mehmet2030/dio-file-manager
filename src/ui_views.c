@@ -1,31 +1,15 @@
 /* The Starred, Trash and Other Locations parts of the window: stars, the Trash bar and its dialogs, the drive list. */
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "dlgtext.h"
 #include "views.h"
 #include "fresh.h"
 #include "starred.h"
 
-static const float PI_F = 3.14159265f;
-
 /* ---- stars ---- */
-
-void ui_draw_star(cui_ctx *ui, float cx, float cy, float r, cui_color c) {
-    cui_vec2 o[5], in[5];
-    for (int i = 0; i < 5; i++) {
-        float a = -PI_F / 2 + (float)i * 2 * PI_F / 5, b = a + PI_F / 5;
-        o[i] = (cui_vec2){ cx + r * cosf(a), cy + r * sinf(a) };
-        in[i] = (cui_vec2){ cx + r * 0.42f * cosf(b), cy + r * 0.42f * sinf(b) };
-    }
-    cui_draw_polygon(ui, in, 5, c);
-    for (int i = 0; i < 5; i++) {
-        cui_vec2 t[3] = { in[(i + 4) % 5], o[i], in[i] };
-        cui_draw_polygon(ui, t, 3, c);
-    }
-}
 
 bool app_is_starred(int vis) {
     char p[FS_PATH_MAX];
@@ -202,19 +186,10 @@ void views_frame(void) {
     long hr;
     if (views_task_take(&kind, &hr)) {
         if (FAILED(hr)) toast_hr(kind == TK_RESTORE ? "Could not restore" : kind == TK_EMPTY ? "Could not empty the Trash" : "Could not delete", hr);
-        A.trash_check_t = -100;
+        views_refresh_trash_count(A.hwnd);
         if (A.loc == LOC_TRASH) app_reload();
     }
     if (views_task_busy()) cui_request_wakeup(ui, 0.05f);
-    int trash_before = A.trash_n;
-    /* The external Trash badge can wait 30 s; our own Trash jobs invalidate it above. */
-    if (cui_time(ui) - A.trash_check_t > 30.0) {
-        A.trash_n = (int)views_trash_count();
-        A.trash_check_t = cui_time(ui);
-    }
-    cui_request_wakeup(ui, (float)(30.1 - (cui_time(ui) - A.trash_check_t)));
-    if (views_trash_count_poll(&A.trash_n)) cui_request_wakeup(ui, 0.05f);
-    if (A.trash_n != trash_before) cui_request_redraw(ui);
     if (V.delete_open) {
         bool open = true;
         if (ui_delete_prompt(ui, V.title, &open, V.delete_focus, NULL))
@@ -229,7 +204,7 @@ void views_frame(void) {
             if (cui_button(ui, "Cancel")) open = false;
             if (cui_button(ui, "Empty", .variant = CUI_BUTTON_DANGER)) { views_task_start(TK_EMPTY, NULL, 0); open = false; }
             cui_dialog_footer_end(ui);
-            cui_dialog_end(ui);
+            ui_motion_dialog_end(ui, open);
         }
         if (!open) V.empty_open = false;
     }

@@ -350,7 +350,7 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     (WORK / 'tmp').mkdir(exist_ok=True)
     (WORK / 'appdata').mkdir(exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    base.set_test_temp()
     if '--inside' in sys.argv:
         return inside()
     gaming = Path(r'C:\Users\Omid\.agents\tools\gaming.py')

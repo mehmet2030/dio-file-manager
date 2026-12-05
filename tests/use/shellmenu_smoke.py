@@ -13,7 +13,7 @@ sys.stdout.reconfigure(encoding='utf-8',errors='backslashreplace')
 sys.stderr.reconfigure(encoding='utf-8',errors='backslashreplace')
 
 os.environ.setdefault('DFM_USE_WORK', str(Path(__file__).resolve().parents[2]/'.agent-work/shellmenu'))
-from input_smoke import App, ROOT, WORK, U, K
+from input_smoke import App, ROOT, WORK, U, K, set_test_temp
 from actions_smoke import Probe, windows, desktop, close_native, native_window
 
 SHOTS = Path(os.environ.get('DFM_SHELL_SHOTS', WORK/'shots'))
@@ -294,20 +294,25 @@ def starred_shell():
 def leaf_hover():
     os.environ['DFM_TEST_SHELL_MENU']='fixture'
     a=App('leaf-hover',WORK/'sandbox')
+    frames=Path(str(a.base)+'.frames')
+
+    def ticks_since(before):
+        return [float(line.split()[0]) for line in frames.read_text().splitlines()[len(before):]
+                if line[:1].isdigit()]
+
     try:
         a.rclick(*a.cell_xy(0))
         copy=next(r for r in snap(a)[0]['rows'] if r['label']=='Copy')['r']
         highlight(a,'AI');a.key(39);assert len(snap(a))==2
         time.sleep(1)
-        frames=Path(str(a.base)+'.frames');before=frames.read_text().splitlines()
+        before=frames.read_text().splitlines()
         time.sleep(.25)
         assert frames.read_text().splitlines()==before,'Springs have not settled'
         x,y,w,h=copy
         a.msg(0x200,0,a.point(x+w/2,y+h/2))
         # No snapshots, redraws, WM_NULL, keyboard or further pointer events during dwell.
         time.sleep(.65)
-        natural=frames.read_text().splitlines()[len(before):]
-        ticks=[float(line.split()[0]) for line in natural]
+        ticks=ticks_since(before)
         assert len(ticks)>=2 and .10<=ticks[-1]-ticks[0]<.5,('Missing autonomous dwell frame',ticks)
         assert len(snap(a))==1,'Stationary Copy hover left AI open'
         evidence=dict(stationary_close='passed',natural_frames=len(ticks),dwell_seconds=ticks[-1]-ticks[0],shot=capture(a,'leaf-hover-closed'))
@@ -325,7 +330,7 @@ def leaf_hover():
         before=frames.read_text().splitlines();a.msg(0x200,0,a.point(*point))
         entered=time.monotonic()-started;assert entered<.25,('Missed grace window',entered)
         time.sleep(.65)
-        ticks=[float(line.split()[0]) for line in frames.read_text().splitlines()[len(before):]]
+        ticks=ticks_since(before)
         assert len(ticks)>=3 and .10<=ticks[-1]-ticks[0]<.5,('Missing grace expiry frame',ticks)
         assert len(snap(a))==1,'Keyboard-open in-triangle stationary hover left AI open'
         evidence.update(keyboard_grace_close='passed',keyboard_grace_entry_seconds=entered,keyboard_grace_frames=ticks,keyboard_grace_shot=capture(a,'leaf-hover-keyboard-grace-closed'))
@@ -338,7 +343,7 @@ def leaf_hover():
         assert frames.read_text().splitlines()==before,'Springs have not settled'
         x,y,w,h=below;a.msg(0x200,0,a.point(x+w/2,y+h/2))
         time.sleep(.65)
-        ticks=[float(line.split()[0]) for line in frames.read_text().splitlines()[len(before):]]
+        ticks=ticks_since(before)
         assert len(ticks)>=3 and .10<=ticks[-2]-ticks[0]<.5 and ticks[-1]-ticks[-2]<.05,('Missing clean follow-up frame',ticks)
         assert len(snap(a))==1,'Stationary lower leaf left AI open'
         evidence.update(below_close='passed',below_frames=ticks,below_shot=capture(a,'leaf-hover-below-closed'))
@@ -450,7 +455,7 @@ def inside():
 def main():
     for name in ('tmp','sandbox/a-folder','sandbox/b-folder','appdata'):(WORK/name).mkdir(parents=True,exist_ok=True)
     for name in ('a-folder','b-folder'):(WORK/'sandbox'/name/'inside.txt').write_text('archive evidence',encoding='utf-8')
-    os.environ.update(TEMP=str(WORK/'tmp'),TMP=str(WORK/'tmp'))
+    set_test_temp()
     if '--inside' in sys.argv:return inside()
     subprocess.run([sys.executable,r'C:\Users\Omid\.agents\tools\gaming.py','check'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
     sys.path.insert(0,r'C:\Users\Omid\.agents\source\correct')

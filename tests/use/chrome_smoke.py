@@ -565,14 +565,15 @@ def inside():
                 step(0x26, f'Up {n + 2}')
             for n in range(12):
                 step(0x28, f'Down {n + 1}')   # passes the end and wraps to the top
-            a.key(0x1B)   # the reported case: open the menu, press Up, then Enter. The last rows are the default file manager switch
-            time.sleep(.4)   # and Match Across Keyboards, so Up three times reaches Show Hidden Files: a check never presses those
+            a.key(0x1B)
+            time.sleep(.4)
             a.click(*g.mid(mr))
             time.sleep(.6)
-            step(0x26, 'Up on a freshly opened menu')
-            step(0x26, 'a second Up on a freshly opened menu')
-            step(0x26, 'a third Up on a freshly opened menu')
-            step(0x26, 'a fourth Up on a freshly opened menu')
+            # Show Hidden Files follows the three theme rows. The wide menu also puts Search first.
+            hidden_row = 3 + (cw >= 683)
+            for n in range(5):  # Wrap from the bottom, including Show App Icons.
+                step(0x26, f'Up {n + 1} on a freshly opened menu')
+            assert a.snap()['menu_index'] == hidden_row
             a.key(13)
             a.until(f'{cw} px: Enter did not pick Show Hidden Files', lambda: a.snap()['hidden'] != before)
 
@@ -679,7 +680,7 @@ def inside():
         a.click(*g.mid(hdr[3]))
         a.until('The main menu did not open', lambda: a.snap()['popups'] >= 1)
         time.sleep(.4)
-        assert len(a.snap()['menu_rows']) == 7, f"The 360 px main menu should also hold Check for Updates: {a.snap()['menu_rows']}"
+        assert len(a.snap()['menu_rows']) == 8, f"The 360 px main menu should hold Show App Icons and Check for Updates: {a.snap()['menu_rows']}"
 
     def menu_switch(a, theme):
         """The main menu holds the default file manager switch inside the window, in the sidebar (1280 px) and in the narrow header menu (360 px)."""
@@ -793,7 +794,8 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     (WORK / 'tmp').mkdir(exist_ok=True)
     (WORK / 'appdata').mkdir(exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'), DFM_TEST_COPY_DELAY_MS='300')
+    base.set_test_temp()
+    os.environ['DFM_TEST_COPY_DELAY_MS'] = '300'
     if '--inside' in sys.argv:
         return inside()
     gaming = Path(r'C:\Users\Omid\.agents\tools\gaming.py')

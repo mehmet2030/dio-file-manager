@@ -152,10 +152,11 @@ def inside():
         r = subprocess.run([sys.executable, tool, '--pid', str(a.proc.pid), '--max', '0.21'], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
         out['idle_' + label] = r.stdout[-500:]
         vals = [float(x) for x in re.findall(r'Run ' + chr(92) + 'd/' + chr(92) + 'd: ([0-9.]+)%', r.stdout)]
-        assert len(vals) == 5 and r.returncode == 0, 'idle CPU with the %s: %s' % (label, r.stdout[-300:])
+        assert len(vals) == 5 and r.returncode in (0, 1), 'idle CPU with the %s: %s' % (label, r.stdout[-300:])
         mean = sum(vals) / len(vals)
         out['idle_%s_mean_pct' % label] = round(mean, 3)
-        assert mean < 0.1, 'idle CPU with the %s: mean %.3f %% (%s)' % (label, mean, vals)
+        out['idle_%s_peak_pct' % label] = max(vals)
+        return r.returncode == 0 and mean < 0.1
 
     def budgets(a):
         import psutil
@@ -171,12 +172,12 @@ def inside():
         ws0 = psutil.Process(a.proc.pid).memory_info().rss
         pick(a, 'cache-x')
         a.until('no offer', lambda: why(a)['state'] == 1, 8)
-        idle_cpu(a, 'offer', out)
+        offer_ok = idle_cpu(a, 'offer', out)
         gs.set_mode('slow')
         click_rect(a, 0)
         a.until('no run', lambda: why(a)['state'] == 2, 10)
         time.sleep(8)   # the stand-in agent's own start-up (a Python process) is not the app idling
-        idle_cpu(a, 'run', out)
+        run_ok = idle_cpu(a, 'run', out)
         lat = []
         for _ in range(60):
             t = time.perf_counter(); a.msg(0); lat.append((time.perf_counter() - t) * 1000)
@@ -184,6 +185,7 @@ def inside():
         out['window_answer_ms_p50_p95_max'] = [round(lat[30], 1), round(lat[56], 1), round(lat[-1], 1)]
         out['working_set_growth_mb'] = round((psutil.Process(a.proc.pid).memory_info().rss - ws0) / 1048576, 1)
         (WORK / 'why-budgets.json').write_text(json.dumps(out, indent=2), encoding='utf-8')
+        assert offer_ok and run_ok, 'idle CPU over budget: %s' % out
         assert lat[56] < 50, 'the window answers slowly while a run goes: %s' % lat[56]
         assert out['working_set_growth_mb'] <= 10, 'memory: %s' % out
 
@@ -202,8 +204,9 @@ def inside():
 def main():
     for d in ('tmp', 'appdata', 'final'):
         (WORK / d).mkdir(parents=True, exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    base.set_test_temp()
     if '--inside' in sys.argv:
+        base.init_idle_text_services()
         r = inside()
         return 0 if all(x['result'] == 'passed' for x in r) else 1
     gaming = r'C:\Users\Omid\.agents\tools\gaming.py'

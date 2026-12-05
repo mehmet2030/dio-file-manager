@@ -342,10 +342,13 @@ def inside():
         d_norm_dir = mean_bg_distance(img, icon_box(names.index('NormalFolder')), bg)
         d_hid_dir = mean_bg_distance(img, icon_box(names.index('.git')), bg)
         d_norm_txt = mean_bg_distance(img, icon_box(names.index('readme.txt')), bg)
-        d_hid_txt = mean_bg_distance(img, icon_box(names.index('.env')), bg)
+        d_hid_txt = mean_bg_distance(img, icon_box(names.index('secret.txt')), bg)
+        d_plain = mean_bg_distance(img, icon_box(names.index('plain')), bg)
+        d_dotfile = mean_bg_distance(img, icon_box(names.index('.env')), bg)
         img.close()
         assert d_hid_dir < d_norm_dir * 0.80, f'Details hidden folder not dimmed ({a.theme}): {d_hid_dir:.1f} vs {d_norm_dir:.1f}'
         assert d_hid_txt < d_norm_txt * 0.80, f'Details hidden file not dimmed ({a.theme}): {d_hid_txt:.1f} vs {d_norm_txt:.1f}'
+        assert d_dotfile < d_plain * 0.80, f'Details dotfile not dimmed ({a.theme}): {d_dotfile:.1f} vs {d_plain:.1f}'
 
         # Search consistency: hidden dotfile hidden when Ctrl+H off, found when Ctrl+H on
         set_hidden(a, 0, 'Hidden not turned off')
@@ -574,7 +577,7 @@ def inside():
 
 def main():
     if '--inside' in sys.argv:
-        os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+        base.set_test_temp()
         return inside()
     if WORK.exists():
         shutil.rmtree(WORK, ignore_errors=True)
@@ -583,7 +586,7 @@ def main():
               'fv/Pictures/Vacation', 'fv/Projects/App/src', 'fv/Projects/App/Textures', 'fv/Other',
               'fv/DcParent/DcChild', 'tree_hid/NormalBig'):
         (WORK / d).mkdir(parents=True, exist_ok=True)
-    os.environ.update(TEMP=str(WORK / 'tmp'), TMP=str(WORK / 'tmp'))
+    base.set_test_temp()
 
     agents_dir = Path.home() / '.agents'
     gaming = str(agents_dir / 'tools' / 'gaming.py')
@@ -598,7 +601,8 @@ def main():
     hid = WORK / 'hidden'
     (hid / 'readme.txt').write_text('hello\n', encoding='utf-8')
     (hid / '.env').write_text('SECRET=1\n', encoding='utf-8')
-    (hid / 'secret.txt').write_text('win hidden\n', encoding='utf-8')
+    (hid / 'plain').write_text('SECRET=1\n', encoding='utf-8')
+    (hid / 'secret.txt').write_text('hello\n', encoding='utf-8')
     (hid / 'گزارش.txt').write_text('normal persian\n', encoding='utf-8')
     (hid / '.مخفی.txt').write_text('hidden persian\n', encoding='utf-8')
     make_png(hid / 'photo.png', (40, 140, 230))

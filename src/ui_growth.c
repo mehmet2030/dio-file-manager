@@ -2,6 +2,7 @@
  * folders that hold the growth, and a click on one of them opens it. Nothing is drawn while a drive has under 100 MB of growth or no
  * snapshot yet (growth.c decides). The numbers come from growth.c once a frame (a lock and a few additions); the rows only while the popover is open. */
 #include "ui.h"
+#include "ui_motion.h"
 #include "growth.h"
 #include <windows.h>
 #include <process.h>
@@ -122,7 +123,8 @@ static void popover(const fs_drive *d, int L) {
     S.rows_n = 0;
     int pick = -1;   /* a click closes the popover after its scopes have ended */
     cui_popover_open(ui, "growth");
-    if (cui_popover_begin(ui, "growth", &(cui_popover_opts){ .placement = CUI_PLACE_RIGHT_START, .width = 360, .pad = 16 })) {
+    if (ui_motion_popover_begin(ui, "growth", &(cui_popover_opts){ .placement = CUI_PLACE_RIGHT_START, .width = 360, .pad = 16 },
+                                UI_MOTION_CTX_S, UI_MOTION_POP_DY)) {
         cui_column(ui, .width = CUI_FILL, .gap = 16) {
             cui_column(ui, .width = CUI_FILL, .gap = 4) {
                 cui_text(ui, big, .size = 28, .font = CUI_FONT_MEDIUM);
@@ -206,7 +208,10 @@ void ui_growth_draw(const fs_drive *d, float pane_w) {
             cui_tooltip(ui, tip);
         }
     }
-    if (clicked) S.pop = S.pop == L ? -1 : L;
+    if (clicked) {
+        cui_popover_close(ui, "growth");
+        S.pop = S.pop == L ? -1 : L;
+    }
     if (S.pop == L) popover(d, L);
 }
 
